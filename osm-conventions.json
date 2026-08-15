@@ -1,0 +1,62 @@
+{
+  "outil": "OSM-BDC",
+  "port": 3005,
+  "cookie": "osm.bdc.sid",
+  "motDePasseLivre": "ChangeMoi123!",
+  "contexte": "CONTEXTE-PROJET_OSM-BDC.md",
+  "htmlUtilisateur": true,
+  "fichiersDeposes": true,
+  "corbeille": true,
+  "appelsSortants": false,
+  "clesTechniques": [
+    "publie",
+    "brouillon",
+    "archive",
+    "admin",
+    "redacteur",
+    "lecture",
+    "html",
+    "markdown",
+    "creation",
+    "modification",
+    "suppression",
+    "restauration",
+    "purge_auto",
+    "doc_ajout",
+    "piece_jointe",
+    "import_markdown",
+    "modele_creation",
+    "modele_modification",
+    "modele_suppression",
+    "reglages",
+    "import",
+    "export"
+  ],
+  "variablesAttendues": [
+    "OSM_DATA_DIR",
+    "SESSION_SECRET",
+    "ADMIN_USER",
+    "ADMIN_PASS",
+    "TRUST_PROXY",
+    "COOKIE_SECURE"
+  ],
+  "variablesObsoletes": [
+    "ITAM_USER",
+    "ITAM_PASS",
+    "DASHBOARD_USER",
+    "DASHBOARD_PASS_HASH",
+    "DASHY_",
+    "OSM_ADMIN_PASS"
+  ],
+  "variablesTolerees": [],
+  "exigencesNonApplicables": {
+    "S17": "aucun appel sortant"
+  },
+  "ecartsAssumes": [
+    {
+      "sujet": "bcryptjs",
+      "motif": "conserve transitoirement en verification seule (recette de migration 6.1)",
+      "permanent": false
+    }
+  ]
+}

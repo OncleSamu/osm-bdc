@@ -1,0 +1,946 @@
+# OSM-BDC — Document de contexte projet
+
+> Référence pour toute personne (ou IA assistante) reprenant le projet.
+>
+> **Conventions de la suite : voir `CONVENTIONS-SUITE-OSM.md` (source de vérité).**
+> Registre des ports et des outils, règles de rédaction, charte graphique, architecture
+> imposée, socle de sécurité, rôles, variables d'environnement, conteneurisation et
+> tests **n'y sont pas recopiés ici** : ils y sont référencés. Ce document ne contient
+> que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
+> des décisions, écarts assumés.
+>
+> **État actuel : v7.3.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
+> recherche, liens internes, typographie et navigation ; v5 images, consultation des
+> documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
+> des images et export PDF ; v6.1 correctifs ; v7 modèles de page, recherche avancée et
+> rapport d'entretien ; v7.1 positionnement wiki généraliste ; v7.2 durcissement et
+> installation, **déploiement Docker validé en conditions réelles** ; v7.3 alignement
+> sur le socle commun (scrypt, contrôle de conventions par script, documentation
+> référencée).
+
+---
+
+## 1. Position dans la suite et conformité
+
+**Domaine** : articles, procédures, documents. OSM-BDC ne gère ni incidents, ni actifs,
+ni conformité, ni risques (frontières fonctionnelles : voir `CONVENTIONS-SUITE-OSM.md`
+§1.1). Port et état : voir le registre §1 du même document — **ne pas le recopier ici**,
+c'est ainsi que les tableaux de ports ont divergé dans toute la suite.
+
+**Positionnement produit** (décision du propriétaire, v7.1) : OSM-BDC est un **wiki
+maison généraliste**, pas un outil réservé au RSSI — mais **sécurisé**, parce qu'il
+héberge aussi des documents sensibles (PSSI, PCA, PRA). Conséquences à ne pas défaire :
+vocabulaire, catégories créées au premier démarrage et modèles fournis sont **neutres** ;
+le titre affiché est **propre à l'instance** (`APP_TITLE`, puis réglable par l'admin) ;
+le niveau de sécurité, lui, reste celui d'un outil RSSI.
+
+### 1.1 Conformité au socle de sécurité
+
+OSM-BDC est **conforme aux dix-neuf exigences** du §6 de `CONVENTIONS-SUITE-OSM.md`.
+Il sert d'implémentation de référence pour S1 (migration bcrypt vers scrypt), S9
+(assainissement par parseur), S12 (en-têtes et CSP), S15 (bandeau de mot de passe par
+défaut), S16 (refus en 404), S18 et S19 (fichiers déposés et contenu utilisateur).
+
+**Écarts assumés, propres à cet outil** :
+
+| Sujet | Écart | Motif |
+|---|---|---|
+| S17 anti-SSRF | non applicable | l'outil ne fait aucun appel sortant, par construction |
+| Dépendance `bcryptjs` | encore présente | uniquement pour **vérifier** les hachages antérieurs à la v7.3 et les migrer ; à retirer quand l'avertissement de démarrage ne signale plus aucun compte concerné |
+| Sauvegardes automatiques | ne contiennent pas les fichiers binaires | contournement documenté : la sauvegarde de référence est l'archive du dossier `data` complet (voir README) |
+| `document.execCommand` | déprécié | porte toute la mise en forme de l'éditeur riche ; chantier commun avec OSM-GRC, voir §7 |
+
+**Vérification** : `node tests/test-conventions.js` contrôle ces conventions par script
+à chaque itération (§10 des conventions). Le manifeste propre à l'outil est
+`osm-conventions.json`.
+
+---
+
+## 3. Fonctionnalités d'OSM-BDC
+
+Base de connaissance : articles rédigés dans l'outil ou importés en Markdown, documents
+déposés tels quels (PDF…), le tout rangé dans une arborescence de catégories dont
+certaines branches sont à accès restreint.
+
+### Onglets (dans l'ordre)
+1. **Articles et documents** — barre latérale : « Tout le contenu », « Articles
+   épinglés », l'arborescence des catégories (avec compteurs contenu propre +
+   descendants et marqueur `[R]`), « Sans catégorie » ; filtres statut et type
+   (articles / documents) ; liste de droite en deux sections (Articles, Documents) ;
+   sélectionner une catégorie affiche aussi le contenu de ses sous-catégories ;
+   lecture d'article sous la liste ; boutons Nouvel article / Importer Markdown /
+   Ajouter un document (rédacteur+) et Gérer les catégories.
+2. **Historique** — audit log global (2000 dernières actions), filtré selon les accès.
+3. **Utilisateurs et groupes** (admin) — comptes (avec rappel des groupes de chacun)
+   et groupes d'accès (nom + membres cochés).
+
+### Articles
+- Référence `ART-xxxx` (compteur `meta.counterArt`, jamais réutilisée), titre,
+  catégorie, tags, statut (`brouillon` / `publie` / `archive`), épinglage, pièces
+  jointes 5 Mo, résumé automatique (200 caractères).
+- **Deux formats au choix par article** (décision du propriétaire) : `html` (éditeur
+  riche execCommand, comme OSM-GRC) ou `markdown` (textarea ; rendu **côté serveur**
+  par `marked`, tableaux GFM compris). Pas de conversion automatique entre formats à
+  la bascule : le client prévient et l'utilisateur copie lui-même.
+- **Import Markdown** : jusqu'à 50 fichiers d'un coup ; titre = premier `# titre` du
+  fichier, sinon nom du fichier sans extension ; créés en brouillon dans la catégorie
+  sélectionnée ; action `import_markdown` à l'historique.
+
+### Rédaction : aperçu, typographie, liens internes (v4)
+- **Aperçu Markdown** : panneau à côté du champ de saisie, alimenté par
+  `POST /api/preview` — le rendu vient donc du **serveur**, avec la même chaîne
+  `marked` + `sanitizeHtml()` qu'à l'enregistrement. Décision : ne pas embarquer de
+  moteur Markdown côté client, qui donnerait un aperçu potentiellement différent du
+  contenu réellement stocké. Appel temporisé (400 ms), aperçu repliable.
+- **Typographie** (éditeur riche uniquement) : police, taille, couleur du texte,
+  surlignage, effacement de la mise en forme. `document.execCommand` est appelé après
+  `styleWithCSS`, ce qui produit des `<span style="...">` et non des `<font>` obsolètes.
+  Côté serveur, `ALLOWED_STYLES` n'autorise que color, background-color, font-size,
+  font-family, font-weight, font-style, text-align et text-decoration, avec des
+  expressions de validation par propriété : `position`, `url(...)`, `expression(...)`
+  et tout le reste sont supprimés par sanitize-html (analyse CSS via postcss).
+- **Liens internes** : `[[ART-0007]]` ou `[[ART-0007|libellé]]` dans le contenu (les
+  deux formats). `linkInternalRefs()` les transforme en `<a href="#ART-0007">` **avant**
+  l'assainissement, en sautant les segments `<pre>` et `<code>` pour ne pas casser les
+  exemples de code. Décision importante : le HTML stocké contient la **référence**, pas
+  le titre ; c'est le client qui substitue le **titre actuel** de la cible à l'affichage
+  (`decorateContent()`), ce qui évite des libellés périmés après renommage, et marque
+  les liens morts. `GET /api/articles/:id` renvoie les **liens entrants** (`backlinks`),
+  calculés en scannant `contenu` des articles visibles.
+
+### Outils de rédaction (v6)
+- **Barre d'outils repensée** (demande du propriétaire : la précédente était trop
+  chargée). Une seule ligne compacte, groupée par familles avec séparateurs, icônes
+  **SVG inline** (aucune ressource externe, aucun emoji) et libellés courts. Ce qui
+  était étalé passe dans trois menus déroulants : couleur/surlignage, police/taille,
+  et « Insérer ». Un seul menu ouvert à la fois, fermeture au clic extérieur ou par
+  Échap. Ajouts : annuler/rétablir, barré, retraits, alignement, encadrés
+  d'information et d'avertissement, insertion de la date.
+- **Tableaux** : insertion au format « colonnes x lignes » (bornes 12 x 50) avec
+  ligne d'en-tête. Barre **contextuelle** affichée dès que le curseur est dans une
+  cellule (suivi via `keyup`/`mouseup` et `closest('td, th')`) : ligne au-dessus ou en
+  dessous, colonne à gauche ou à droite, suppression de ligne, de colonne ou du
+  tableau, bascule de la ligne d'en-tête (`th` ↔ `td`), pleine largeur. Garde-fous :
+  un tableau conserve toujours au moins une ligne et une colonne.
+- **Placement des images** : barre contextuelle au clic sur une image — alignement
+  (gauche, centre, droite), habillage du texte (`float`), taille en pourcentage,
+  **déplacement** avant ou après le bloc voisin, retrait du texte (le fichier reste
+  joint à l'article). Les styles nécessaires ont été ajoutés à `ALLOWED_STYLES` :
+  `display`, `margin` (avec `auto`), `margin-left/right`, `float`, `width`,
+  `border-left`, `border`, `border-radius`, `padding`, `vertical-align`,
+  `border-collapse`.
+- **Rédaction Markdown** : barre d'outils dédiée qui insère la syntaxe autour de la
+  sélection (`mdInsert`) ou en bloc (`mdBlock`) — titres, gras, italique, barré, code,
+  listes, **tâches à cocher**, citation, bloc de code, lien, lien interne, image,
+  tableau, séparateur. Mémo repliable (`#md-help`) en trois colonnes avec exemples.
+
+### Export PDF (v6)
+`GET /api/articles/:id/print` renvoie une page HTML autonome et mise en page
+(`printableHtml()`) : en-tête avec référence, chemin de catégories, statut, version et
+auteur, tags, contenu, pied de page daté. Feuille de style dédiée à l'impression
+(marges A4, `page-break-inside: avoid` sur images, tableaux et blocs, titres non
+orphelins) et impression déclenchée automatiquement au chargement, sauf avec `?print=0`.
+**Décision** : aucune bibliothèque de génération PDF n'est embarquée — le navigateur
+fait le rendu via « Enregistrer au format PDF », ce qui respecte la règle « pas de
+dépendance lourde ni d'étape de build » et donne un résultat imprimable identique à
+l'écran. Même approche que le rapport annuel d'OSM-INCIDENT.
+
+### Modèles de page (v7)
+Squelettes d'articles proposés à la création, sur le principe des modèles de page de
+Confluence : ils gardent la base homogène quand plusieurs personnes rédigent. Stockés
+dans `state.templates` (`{id, nom, description, format, contenu}`, compteur
+`meta.counterTpl`). **Six modèles neutres** sont créés au premier démarrage et à la
+migration (`defaultTemplates()`), tous en Markdown avec titres, tableaux et cases à
+cocher : Note, Procédure, Compte rendu de réunion, Fiche de configuration,
+**Document de référence (politique, plan)** — structure adaptée à une PSSI, un PCA ou
+un PRA, avec rôles, mise en oeuvre, contrôle et tableau de cycle de vie — et
+**Fiche de test ou d'exercice** — scénario, déroulé horodaté, écarts et actions
+correctives, pour tracer un test de restauration ou un exercice de continuité.
+Gestion par les **rédacteurs** (comme les modèles d'actifs d'OSM-ITAM) ; le contenu
+d'un modèle HTML est assaini comme celui d'un article. Côté client : sélecteur
+« Partir d'un modèle » visible **uniquement à la création**, bouton « Enregistrer comme
+modèle » sur la page d'un article, et tableau de gestion dans l'onglet Administration.
+Décision : appliquer un modèle bascule aussi le **format** de l'article sur celui du
+modèle, et demande confirmation si du contenu a déjà été saisi.
+
+### Recherche avancée (v7)
+`GET /api/search` accepte désormais des **opérateurs** dans `q` et des **filtres** en
+paramètres. `parseQuery()` extrait les expressions entre guillemets, les exclusions
+préfixées d'un tiret et les mots simples ; la correspondance exige **tous** les termes
+requis et rejette toute occurrence d'un terme exclu. Filtres : `categorie` (avec toute
+sa branche via `categoryBranch()`), `tag`, `auteur`, `statut`, `format`, `jours`
+(modifié depuis) et `type` (articles / documents). **Les filtres s'utilisent seuls**,
+sans mot-clé — c'est le cas d'usage « tous les brouillons de telle branche ».
+`GET /api/facets` fournit les tags et auteurs réellement présents, filtrés selon les
+accès, pour alimenter les listes déroulantes sans inventer de valeurs.
+
+### Rapport d'entretien (v7)
+`GET /api/maintenance?jours=365` (rédacteur+) calcule à la demande, sur le contenu
+**visible par le demandeur** et sans rien stocker : liens internes morts (référence
+citée inexistante ou inaccessible), articles publiés non modifiés depuis la période,
+brouillons sans modification depuis 30 jours, articles de moins de 40 caractères,
+articles publiés que personne ne cite et non épinglés, contenu sans catégorie, articles
+sans tag, images jointes jamais insérées dans le contenu, catégories vides. Le client
+présente ces points en sections colorées par gravité, avec un compteur global ; chaque
+ligne ouvre le contenu concerné. Inspiré des rapports d'entretien de DokuWiki : c'est
+ce qui empêche une base de se dégrader silencieusement.
+
+### Recherche plein texte (v4)
+`GET /api/search?q=` parcourt titre, référence, tags et **contenu textuel**
+(`stripHtml(contenuHtml)`) des articles visibles et non supprimés, plus nom,
+description et tags des documents. Renvoie le champ où la correspondance a été trouvée,
+le nombre d'occurrences, un extrait centré sur le terme et un score (titre = 100 +
+occurrences) qui ordonne les résultats. Le contrôle d'accès par groupes et l'exclusion
+de la corbeille s'appliquent. Le client surligne le terme dans les extraits.
+**Limite connue** : pas d'indexation du texte contenu dans les PDF déposés.
+
+### Édition dans la page (v5)
+Demande explicite du propriétaire : **plus de fenêtre modale pour rédiger**. Les
+formulaires d'article et de document sont des panneaux à part entière
+(`#edit-panel`, `#doc-edit-panel`) placés à côté de `#list-panel` et `#article-view` ;
+`setView('liste' | 'page' | 'edition' | 'editionDoc')` n'en affiche qu'un à la fois.
+Les modales `modal-article` et `modal-doc` ont été **supprimées** (celles qui restent
+concernent les catégories, groupes, comptes et versions). Conséquences retenues :
+- bouton « Modifier » en haut **et en bas** de chaque page d'article (utile sur une
+  longue procédure), et « Modifier la fiche » sur une page de document ;
+- barre d'actions **collante** en bas du formulaire (`.edit-actions`), toujours
+  atteignable quelle que soit la longueur du contenu ;
+- `formSnapshot()` mémorise l'état du formulaire à l'ouverture ; `leaveEditIfNeeded()`
+  demande confirmation avant de quitter l'édition avec des modifications non
+  enregistrées (annulation, changement d'onglet, changement de catégorie), et
+  `beforeunload` protège la fermeture de l'onglet du navigateur ;
+- après enregistrement, retour automatique sur la page du contenu enregistré ;
+  l'enregistrement intermédiaire déclenché par l'insertion d'une image
+  (`saveArticle(true)`) laisse au contraire l'utilisateur dans l'éditeur.
+Piège rencontré et corrigé : `addEventListener('click', saveArticle)` transmettait
+l'objet événement au paramètre `silencieux`, qui devenait toujours vrai — d'où un
+enregistrement qui ne quittait jamais l'édition. Toujours envelopper dans une lambda
+un gestionnaire dont la fonction prend des paramètres.
+
+### Navigation : une page par contenu (v5)
+Ouvrir un article ou un document masque le panneau de liste (`#list-panel`) et affiche
+une **page dédiée** dans `#article-view`, avec un bouton « Retour à la liste » — mode
+proche d'un wiki, au lieu du panneau affiché sous la liste jusqu'à la v4. Les documents
+ont leur propre rendu de page (`renderDocumentPage()`), les articles conservent le leur
+(`renderView()`). Le routage par adresse gère les deux préfixes : `#ART-0007` et
+`#DOC-0001`, au chargement comme sur `hashchange`.
+
+### Navigation (v4)
+- Onglet **Sommaire** (`GET /api/summary`) : page d'accueil de l'outil — compteurs,
+  articles épinglés, arborescence complète avec le contenu listé sous chaque catégorie,
+  et les huit derniers articles modifiés. Tout est cliquable.
+- **Sommaire d'article** : construit côté client (`buildToc()`) à partir des h1-h4 du
+  rendu, avec identifiants posés dans le DOM (et non dans le HTML stocké, puisque les
+  attributs `id` ne sont pas dans la liste blanche). Affiché à partir de 3 titres.
+- **Fil d'Ariane** cliquable (Tout le contenu > Catégorie > Sous-catégorie).
+- **Arborescence repliable** dans la barre latérale (état en mémoire, non persisté).
+- **Adresse partageable** : `#ART-0007` ouvre directement l'article (au chargement et
+  sur `hashchange`), ce qui rend les liens internes et les liens copiés fonctionnels.
+
+### Images dans les articles (v5)
+Une image est une **pièce jointe de l'article** insérée dans le contenu par une balise
+`<img src="/api/attachments/...">` (ou `![alt](/api/attachments/...)` en Markdown).
+Conséquence voulue : elle hérite automatiquement du contrôle d'accès de la catégorie de
+son article, et disparaît avec lui à la purge.
+**Décision structurante** : `INTERNAL_IMG_RE` n'autorise que des sources internes
+(`/api/attachments/<fichier>` ou `/api/documents/<id>/file`). Toute image externe perd
+son `src` puis est retirée par `exclusiveFilter` — pas de fuite de navigation vers un
+tiers, pas d'image qui disparaît un jour, cohérent avec le choix auto-hébergé de la
+suite. Les styles `width`, `max-width`, `height`, `float` et `margin` sont autorisés
+pour permettre la mise en page.
+Côté client : bouton « Image » (téléversement puis insertion), bouton « Images jointes »
+(réutiliser une image déjà attachée), **collage** et **glisser-déposer** dans les deux
+éditeurs. Si l'article n'est pas encore enregistré, `ensureArticleSaved()` l'enregistre
+d'abord de façon transparente (une pièce jointe a besoin d'un article existant), la
+modale restant ouverte. Un clic sur une image du contenu l'ouvre en taille réelle.
+
+### Consultation des fichiers dans le navigateur (v5)
+`fileKind()` classe chaque fichier par extension et `sendFile()` l'envoie avec le bon
+type MIME, `X-Content-Type-Options: nosniff` et `Content-Disposition: inline` ou
+`attachment`. Le paramètre `?download=1` force toujours le téléchargement.
+Modes d'affichage (`vue`) : `pdf` (visionneuse native dans une iframe), `image`,
+`texte` (txt, md, csv, log, json, conf — le client récupère le fichier et l'affiche
+échappé dans un `<pre>`, jamais interprété), `video`, `audio`, sinon `telechargement`.
+**Décision de sécurité, à ne pas assouplir** : `NEVER_INLINE` (html, htm, xhtml, svg,
+xml, js, mhtml, xsl) n'est jamais servi en ligne, quel que soit le paramètre — ces
+formats exécuteraient du script dans notre origine. Ils sont servis en
+`application/octet-stream` + `attachment`. Les formats bureautiques ne sont pas
+prévisualisés (cela demanderait une conversion lourde) : ils restent téléchargeables.
+
+### Bibliothèque documentaire
+Documents déposés tels quels : référence `DOC-xxxx` (compteur `meta.counterDoc`), nom
+affiché, fichier (20 Mo maximum, stocké dans `documents/`), taille, catégorie,
+description, tags, déposant et dates. Téléchargement authentifié et soumis au contrôle
+d'accès. Modification des métadonnées (rédacteur+), suppression (admin).
+Depuis la v5, chaque document a **sa propre page** (métadonnées, visionneuse, boutons
+Télécharger / Ouvrir dans un onglet / Modifier / Corbeille).
+
+### Catégories, sous-catégories et groupes d'accès (cœur de la v2)
+- Les catégories sont des **entités** `{id, name, parentId, groupIds[]}` en
+  arborescence libre (cycle parent/enfant refusé en 400 ; suppression admin uniquement
+  et uniquement si la catégorie est vide).
+- Rédacteur+ peut créer / renommer / déplacer ; **seul l'admin définit les
+  restrictions** `groupIds`.
+- Les **groupes** (`groups.json`) sont des listes de comptes gérées par l'admin,
+  indépendantes des rôles : le rôle dit ce qu'on peut faire, le groupe dit ce qu'on
+  peut voir.
+- **Règle d'accès** : un utilisateur voit une catégorie si, pour CHAQUE niveau
+  restreint de sa chaîne d'ancêtres, il appartient à au moins un des groupes
+  autorisés. Les admins voient tout. Un contenu sans catégorie est visible par tous.
+  Exemple d'usage : « Sécurité > PSSI » restreinte au groupe « RSSI ».
+- **Application côté serveur** sur tout : listes d'articles, de documents et de
+  catégories filtrées ; accès direct, téléchargement de document, pièce jointe
+  (qui suit la catégorie de son article), écriture dans une catégorie restreinte et
+  entrées d'historique. **Tout refus est un 404** (décision : ne pas révéler
+  l'existence d'un contenu restreint), y compris à l'écriture (`checkBodyCategory()` :
+  refus explicite plutôt que dépôt silencieux hors catégorie).
+
+### Corbeille (soft-delete, v3)
+La suppression d'un article ou d'un document ne détruit rien : elle pose `deleted`,
+`deletedAt`, `deletedBy`. L'élément disparaît des listes, des accès directs, des
+téléchargements, des pièces jointes et des compteurs (404 comme pour un contenu
+restreint), et apparaît dans l'onglet **Corbeille** (admin) avec son auteur de
+suppression. Restauration en un clic ; **purge définitive** explicite (détruit les
+fichiers sur disque et les versions) ; **purge automatique** au-delà de
+`TRASH_RETENTION_DAYS` (30 jours par défaut, 0 = jamais), exécutée au démarrage puis
+toutes les heures, et tracée dans l'audit log sous `purge_auto`.
+Une catégorie ne peut être supprimée que si elle est vide **y compris de ses éléments
+en corbeille** (message explicite).
+
+### Versions d'articles (journal de modification, v3)
+Chaque `PUT` qui change le **titre ou le contenu** archive l'état précédent dans
+`<OSM_DATA_DIR>/revisions/<articleId>.json` (30 dernières versions par article, la plus
+récente en tête). Un changement de seul statut, de catégorie ou de tags **ne crée pas**
+de version. L'entrée d'audit correspondante mentionne le numéro de version archivée.
+La fiche article expose un bouton « Versions » : liste des versions, **comparaison ligne
+à ligne** (algorithme LCS côté client, ajouts en vert / retraits en rouge) avec la
+version actuelle, et restauration — laquelle archive d'abord la version courante, donc
+rien n'est jamais perdu. Les versions sont détruites avec la purge de l'article.
+
+### Sauvegardes périodiques automatiques (v3)
+`<OSM_DATA_DIR>/backups/backup-<horodatage>.json` contenant `{state, groups, history,
+users}`. Déclenchement : au démarrage si la dernière sauvegarde date de plus de 24 h,
+puis vérification horaire (`scheduledMaintenance()`). Rotation : `BACKUP_KEEP` fichiers
+(14 par défaut). Sauvegarde manuelle et restauration depuis l'onglet Administration ;
+toute restauration crée d'abord une **sauvegarde de sécurité** de l'état courant et le
+nom de fichier est validé (anti-traversal).
+**Limite assumée et documentée** : les fichiers binaires (pièces jointes, documents
+déposés) ne sont **pas** dans la sauvegarde JSON — ils restent dans `attachments/` et
+`documents/`. Une restauration seule peut donc laisser des références vers des fichiers
+absents si le répertoire de données a été perdu ; la sauvegarde du répertoire complet
+reste nécessaire (voir §7).
+
+### Historique (audit log)
+`history.json`, 2000 dernières entrées `{date, user, action, itemId, ref, titre,
+details}`. Actions : creation, modification (avec liste des champs), suppression,
+import_markdown, piece_jointe, retrait_piece_jointe, doc_ajout, doc_modification,
+doc_suppression, categorie_creation/modification/suppression,
+groupe_creation/modification/suppression, import, compte_creation/modification/
+suppression, et depuis la v3 : mise_corbeille, restauration, purge, doc_mise_corbeille,
+doc_restauration, doc_purge, purge_auto, restauration_version, sauvegarde,
+restauration_sauvegarde. Le versionnage du **contenu** est assuré à part par les
+révisions (voir ci-dessus) ; l'audit log ne trace que le fait qu'une modification a eu
+lieu et quels champs.
+
+### Export / import JSON (admin)
+Export complet `{exportedAt, state, groups, history}`. À l'import : sauvegarde de
+sécurité `bdc-avant-import-<ts>.json`, ré-assainissement et re-rendu de tous les
+contenus, restrictions conservées.
+
+---
+
+## 4. Architecture technique
+
+```
+osm-bdc/
+├── server.js              Express : auth, sessions fichier, CSRF, categories/groupes
+│                          et controle d'acces, articles (HTML/Markdown), documents,
+│                          pieces jointes, historique, export/import, utilisateurs
+├── package.json           deps : express, express-session, session-file-store,
+│                          bcryptjs, marked, sanitize-html ; script "start"
+├── Dockerfile             node:lts-alpine, npm install --omit=dev, utilisateur non-root,
+│                          PORT=3000, OSM_DATA_DIR=/data, HEALTHCHECK (wget login.html)
+├── docker-compose.yml     port 3005:3000, montage ./data:/data (bind mount)
+├── .dockerignore / .gitignore
+├── README.md              doc utilisateur
+├── CONTEXTE-PROJET_OSM-BDC.md   ce document
+├── tests/
+│   └── test-api.sh        37 cas rejouables (voir §8)
+├── public/
+│   ├── login.html         page de connexion (seule page publique)
+│   ├── index.html         l'application (page unique, JS inline)
+│   └── style.css          charte de la suite + composants BDC
+└── <OSM_DATA_DIR>/        PERSISTANCE (./data par défaut, /data en Docker)
+    ├── bdc.json           état : meta, categories, articles, documents
+    ├── users.json         comptes {username, displayName, role, hash(bcrypt)}
+    ├── groups.json        groupes {id, name, members[usernames]}
+    ├── history.json       audit log (2000 dernières entrées)
+    ├── attachments/       pièces jointes d'articles (<articleId>-<ts>-<nom_assaini>)
+    ├── documents/         fichiers de la bibliothèque (<docId>-<ts>-<nom_assaini>)
+    ├── revisions/         versions d'articles (<articleId>.json, 30 dernières)
+    ├── backups/           sauvegardes automatiques backup-<horodatage>.json
+    ├── sessions/          sessions persistantes (session-file-store)
+    └── bdc-avant-import-<ts>.json   sauvegardes de sécurité avant import
+```
+
+- Architecture imposée par la suite (Express, pas de framework front, pas d'étape de
+  build, pas de dépendance native) : voir `CONVENTIONS-SUITE-OSM.md` §4. Mise en œuvre
+  locale : CSS dans `public/style.css`, JS inline dans `index.html`, rendu par
+  concaténation de chaînes avec `esc()`.
+- Node >= 18. Port : env `PORT` (défaut 3005). Données : env `OSM_DATA_DIR`
+  (défaut `./data`).
+- Compte initial : `ADMIN_USER` / `ADMIN_PASS` (défaut `admin` / `ChangeMoi123!`).
+- **Dépendance `marked`** (rendu Markdown côté serveur) : JS pur, **aucune dépendance
+  native ni étape de build** (leçon `better-sqlite3` d'OSM-INCIDENT respectée).
+  Le HTML produit par `marked` passe ensuite par `sanitizeHtml()` : du HTML brut
+  inclus dans un fichier Markdown est donc assaini comme le reste.
+- **Stockage fichiers JSON** (décision v1) : faible concurrence d'écriture attendue
+  sur une base de connaissance ; écritures atomiques tmp + rename, endpoints
+  granulaires (pas de verrou `__rev`, dernière écriture gagnante par élément, comme
+  OSM-ITAM). Passage à SQLite envisageable si l'usage devient concurrent (voir §7).
+- **Docker : montage lié `./data:/data`** (décision du propriétaire, au lieu du volume
+  nommé) : les données sont visibles à côté du `docker-compose.yml`. Le conteneur
+  étant non-root (uid 1000), prévoir `mkdir -p data && sudo chown -R 1000:1000 data`
+  avant le premier lancement (documenté dans le compose et le README).
+
+### Sécurité implémentée (testée)
+Les exigences communes sont numérotées S1 à S19 dans `CONVENTIONS-SUITE-OSM.md` §6.
+Ne sont détaillées ici que les mises en œuvre **spécifiques à OSM-BDC**.
+
+- **S1 — Mots de passe** : `scrypt` du module `crypto` de Node depuis la v7.3
+  (N=16384, r=8, p=1, clé 64 octets), format commun `<sel hex>:<hash hex>`, comparaison
+  `timingSafeEqual`, 8 caractères minimum. **Migration transparente** : un hachage
+  bcrypt antérieur reste vérifiable et est réécrit en scrypt à la première connexion
+  réussie — aucune réinitialisation. Un avertissement au démarrage compte les hachages
+  restants. `scryptSync` bloque la boucle d'événements environ 60 ms, ce qui est sans
+  risque ici : le verrouillage anti-bruteforce répond 429 **avant** toute vérification.
+- **S3 — CSRF** : jeton par session exposé par `GET /api/me`, exigé en `X-CSRF-Token` sur
+  tout POST/PUT/DELETE de l'API.
+- **S8 — Garde-fous** : pas d'auto-suppression, pas de suppression ni de rétrogradation
+  du dernier admin.
+- **S6 — Anti-bruteforce** : 5 échecs par IP → verrouillage 15 min (en mémoire, purge
+  périodique) ; pendant le verrouillage, même le bon mot de passe est refusé (429).
+- **S5, S13 — Sessions** : `session-file-store`, cookie `osm.bdc.sid`. À remplacer par
+  le store commun quand `osm-common` existera (voir le plan de socle, chantier 1).
+- **S9 — Anti-XSS stocké** : `sanitizeHtml()` côté serveur sur tout contenu (éditeur riche
+  ET rendu Markdown, import compris). Depuis la v3, l'assainissement s'appuie sur
+  **`sanitize-html` (parseur `htmlparser2`, JS pur)** et non plus sur des expressions
+  régulières : l'ancienne implémentation était contournable par du HTML malformé
+  (`<scr<script>ipt>`). **Ne pas revenir à une approche regex.** Liste blanche sans
+  attribut : b, strong, i, em, u, p, br, ul, ol, li, div, span, h1-h6, pre, code,
+  blockquote, hr, del, table, thead, tbody, tr, th, td, et `a` dont le `href` est validé
+  (`https?://` | `mailto:` | `/` | `#`, sinon `#`) et forcé en `target="_blank"
+  rel="noopener noreferrer"`. `nonTextTags` supprime aussi le **contenu** des balises
+  script, style, textarea, noscript, iframe, object, embed.
+- **Contrôle d'accès serveur** par groupes (voir §3) ; tout refus = 404.
+- **Écritures atomiques** (tmp + rename) sur tous les fichiers JSON.
+- **Fichiers** : noms assainis (`[^a-zA-Z0-9._-]` remplacés), lecture par
+  `path.basename` (anti-traversal), téléchargements authentifiés ; pièces jointes
+  5 Mo, documents 20 Mo (limite JSON du serveur : 30 Mo pour le base64).
+
+### Rôles et permissions
+
+| Action | lecture | redacteur | admin |
+|---|---|---|---|
+| Consulter (selon ses groupes) : articles, documents, historique | oui | oui | oui |
+| Créer / modifier des articles, importer du Markdown | non | oui | oui |
+| Gérer les modèles de page | non | oui | oui |
+| Modifier le titre de l'instance | non | non | oui |
+| Consulter le rapport d'entretien | non | oui | oui |
+| Déposer / modifier documents et pièces jointes | non | oui | oui |
+| Créer / renommer / déplacer des catégories (visibles) | non | oui | oui |
+| Restreindre une catégorie à des groupes | non | non | oui |
+| Restaurer une version d'article | non | oui | oui |
+| Supprimer une pièce jointe | non | oui | oui |
+| Mettre à la corbeille / restaurer / purger un article ou un document | non | non | oui |
+| Supprimer une catégorie vide | non | non | oui |
+| Créer et restaurer une sauvegarde | non | non | oui |
+| Gérer comptes et groupes, export / import JSON | non | non | oui |
+
+### API (toutes JSON, préfixe /api sauf login/logout ; écriture = CSRF requis)
+
+| Méthode | Route | Accès | Rôle |
+|---|---|---|---|
+| POST | /login | public (rate-limité) | connexion (JSON) |
+| GET | /logout | session | déconnexion |
+| GET | /api/me | session | {username, displayName, role, csrf} |
+| GET | /api/categories | session | catégories visibles (+ `restricted` ; `groupIds` admin seulement) |
+| POST/PUT | /api/categories[/:id] | redacteur+ | création / renommage / déplacement (groupIds : admin) |
+| DELETE | /api/categories/:id | admin | suppression (400 si non vide) |
+| GET/POST/PUT/DELETE | /api/groups[/:id] | admin | groupes d'accès |
+| GET | /api/articles[/:id] | session | articles visibles / fiche (+ `backlinks`) |
+| POST | /api/preview | redacteur+ | rendu d'un contenu sans écriture (aperçu) |
+| GET | /api/settings | session | titre de l'instance |
+| PUT | /api/settings | admin | modification du titre |
+| GET | /api/templates | session | modèles de page disponibles |
+| POST/PUT/DELETE | /api/templates[/:id] | redacteur+ | gestion des modèles |
+| GET | /api/facets | session | tags et auteurs présents (listes de filtres) |
+| GET | /api/maintenance?jours= | redacteur+ | rapport d'entretien de la base |
+| GET | /api/search?q=&categorie=&tag=&auteur=&statut=&format=&jours=&type= | session | recherche plein texte + filtres |
+| GET | /api/summary | session | sommaire général (arborescence + contenu + totaux) |
+| POST | /api/articles | redacteur+ | création (404 si catégorie inaccessible) |
+| POST | /api/articles/import-markdown | redacteur+ | {files:[{name,content}], categoryId} → articles |
+| PUT | /api/articles/:id | redacteur+ | modification (champs modifiés à l'historique) |
+| DELETE | /api/articles/:id | admin | **mise à la corbeille** (soft-delete) |
+| POST | /api/articles/:id/attachments | redacteur+ | upload base64 (5 Mo) |
+| GET | /api/attachments/:file[?download=1] | session | consultation ou téléchargement (suit l'accès de l'article) |
+| DELETE | /api/articles/:id/attachments/:file | redacteur+ | retrait |
+| GET | /api/documents | session | documents visibles (+ `vue`) |
+| GET | /api/documents/:id | session | fiche d'un document (+ `vue`, `mime`, `extension`) |
+| GET | /api/articles/:id/images | session | images jointes réutilisables dans le contenu |
+| POST | /api/documents | redacteur+ | dépôt base64 (20 Mo) |
+| GET | /api/documents/:id/file[?download=1] | session | consultation en ligne ou téléchargement |
+| PUT | /api/documents/:id | redacteur+ | métadonnées / déplacement |
+| DELETE | /api/documents/:id | admin | **mise à la corbeille** (soft-delete) |
+| GET | /api/articles/:id/print[?print=0] | session | version imprimable HTML (export PDF navigateur) |
+| GET | /api/articles/:id/revisions | session | liste des versions (métadonnées) |
+| GET | /api/articles/:id/revisions/:rev | session | contenu d'une version |
+| POST | /api/articles/:id/revisions/:rev/restore | redacteur+ | restaure (archive la version courante avant) |
+| GET | /api/trash | admin | contenu de la corbeille (articles et documents) |
+| POST | /api/trash/articles/:id/restore · /documents/:id/restore | admin | restauration |
+| DELETE | /api/trash/articles/:id · /documents/:id | admin | purge définitive (irréversible) |
+| GET | /api/backups | admin | liste des sauvegardes + politique |
+| POST | /api/backups | admin | sauvegarde manuelle |
+| POST | /api/backups/restore | admin | restauration {file} (sauvegarde de sécurité avant) |
+| GET | /api/history?limit=&itemId= | session | audit log filtré selon les accès |
+| GET | /api/export | admin | export complet {state, groups, history} |
+| POST | /api/import | admin | import complet (sauvegarde de sécurité avant) |
+| GET/POST/PUT/DELETE | /api/users[/:username] | admin | gestion des comptes |
+
+Pages : `/` et `/index.html` (session), `/login.html` (public).
+
+---
+
+### Durcissement HTTP (v7.2)
+- `app.disable('x-powered-by')` : la signature Express n'est plus envoyée.
+- Middleware global : `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+  no-referrer`, `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` minimale.
+- **Content-Security-Policy** sur les pages HTML uniquement (connexion, application,
+  version imprimable) : `default-src 'self'`, `object-src 'none'`, `frame-ancestors
+  'self'`, `frame-src 'self'` (visionneuse PDF interne). `'unsafe-inline'` est requis
+  pour script et style : l'application est en JS embarqué sans étape de build —
+  assumé, la CSP bloque malgré tout toute ressource et toute exfiltration externes.
+  **Décision** : les routes `/api/` ne portent pas de CSP (réponses JSON ou fichiers ;
+  une CSP sur un PDF peut gêner le lecteur intégré du navigateur), sauf la version
+  imprimable qui est une page HTML servie sous `/api/` et la reçoit explicitement.
+- **Alerte de mot de passe par défaut** : à la connexion, si le mot de passe soumis
+  est `ChangeMoi123!`, la session porte `defaultPassword`, exposé par `/api/me` ;
+  le client affiche un bandeau rouge tant que le mot de passe n'est pas changé.
+- Image Docker épinglée sur `node:22-alpine` (plus de `lts-alpine` flottant).
+
+## 5. Modèle de données
+
+### bdc.json (v2)
+
+```jsonc
+{
+  "meta": { "title": "Wiki interne", "version": 4, "counterArt": 12, "counterDoc": 3, "counterTpl": 6 },
+  // meta.title = titre affiche, propre a l'instance (defaut : env APP_TITLE ou OSM-BDC)
+  "templates": [
+    { "id": 1, "nom": "Procédure d'exploitation", "description": "Mode opératoire pas à pas",
+      "format": "markdown", "contenu": "## Objet\n\n..." }
+  ],
+  "categories": [
+    { "id": 1753034000001, "name": "Sécurité", "parentId": null, "groupIds": [] },
+    { "id": 1753034000002, "name": "PSSI", "parentId": 1753034000001,
+      "groupIds": [1753034000009] }        // restreinte au(x) groupe(s) listé(s)
+  ],
+  "articles": [{
+    "id": 1753034000005, "ref": "ART-0001",
+    "titre": "PSSI de l'organisation",
+    "categoryId": 1753034000002,           // null = sans catégorie (visible par tous)
+    "tags": ["pssi", "gouvernance"],
+    "statut": "publie",                    // brouillon | publie | archive
+    "epingle": false,
+    "format": "markdown",                  // html | markdown
+    "contenu": "# PSSI\n\n...",            // SOURCE : Markdown brut OU HTML assaini
+    "contenuHtml": "<h1>PSSI</h1>...",     // rendu final assaini (toujours affiché)
+    "resume": "PSSI ...",                  // 200 caractères, calculé serveur
+    "createdAt": "...", "createdBy": "Administrateur",
+    "updatedAt": "...", "updatedBy": "Administrateur",
+    "deleted": false, "deletedAt": null, "deletedBy": null,   // corbeille (v3)
+    "attachments": [{ "file": "<id>-<ts>-annexe.pdf", "name": "annexe.pdf",
+                      "size": 12345, "by": "...", "at": "..." }]
+  }],
+  "documents": [{
+    "id": 1753034000007, "ref": "DOC-0001",
+    "name": "PSSI signée.pdf", "file": "<id>-<ts>-PSSI_signee.pdf", "size": 245000,
+    "categoryId": 1753034000002, "description": "Version signée 2026",
+    "tags": ["pssi"], "by": "...", "at": "...", "updatedAt": "...", "updatedBy": "...",
+    "deleted": false, "deletedAt": null, "deletedBy": null    // corbeille (v3)
+  }]
+}
+```
+
+`revisions/<articleId>.json` : `[{ rev, at, by, titre, format, contenu, contenuHtml }]`,
+la plus récente en tête, 30 conservées ; `rev` est incrémental et jamais réutilisé.
+`backups/backup-<ts>.json` : `{ createdAt, reason, state, groups, history, users }`.
+`groups.json` : `[{ "id": 1753034000009, "name": "RSSI", "members": ["rssi1"] }]`.
+`users.json` : `[{ "username", "displayName", "role", "hash" }]` (bcrypt).
+`history.json` : voir §3.
+
+Règles : `contenuHtml` est TOUJOURS ce qui est affiché (jamais `contenu` directement,
+sauf dans l'éditeur) ; il est recalculé par le serveur à chaque écriture et à l'import.
+Les références `ART-` / `DOC-` ne sont jamais réutilisées.
+
+### Migration v3 → v4 (automatique au démarrage, testée)
+Détection : `meta.version < 4`. Ajout de `state.templates` avec les trois modèles
+fournis et de `meta.counterTpl`, puis `meta.version = 4`. Aucun article ni document
+n'est touché.
+
+### Migration v2 → v3 (automatique au démarrage, testée)
+Détection : `meta.version < 3`. Ajout de `deleted: false`, `deletedAt: null`,
+`deletedBy: null` sur tous les articles et documents existants, puis `meta.version = 3`.
+Aucune donnée n'est touchée par ailleurs. Les répertoires `revisions/` et `backups/`
+sont créés au démarrage ; les articles existants n'ont simplement aucune version
+archivée tant qu'ils n'ont pas été modifiés.
+
+### Migration v1 → v2 (automatique au démarrage, testée)
+Détection : `meta.version` absent ou < 2. Transformations : `meta.categories`
+(chaînes) → entités `categories` racines ; `articles[].categorie` (chaîne) →
+`categoryId` (les catégories inconnues sont créées) ; `meta.counter` → `counterArt` ;
+ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html"` et
+`contenuHtml = contenu` ; entrées d'historique `articleId` → `itemId` ;
+`meta.version = 2`. Les restrictions de groupes sont à poser ensuite à la main.
+
+---
+
+## 6. Historique des décisions (pour ne pas régresser)
+
+1. **v1** : base de connaissance minimale. Choix du propriétaire : éditeur riche
+   (comme OSM-GRC), stockage fichiers JSON (faible concurrence, pas de SQLite),
+   audit log simple sans versionnage, port 3005. Articles `ART-xxxx`, catégories
+   simples (liste de chaînes), tags, épinglage, statuts, pièces jointes, recherche,
+   rôles admin/redacteur/lecture, export/import JSON. Sécurité d'emblée au niveau
+   OSM-GRC + sessions persistantes d'OSM-ITAM (CSRF, bcrypt, mdp 8 min,
+   régénération de session, anti-bruteforce, garde-fous admin, sanitizeHtml,
+   écritures atomiques, anti-traversal).
+2. **v2** : demandes du propriétaire — rédaction **Markdown**, import
+   de fichiers **.md**, import de **documentation** (PDF…), **catégories et
+   sous-catégories** avec tri/rangement, **accès par section** (ex. PSSI réservée
+   au RSSI). Arbitrages rendus par le propriétaire :
+   - **les deux formats** (HTML et Markdown) coexistent, au choix par article
+     (pas de remplacement de l'éditeur riche) ;
+   - accès restreints par **groupes d'utilisateurs personnalisés** (pas par rôles,
+     pas par listes d'utilisateurs par catégorie) ;
+   - Docker en **montage lié `./data`** à côté du compose (plus de volume nommé).
+   Décisions d'implémentation à conserver :
+   - rendu Markdown **côté serveur** (`marked`, JS pur) puis `sanitizeHtml()` dans
+     tous les cas — jamais de rendu Markdown non assaini ;
+   - contrôle d'accès **côté serveur** sur toutes les routes, refus = **404**
+     (ne pas révéler l'existence), y compris à l'écriture (`checkBodyCategory()` :
+     refus explicite plutôt que rangement silencieux hors catégorie) ;
+   - la restriction s'évalue sur **toute la chaîne d'ancêtres** (chaque niveau
+     restreint doit être satisfait) ;
+   - restrictions définies par l'**admin uniquement** ; rédacteur peut créer /
+     renommer / déplacer des catégories visibles ;
+   - suppression de catégorie : admin et **uniquement si vide** ;
+   - pas de conversion automatique HTML ↔ Markdown à la bascule de format ;
+   - liste blanche HTML étendue (titres, code, tableaux…) pour couvrir la sortie
+     de `marked` — tout ajout de balise doit rester sans attribut.
+
+3. **v3** : durcissement « protection du contenu », demandé après revue
+   de la v2 — le risque principal d'une base de connaissance n'est pas l'intrusion mais
+   la perte de contenu.
+   - **Corbeille** : la suppression d'articles et de documents devient réversible
+     (soft-delete `deleted` / `deletedAt` / `deletedBy`), sur le modèle d'OSM-INCIDENT.
+     Purge définitive explicite et purge automatique après rétention.
+   - **Versions d'articles** : instantané du contenu avant chaque modification de titre
+     ou de texte, dans `revisions/`, avec comparaison ligne à ligne et restauration.
+     Décision : fichiers séparés par article (pas un fichier global) pour éviter de
+     charger tout l'historique de contenu à chaque écriture ; 30 versions conservées.
+     Décision : un changement de statut, de catégorie ou de tags **ne crée pas** de
+     version (elles resteraient inexploitables, noyées dans le bruit).
+   - **Sauvegardes périodiques automatiques** sur le modèle d'OSM-ITAM (24 h, rotation
+     `BACKUP_KEEP`, sauvegarde de sécurité avant toute restauration).
+   - **`sanitizeHtml()` réécrit avec `sanitize-html`** (parseur `htmlparser2`, JS pur) :
+     l'implémentation par expressions régulières de la v1 était contournable par du HTML
+     malformé. **Décision structurante : ne jamais revenir à un assainissement regex.**
+   Arbitrages conservés : la mise à la corbeille et la purge restent réservées à l'admin
+   (pas d'élargissement des droits de suppression) ; la restauration d'une version est
+   ouverte au rédacteur, puisqu'elle n'est jamais destructive.
+
+4. **v4** : confort de rédaction et navigation, demandés après la v3.
+   - **Aperçu Markdown** rendu par le serveur (`POST /api/preview`) et non par un
+     moteur client : garantie que l'aperçu est exactement le contenu stocké.
+   - **Recherche plein texte** côté serveur avec extraits et classement, en respectant
+     les groupes d'accès et la corbeille.
+   - **Liens internes `[[ART-xxxx]]`** : la référence est stockée, le titre est résolu
+     à l'affichage (pas de libellé périmé), liens morts signalés, liens entrants
+     calculés et affichés sur la fiche citée.
+   - **Typographie** (police, taille, couleur, surlignage) via `styleWithCSS`, avec une
+     liste blanche stricte de propriétés CSS côté serveur. Décision : autoriser le
+     `style` mais **uniquement des propriétés typographiques** — jamais `position`,
+     `url()` ni rien qui permette de sortir du flux ou de charger une ressource.
+   - **Navigation** : onglet Sommaire (nouvelle page d'accueil), sommaire d'article,
+     fil d'Ariane, arborescence repliable, adresses partageables `#ART-xxxx`.
+   - **Tests frontend jsdom** (`tests/test-front.js`), chantier n°3 de la v2 traité.
+
+5. **v5** : « faire de vraies procédures », demandé après la v4.
+   - **Images dans les articles**, uniquement hébergées par l'outil (décision de
+     sécurité et de pérennité, voir §3). Téléversement par bouton, collage ou
+     glisser-déposer ; enregistrement automatique de l'article si nécessaire.
+   - **Consultation des documents dans le navigateur** (PDF, images, texte, audio,
+     vidéo) avec une liste blanche de types affichables en ligne et une liste noire
+     stricte de types qui ne le seront jamais (HTML, SVG, XML, JS).
+   - **Une page par article et par document**, avec adresses `#ART-` et `#DOC-`.
+   Décision d'implémentation : aucune bibliothèque de rendu PDF n'est embarquée (pas de
+   dépendance lourde ni d'étape de build) — on s'appuie sur la visionneuse native du
+   navigateur via une iframe, avec repli explicite vers le téléchargement.
+
+6. **v6** : outils de rédaction, à la suite d'une remarque du
+   propriétaire sur la barre d'outils devenue brouillonne.
+   - **Barre d'outils réorganisée** : groupes, séparateurs, icônes SVG inline et menus
+     déroulants (couleur, police, insertion). Règle à conserver : tout nouvel outil
+     rejoint un menu existant plutôt que d'allonger la barre.
+   - **Tableaux personnalisables** et **placement des images** par barres contextuelles
+     qui n'apparaissent que sur l'élément concerné.
+   - **Aide Markdown** : barre d'insertion de syntaxe + mémo détaillé repliable.
+   - **Export PDF** par version imprimable côté serveur, sans bibliothèque PDF.
+
+7. **v6.1 (correctifs)** : deux régressions introduites par la refonte de la barre
+   d'outils, signalées par le propriétaire.
+   - **Le formulaire document était imbriqué dans le panneau d'édition d'article**
+     (fermeture de balise manquante lors de l'extraction des modales en v5) : comme le
+     panneau parent est masqué, le bouton « Ajouter un document » semblait sans effet.
+     Corrigé, et couvert par un test de structure (panneaux frères) plus des contrôles
+     de visibilité réelle.
+   - **Le gestionnaire de changement de format avait été supprimé** avec l'ancienne
+     barre d'outils : choisir « Markdown » n'affichait plus la zone de saisie
+     correspondante. Restauré, avec masquage des barres contextuelles de l'éditeur
+     riche en mode Markdown.
+   Leçon à retenir : après toute réécriture d'un bloc de balisage, vérifier
+   **l'équilibre des balises** et la **visibilité effective** des éléments, pas
+   seulement leur style en ligne.
+
+8. **v7 (état actuel)** : entretien et productivité, choisis parmi dix propositions
+   inspirées de Confluence, DokuWiki et EasyRedmine.
+   - **Modèles de page** (Confluence) : la régularité de rédaction ne se décrète pas,
+     elle s'outille. Décision : modèles modifiables et supprimables, y compris ceux
+     fournis — rien n'est figé dans le code.
+   - **Recherche avancée** : opérateurs `"expression"` et `-exclusion`, filtres
+     combinables et utilisables **sans mot-clé**, facettes alimentées par le contenu
+     réel et filtrées par les droits.
+   - **Rapport d'entretien** (DokuWiki) : calcul à la demande, aucune donnée stockée,
+     et restriction au contenu visible du demandeur — un rédacteur ne doit pas
+     découvrir l'existence d'un article restreint par le biais du rapport.
+
+9. **v7.1 (positionnement)** : deux arbitrages du propriétaire.
+   - **Port 3005 confirmé** — reste à reporter dans les autres outils de la suite.
+   - **Wiki généraliste mais sécurisé** : neutralisation du vocabulaire (catégories
+     par défaut Procédures / Documentation / Comptes rendus, modèles génériques),
+     titre d'instance configurable, et ajout de deux modèles couvrant les documents
+     normatifs et les tests d'exercice, pour servir les usages PSSI / PCA / PRA sans
+     spécialiser l'outil. Le niveau de sécurité, lui, ne bouge pas.
+
+10. **v7.2 (durcissement final et installation)** : demande du propriétaire d'une
+    version « finale » côté sécurité et installation, prête à être reliée au reste
+    de la suite. Contenu : en-têtes HTTP durcis (voir §4), alerte de mot de passe
+    par défaut, image épinglée `node:22-alpine`, et README d'exploitation complet
+    (liste de mise en service, exemple nginx, sauvegarde/restauration par archive du
+    dossier `data`, procédure de mise à jour, synthèse de ce qui est couvert et de
+    ce qui ne l'est pas : pas de HTTPS intégré, pas de double facteur, pas
+    d'antivirus sur les dépôts). Les fonctionnalités reprendront après le
+    raccordement à la suite.
+
+Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
+consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
+motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit figurer au
+§1.1 ci-dessus, pas se perdre dans cet historique.
+
+---
+
+## 7. Travaux restants identifiés (non faits, par ordre conseillé)
+
+1. **Reporter le port 3005 dans le reste de la suite** (le port est confirmé). Deux
+   gestes, à faire dans les autres projets : ajouter la ligne OSM-BDC / 3005 aux
+   tableaux « suite » des CONTEXTE-PROJET d'OSM-GRC, d'OSM-ITAM et d'OSM-INCIDENT, et
+   renseigner l'URL dans l'objet `OUTILS` en tête du script de `views/grc.html` côté
+   OSM-GRC, pour que son onglet « Base de connaissance » pointe vers la bonne adresse.
+   Le port 3003 pressenti d'OSM-RISQUE reste, lui, à confirmer.
+2. **Déploiement Docker : VALIDÉ le 21/07/2026** (chantier clos). `docker compose
+   up -d --build` a été exécuté avec succès par le propriétaire sur WSL2 / Ubuntu :
+   construction de l'image, montage lié, publication `3005:3000` et démarrage
+   confirmés. Ce point n'est donc plus une inconnue. Deux pièges rencontrés à
+   l'installation, à ressortir pour les autres outils de la suite :
+   - **Droits sur le socket Docker** : `permission denied ... /var/run/docker.sock`.
+     Sous Docker Desktop, activer l'intégration WSL de la distribution ; sous Docker
+     installé dans WSL, `sudo usermod -aG docker $USER` puis rouvrir la session.
+   - **Emplacement du projet** : ne jamais le placer sous `/mnt/c/...`, a fortiori
+     dans un dossier synchronisé (OneDrive). Les permissions Linux n'y sont pas
+     réelles (le `chown 1000:1000` du dossier `data` est sans effet), les écritures
+     atomiques se comportent mal, la synchronisation cloud peut corrompre une base
+     en cours d'écriture et exfiltre les données. Le projet doit vivre dans le
+     système de fichiers Linux (`~/osm/osm-bdc`), ce qui est aussi bien plus rapide.
+
+3. **Prévisualisation des formats bureautiques** (Word, Excel, PowerPoint) : non
+   traitée, faute d'une solution sans dépendance lourde. Les fichiers restent
+   téléchargeables. À réexaminer si le besoin se confirme.
+4. **Recherche dans les PDF** : la recherche plein texte couvre les articles mais pas
+   le texte contenu dans les documents déposés. Nécessiterait une extraction à
+   l'import (bibliothèque JS pure à évaluer, pas de dépendance native).
+5. **Sauvegarde des fichiers binaires** : les sauvegardes automatiques ne contiennent
+   que le JSON (contenus et métadonnées). Les pièces jointes et documents déposés
+   restent uniquement dans `attachments/` et `documents/`. Prévoir soit une archive
+   incluant les fichiers, soit une consigne de sauvegarde du répertoire complet
+   (documentée dans le README, mais non automatisée).
+6. Limite connue du filtrage d'historique : les entrées d'éléments **purgés**
+   ne peuvent plus être rattachées à une catégorie et restent visibles (titre
+   compris) pour tous les utilisateurs authentifiés. Les éléments en corbeille, eux,
+   restent correctement filtrés (ils existent encore avec leur `categoryId`).
+7. **Raccordement à la suite OSM (prochain chantier annoncé par le propriétaire)** :
+   commencer par les liens croisés (OSM-BDC dans l'objet `OUTILS` d'OSM-GRC, lien
+   retour vers le tableau de bord dans l'en-tête d'OSM-BDC, port 3005 reporté dans
+   les CONTEXTE-PROJET des autres outils). L'étape d'après — API de lecture à jeton
+   pour afficher des procédures liées depuis OSM-INCIDENT ou OSM-GRC — se décidera
+   à ce moment-là ; ne rien implémenter d'ici là.
+8. Confort restant : glisser-déposer pour ranger les articles entre catégories ;
+   date de revue par article (indicateur de contenu périmé, sur le modèle des
+   pastilles d'échéance d'OSM-INCIDENT) ; export PDF d'un article ou d'une branche ;
+   sauvegarde automatique du brouillon en cours de rédaction ; page des tags ;
+   remplacement de `document.execCommand` (déprécié — chantier commun avec OSM-GRC,
+   d'autant plus sensible maintenant que la typographie s'appuie dessus).
+
+---
+
+## 8. Comment tester
+
+**Conventions — `node tests/test-conventions.js`** (127 contrôles, chantier 0 bis :
+version réconciliée, union des six variantes qui avaient divergé) : analyse statique de
+la conformité à `CONVENTIONS-SUITE-OSM.md`, sans serveur ni dépendance. Script **commun
+à la suite**, identique octet pour octet dans les six outils ; seul `osm-conventions.json`
+change. À lancer en premier, c'est le plus rapide. `npm run test:all` enchaîne les trois
+suites.
+
+**API — `bash tests/test-api.sh`** (126 cas, serveur jetable sur un port et un dossier
+temporaires ; contrainte d'environnement de développement : le serveur ne survit pas
+entre deux commandes, le script démarre/teste/arrête donc en une seule exécution ;
+penser à `export no_proxy=127.0.0.1` pour curl en local). Couverture :
+- Auth : 302 pages / 401 API sans session, login KO/OK, CSRF absent → 403.
+- **XSS (critique)** : article HTML avec script/onclick/javascript:/img onerror →
+  tout retiré, lien https conservé avec `noopener` ; article **Markdown** avec HTML
+  hostile inclus → rendu (h1, strong, liste, tableau, lien) assaini.
+- Import Markdown : 2 fichiers → 2 brouillons, titres depuis `# titre` ou nom de
+  fichier.
+- Documents : dépôt (`DOC-0001`), téléchargement.
+- **Contrôle d'accès (critique, ne pas supprimer)** : arborescence
+  « Sécurité > PSSI » restreinte au groupe RSSI ; membre → 200 partout ;
+  non-membre → contenu absent des listes (articles, catégories) et **404** sur
+  l'accès direct à l'article, au document, à la pièce jointe, à l'écriture dans la
+  catégorie, et historique filtré ; cycle parent/enfant → 400 ; suppression de
+  catégorie non vide → 400 ; `/api/groups` hors admin → 403.
+- Rôles : écriture en lecture → 403, suppression en rédacteur → 403, export hors
+  admin → 403, mot de passe court → 400, auto-suppression et rétrogradation du
+  dernier admin → 400.
+- **Migration de hachage (v7.3, cas critique)** : serveur jetable distinct amorcé avec
+  un hachage bcrypt — avertissement au démarrage, ancien mot de passe accepté, hachage
+  réécrit au format scrypt sur le disque, reconnexion réussie, mauvais mot de passe
+  toujours refusé.
+- **Durcissement (v7.2)** : CSP et en-têtes présents sur les pages, absents des
+  réponses API et des fichiers, présents sur la version imprimable ; signature
+  Express retirée ; `defaultPassword` vrai avec le mot de passe livré, faux après
+  changement (vérifié bout en bout) ; bandeau affiché côté client.
+- **Réglages et modèles (v7.1)** : titre par défaut exposé, modification réservée à
+  l'admin (403 pour un rédacteur), titre repris dans la version imprimable ; six
+  modèles neutres fournis, dont le document de référence (cycle de vie, rôles) adapté
+  aux PSSI / PCA / PRA.
+- **Modèles, recherche avancée et entretien (v7)** : trois modèles fournis au premier
+  démarrage et contenu exploitable ; création, renommage, suppression, assainissement
+  d'un modèle HTML, refus en lecture seule ; expression exacte, exclusion par tiret,
+  plusieurs mots tous exigés, filtres statut / tag / catégorie (branche entière) /
+  type, filtres seuls sans mot-clé, contrôle d'accès conservé sur la recherche et les
+  facettes ; rapport d'entretien (lien mort détecté, article vide, sans tag, sans
+  catégorie, catégories vides, période paramétrable, filtrage par accès, 403 en
+  lecture seule, 200 pour un rédacteur).
+- **Export PDF et mise en page (v6)** : version imprimable (structure, `@media print`,
+  chemin de catégories, impression automatique, `?print=0`, contrôle d'accès, type
+  `text/html`) ; styles de placement conservés (`width`, `margin-left:auto`,
+  `border-left`, `vertical-align`) et `position` retiré.
+- **Images et service de fichiers (critique, v5)** : image interne conservée avec son
+  style, image externe et `src="javascript:"` retirées ; image en Markdown ; liste des
+  images jointes ; en-têtes de service (`image/png` + `inline` + `nosniff`, puis
+  `attachment` + `octet-stream` avec `?download=1`) ; PDF servi en `application/pdf`
+  inline ; **fichier HTML et fichier SVG jamais servis en ligne** ; fiche document
+  soumise au contrôle d'accès.
+- **HTML malformé (critique, v3)** : `<scr<script>ipt>`, `<img onerror>`,
+  `javascript:` obfusqué par entité, `onmouseover`, `<svg/onload>` → tout neutralisé,
+  `<div>ok</div>` conservé. Ce cas échouait avec l'assainisseur par regex.
+- **Versions** : 2 modifications → 2 versions ; la version 1 contient bien le texte
+  d'origine ; restauration → contenu d'origine rétabli **et** version courante archivée
+  (3 versions) ; une modification de statut seul n'ajoute **pas** de version.
+- **Corbeille** : suppression → absent des listes et 404 en accès direct, présent dans
+  `/api/trash` avec `deletedBy` ; `/api/trash` hors admin → 403 ; restauration → 200 ;
+  purge → disparu de la corbeille ; purge d'un élément non mis en corbeille → 400 ;
+  document en corbeille → téléchargement 404, puis 200 après restauration.
+- **Sauvegardes** : sauvegarde créée au démarrage, sauvegarde manuelle, `/api/backups`
+  hors admin → 403, nom de fichier de restauration invalide (`../users.json`) → 400,
+  restauration → sauvegarde de sécurité créée et état intact.
+- Anti-traversal → 404 ; export → import (sauvegarde de sécurité créée, comptes et
+  restrictions conservés) ; anti-bruteforce en dernier (verrouille l'IP) : 6e
+  tentative → 429, bon mot de passe refusé pendant le verrouillage.
+
+**Purge automatique et sauvegarde au démarrage** (vérifié à la main, à rejouer après
+modification de `scheduledMaintenance()`) : mettre un article à la corbeille, vieillir
+son `deletedAt` dans `bdc.json`, redémarrer avec `TRASH_RETENTION_DAYS=30` → l'article
+est purgé, l'action `purge_auto` apparaît dans l'audit log, et une sauvegarde est créée
+dans `backups/`.
+
+**Migration** : démarrer sur un `bdc.json` v3 (sans `templates`) → migration loguée,
+trois modèles ajoutés, `meta.counterTpl` posé, `meta.version: 4`, articles intacts.
+Puis sur un `bdc.json` v1 (meta.counter, meta.categories en
+chaînes, articles.categorie) → migration loguée, catégories converties en entités
+(orphelines créées), articles en `format: html` avec `contenuHtml`, `meta.version: 2`.
+Validé à la main ; à rejouer après toute modification de `migrateFromJSON`/du schéma.
+
+**Persistance** : validée à la main — redémarrage sur le même `OSM_DATA_DIR` : session
+encore valide (cookie), articles/documents/pièces jointes retrouvés.
+
+**Frontend — `node tests/test-front.js`** (101 cas, jsdom branché sur un vrai serveur
+jetable, méthode reprise d'OSM-ITAM). Piège à connaître : le `fetch` proxifié doit être
+injecté dans `beforeParse`, car l'application s'initialise dès l'analyse du document ;
+et les clics simulés doivent être `cancelable: true`, sinon `preventDefault()` est
+ignoré et jsdom suit les `href="#"`. Couverture : absence d'erreur JavaScript au
+chargement, onglet Sommaire (totaux, arborescence, épinglés, récents), navigation
+depuis le sommaire, fil d'Ariane, sommaire d'article et ancres, liens internes résolus
+avec le titre actuel, liens entrants, adresse partageable, recherche plein texte
+(panneau, extrait, surlignage, effacement), arborescence repliable, aperçu Markdown
+(rendu et assainissement, masquage), palettes et sélecteurs de typographie.
+**Piège majeur à connaître (corrigé en v6.1)** : vérifier la visibilité d'un élément
+par son seul `style.display` est insuffisant — un panneau **imbriqué par erreur** dans
+un panneau masqué passe le test alors qu'il est invisible dans un vrai navigateur
+(jsdom ne calcule pas la mise en page). Les tests utilisent désormais `estVisible()`,
+qui remonte toute la chaîne des ancêtres avec `getComputedStyle`, et un cas vérifie que
+`#list-panel`, `#article-view`, `#edit-panel` et `#doc-edit-panel` sont bien **frères**.
+Depuis la v5 : mode page (liste masquée, retour à la liste, adresse nettoyée), page
+d'un document PDF (visionneuse intégrée, téléchargement, fil d'Ariane), page d'un
+document texte affiché en clair, adresse `#DOC-0001`, téléversement d'une image avec
+enregistrement automatique de l'article, insertion de la balise Markdown et image
+visible dans l'aperçu, **édition dans la page** (absence de modale d'édition, boutons
+Modifier en haut et en bas, formulaire affiché à la place de la liste et de la fiche,
+champs pré-remplis, enregistrement puis retour sur la page, annulation, édition et
+enregistrement de la fiche d'un document). Depuis la v6 : menus déroulants de la barre
+d'outils (ouverture, exclusivité, fermeture au clic extérieur), mémo Markdown
+(affichage, contenu, fermeture), insertions Markdown (titre, tâches, tableau),
+barre contextuelle de tableau (ajout de ligne et de colonne, bascule d'en-tête),
+barre contextuelle d'image (centrage, redimensionnement, déplacement), bouton d'export
+PDF et URL ouverte, et depuis la v6.1 : structure en panneaux frères, parcours complet
+d'ajout d'un document (formulaire réellement visible, champ fichier, nom pré-rempli,
+création puis ouverture de la page) et bascule du format éditeur riche ↔ Markdown dans
+les deux sens. Depuis la v7 : sélecteur de modèle (présent à la création, absent en
+modification), application d'un modèle (contenu, format et description), enregistrement
+de l'article issu du modèle, panneau de recherche avancée (ouverture, facettes chargées,
+filtre seul sans mot-clé, réinitialisation), onglet Entretien (indicateurs, neuf
+sections, ouverture directe de l'article concerné).
+Limites de jsdom : impression, rendu CSS réel, rendu réel du PDF dans l'iframe et
+`document.execCommand` (donc l'application effective des couleurs et polices est à
+vérifier dans un navigateur).
+
+**Frontend (vérifications manuelles complémentaires)** : rendu des onglets,
+arborescence et compteurs, marqueur `[R]`, bascule éditeur riche ↔ Markdown dans la
+modale d'article, rendu d'un article Markdown (titres, tableaux), import de fichiers
+.md, modale document, gestion des catégories (restriction par groupes en admin),
+gestion des groupes, historique, export/import.
+
+**Rappel** : `node --check server.js` et l'extraction du script inline
+d'`index.html` vers `node --check` détectent la majorité des régressions de syntaxe.

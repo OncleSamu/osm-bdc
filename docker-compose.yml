@@ -1,0 +1,23 @@
+services:
+  osm-bdc:
+    build: .
+    container_name: osm-bdc
+    ports:
+      - "3005:3000"
+    volumes:
+      # Donnees dans le dossier ./data a cote de ce fichier (decision du proprietaire).
+      # Le conteneur tourne en utilisateur non-root (uid 1000) : creer le dossier avant
+      # le premier lancement si besoin :  mkdir -p data && sudo chown -R 1000:1000 data
+      - ./data:/data
+    environment:
+      - NODE_ENV=production
+      # A definir imperativement avant une mise en service reelle :
+      # - SESSION_SECRET=une-longue-chaine-aleatoire
+      # - ADMIN_USER=admin
+      # - ADMIN_PASS=un-mot-de-passe-fort
+      # Retention et sauvegardes (valeurs par defaut indiquees) :
+      # - BACKUP_KEEP=14
+      # - TRASH_RETENTION_DAYS=30
+      # Derriere un reverse proxy HTTPS :
+      # - TRUST_PROXY=1
+    restart: unless-stopped
