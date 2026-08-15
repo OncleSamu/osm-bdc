@@ -10,10 +10,6 @@
 const express = require('express');
 const session = require('express-session');
 const FileStore = require('session-file-store')(session);
-// bcryptjs n'est conserve que pour VERIFIER les hachages des versions
-// anterieures a la v7.3 et les migrer vers scrypt a la connexion. Plus aucun
-// hachage n'est produit avec. Voir hashPassword() / verifyPassword().
-const bcrypt = require('bcryptjs');
 const { marked } = require('marked');
 const sanitizeLib = require('sanitize-html');
 const fs = require('fs');
@@ -41,8 +37,10 @@ const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const MAX_ATTACH_SIZE = 5 * 1024 * 1024;   // pieces jointes d'article : 5 Mo (comme la suite)
 const MAX_DOC_SIZE = 20 * 1024 * 1024;     // documents de la bibliotheque : 20 Mo
 const HISTORY_MAX = 2000;
+// Plus appliquee ici : la creation et la modification des comptes se font
+// desormais dans OSM-ANNUAIRE. Conservee en reference, pour rester alignee
+// sur le minimum impose la-bas.
 const PASSWORD_MIN = 8;
-const ROLES = ['admin', 'redacteur', 'lecture'];
 const REVISIONS_KEEP = 30;                 // versions conservees par article
 const BACKUP_KEEP = parseInt(process.env.BACKUP_KEEP || '14', 10);
 const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -193,14 +191,8 @@ if (!state) {
 // Hachage des mots de passe  [CONVENTION SUITE S1]
 // ---------------------------------------------------------------------------
 // scrypt du module crypto de Node : aucune dependance, fonction memoire-dure
-// (donc bien plus couteuse a attaquer par GPU que bcrypt), maintenue par Node
-// lui-meme. Format unique pour toute la suite : "<sel hex>:<hash hex>".
-//
-// Les hachages bcrypt produits par les versions anterieures restent verifiables
-// et sont REECRITS EN SCRYPT a la premiere connexion reussie : aucune
-// reinitialisation de mot de passe n'est necessaire. bcryptjs pourra etre retire
-// des dependances quand plus aucun hachage bcrypt ne subsistera (un avertissement
-// au demarrage indique combien il en reste).
+// (donc bien plus couteuse a attaquer par GPU), maintenue par Node lui-meme.
+// Format unique pour toute la suite : "<sel hex>:<hash hex>".
 //
 // Note : scryptSync bloque la boucle d'evenements le temps du calcul (~60 ms).
 // C'est acceptable ici parce que le verrouillage anti-bruteforce (S6) repond 429
@@ -209,24 +201,10 @@ if (!state) {
 const SCRYPT_KEYLEN = 64;
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16);
-  const derived = crypto.scryptSync(String(password), salt, SCRYPT_KEYLEN, SCRYPT_PARAMS);
-  return salt.toString('hex') + ':' + derived.toString('hex');
-}
-
-// Un hachage bcrypt commence par $2a$, $2b$ ou $2y$.
-function isLegacyHash(stored) {
-  return /^\$2[aby]?\$/.test(String(stored || ''));
-}
-
 // Comparaison en temps constant  [CONVENTION SUITE S2]
 function verifyPassword(password, stored) {
   const s = String(stored || '');
   if (!s) return false;
-  if (isLegacyHash(s)) {
-    try { return bcrypt.compareSync(String(password || ''), s); } catch (e) { return false; }
-  }
   const sep = s.indexOf(':');
   if (sep < 1) return false;
   let salt, attendu, calcule;
@@ -239,25 +217,47 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(calcule, attendu);
 }
 
-let users = readJSON(FILES.users, null);
-if (!users || !Array.isArray(users) || users.length === 0) {
-  const initialUser = process.env.ADMIN_USER || 'admin';
-  const initialPass = process.env.ADMIN_PASS || 'ChangeMoi123!';
-  users = [{
-    username: initialUser,
-    displayName: 'Administrateur',
-    role: 'admin',
-    hash: hashPassword(initialPass)
-  }];
-  writeJSON(FILES.users, users);
-  console.log('[OSM-BDC] Compte initial créé : ' + initialUser + ' (changez le mot de passe immédiatement)');
+// ---------------------------------------------------------------------------
+// Comptes : lus depuis l'annuaire partage de la suite (chantier 4 option A).
+// OSM-BDC ne stocke plus aucun compte localement ; l'ancien fichier, s'il
+// existe encore d'un demarrage anterieur, est archive une fois pour toutes.
+// ---------------------------------------------------------------------------
+if (fs.existsSync(FILES.users)) {
+  fs.renameSync(FILES.users, FILES.users + '.pre-annuaire');
+  console.log('[OSM-BDC] Ancien fichier de comptes archive : users.json.pre-annuaire');
+}
+
+const ANNUAIRE_FILE = process.env.OSM_ANNUAIRE_FILE
+  || path.join(__dirname, '..', 'osm-annuaire', 'data', 'annuaire.json');
+
+function lireAnnuaire() {
+  try { return JSON.parse(fs.readFileSync(ANNUAIRE_FILE, 'utf8')); } catch (e) { return { users: [] }; }
+}
+
+// Adapte un compte de l'annuaire partage a la forme attendue par le reste du
+// fichier (mêmes noms de champs qu'avant le retrofit : username, displayName,
+// role, hash), pour ne rien changer a la logique de session/CSRF existante.
+function utilisateurAnnuaire(username) {
+  const annuaire = lireAnnuaire();
+  const u = (annuaire.users || []).find(x => x.username === username);
+  if (!u || u.deleted || u.disabled) return null;
+  const role = u.roles && u.roles['osm-bdc'];
+  if (!role) return null;
+  return { username: u.username, displayName: u.displayName, role, hash: u.passwordHash };
+}
+
+// Roster en lecture seule : comptes ayant un role pour OSM-BDC.
+function rosterAnnuaire() {
+  const annuaire = lireAnnuaire();
+  return (annuaire.users || [])
+    .filter(u => !u.deleted && !u.disabled && u.roles && u.roles['osm-bdc'])
+    .map(u => ({ username: u.username, displayName: u.displayName, role: u.roles['osm-bdc'] }));
 }
 
 let groups = readJSON(FILES.groups, []);
 let history = readJSON(FILES.history, []);
 
 function saveState() { writeJSON(FILES.state, state); }
-function saveUsers() { writeJSON(FILES.users, users); }
 function saveGroups() { writeJSON(FILES.groups, groups); }
 function saveHistory() { writeJSON(FILES.history, history); }
 
@@ -596,7 +596,7 @@ function makeBackup(reason) {
   writeJSON(file, {
     createdAt: new Date().toISOString(),
     reason: reason || 'automatique',
-    state, groups, history, users
+    state, groups, history
   });
   // rotation : ne conserver que les BACKUP_KEEP plus recentes
   const all = backupList();
@@ -821,7 +821,7 @@ app.post('/login', (req, res) => {
     return res.status(429).json({ error: 'Trop de tentatives. Compte verrouillé 15 minutes.' });
   }
   const { username, password } = req.body || {};
-  const user = users.find(u => u.username === String(username || ''));
+  const user = utilisateurAnnuaire(String(username || ''));
   const ok = user && verifyPassword(password, user.hash);
   if (!ok) {
     const cur = loginFails.get(ip) || { count: 0, until: 0 };
@@ -831,12 +831,6 @@ app.post('/login', (req, res) => {
     return res.status(401).json({ error: 'Identifiants invalides' });
   }
   loginFails.delete(ip);
-  // migration transparente : un hachage bcrypt valide est reecrit en scrypt
-  if (isLegacyHash(user.hash)) {
-    user.hash = hashPassword(String(password || ''));
-    saveUsers();
-    console.log('[OSM-BDC] Hachage du compte ' + user.username + ' migré vers scrypt');
-  }
   req.session.regenerate(err => {
     if (err) return res.status(500).json({ error: 'Erreur de session' });
     req.session.user = { username: user.username, displayName: user.displayName, role: user.role };
@@ -1196,7 +1190,8 @@ app.put('/api/groups/:id', requireAdmin, (req, res) => {
     group.name = cleanName;
   }
   if (Array.isArray(members)) {
-    group.members = members.map(String).filter(m => users.some(u => u.username === m));
+    const roster = rosterAnnuaire();
+    group.members = members.map(String).filter(m => roster.some(u => u.username === m));
   }
   saveGroups();
   addHistory(req.session.user.username, 'groupe_modification', null,
@@ -1784,7 +1779,6 @@ app.post('/api/backups/restore', requireAdmin, (req, res) => {
   saveState();
   if (Array.isArray(data.groups)) { groups = data.groups; saveGroups(); }
   if (Array.isArray(data.history)) { history = data.history.slice(0, HISTORY_MAX); saveHistory(); }
-  if (Array.isArray(data.users) && data.users.length) { users = data.users; saveUsers(); }
   addHistory(req.session.user.username, 'restauration_sauvegarde', null,
     file + ' (sauvegarde de sécurité : ' + safety + ')');
   res.json({ ok: true, restored: file, safety });
@@ -1912,68 +1906,11 @@ app.post('/api/import', requireAdmin, (req, res) => {
 });
 
 // --- Utilisateurs (admin) -----------------------------------------------------
+// Gestion des comptes centralisee dans OSM-ANNUAIRE depuis le chantier 4 option
+// A : OSM-BDC n'ecrit plus jamais de compte, ce roster est en lecture seule.
 
 app.get('/api/users', requireAdmin, (req, res) => {
-  res.json(users.map(u => ({ username: u.username, displayName: u.displayName, role: u.role })));
-});
-
-app.post('/api/users', requireAdmin, (req, res) => {
-  const { username, displayName, role, password } = req.body || {};
-  const name = String(username || '').trim();
-  if (!/^[a-zA-Z0-9._-]{2,50}$/.test(name)) return res.status(400).json({ error: 'Identifiant invalide' });
-  if (users.some(u => u.username === name)) return res.status(400).json({ error: 'Identifiant déjà utilisé' });
-  if (!ROLES.includes(role)) return res.status(400).json({ error: 'Rôle invalide' });
-  if (String(password || '').length < PASSWORD_MIN) {
-    return res.status(400).json({ error: 'Mot de passe trop court (' + PASSWORD_MIN + ' caractères minimum)' });
-  }
-  users.push({
-    username: name,
-    displayName: String(displayName || name).slice(0, 100),
-    role,
-    hash: hashPassword(String(password))
-  });
-  saveUsers();
-  addHistory(req.session.user.username, 'compte_creation', null, name + ' (' + role + ')');
-  res.json({ ok: true });
-});
-
-app.put('/api/users/:username', requireAdmin, (req, res) => {
-  const user = users.find(u => u.username === req.params.username);
-  if (!user) return res.status(404).json({ error: 'Compte introuvable' });
-  const { displayName, role, password } = req.body || {};
-  if (role && ROLES.includes(role) && role !== user.role) {
-    if (user.role === 'admin' && users.filter(u => u.role === 'admin').length === 1) {
-      return res.status(400).json({ error: 'Impossible de rétrograder le dernier administrateur' });
-    }
-    user.role = role;
-  }
-  if (displayName !== undefined) user.displayName = String(displayName).slice(0, 100) || user.username;
-  if (password) {
-    if (String(password).length < PASSWORD_MIN) {
-      return res.status(400).json({ error: 'Mot de passe trop court (' + PASSWORD_MIN + ' caractères minimum)' });
-    }
-    user.hash = hashPassword(String(password));
-  }
-  saveUsers();
-  addHistory(req.session.user.username, 'compte_modification', null, user.username);
-  res.json({ ok: true });
-});
-
-app.delete('/api/users/:username', requireAdmin, (req, res) => {
-  const user = users.find(u => u.username === req.params.username);
-  if (!user) return res.status(404).json({ error: 'Compte introuvable' });
-  if (user.username === req.session.user.username) {
-    return res.status(400).json({ error: 'Impossible de supprimer son propre compte' });
-  }
-  if (user.role === 'admin' && users.filter(u => u.role === 'admin').length === 1) {
-    return res.status(400).json({ error: 'Impossible de supprimer le dernier administrateur' });
-  }
-  users = users.filter(u => u.username !== user.username);
-  groups.forEach(g => { g.members = (g.members || []).filter(m => m !== user.username); });
-  saveUsers();
-  saveGroups();
-  addHistory(req.session.user.username, 'compte_suppression', null, user.username);
-  res.json({ ok: true });
+  res.json(rosterAnnuaire());
 });
 
 // ---------------------------------------------------------------------------
@@ -1983,11 +1920,7 @@ app.listen(PORT, () => {
   console.log('[OSM-BDC] Données : ' + DATA_DIR);
   console.log('[OSM-BDC] Sauvegardes automatiques toutes les 24 h, ' + BACKUP_KEEP + ' conservées');
   console.log('[OSM-BDC] Rétention de la corbeille : ' + TRASH_RETENTION_DAYS + ' jours');
-  const anciens = users.filter(u => isLegacyHash(u.hash)).length;
-  if (anciens) {
-    console.warn('[OSM-BDC] ' + anciens + ' compte(s) utilisent encore un hachage bcrypt ; ' +
-      'ils seront migrés vers scrypt à leur prochaine connexion. bcryptjs pourra être retiré ensuite.');
-  }
+  console.log('[OSM-BDC] Comptes lus depuis l\'annuaire partagé : ' + ANNUAIRE_FILE);
   scheduledMaintenance();
   setInterval(scheduledMaintenance, 60 * 60 * 1000).unref(); // verification horaire
 });

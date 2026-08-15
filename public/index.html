@@ -539,11 +539,13 @@ systemctl restart nginx
   <!-- Onglet Administration -->
   <section id="tab-utilisateurs" style="display:none">
     <div class="panel">
-      <div style="display:flex;align-items:center;gap:10px">
-        <h2 style="margin:0;flex:1">Comptes utilisateurs</h2>
-        <button class="btn primary small" id="btn-new-user">Nouveau compte</button>
+      <h2 style="margin:0 0 10px">Comptes utilisateurs</h2>
+      <div class="muted" style="margin-bottom:10px">
+        Gestion des comptes centralisée : création, mot de passe et rôle se
+        gèrent désormais dans OSM-ANNUAIRE (port 3007). Cette liste est en
+        lecture seule.
       </div>
-      <div id="users-table" style="margin-top:12px"></div>
+      <div id="users-table"></div>
     </div>
     <div class="panel">
       <div style="display:flex;align-items:center;gap:10px">
@@ -640,33 +642,6 @@ systemctl restart nginx
   </div>
 </div>
 
-<!-- Modale utilisateur -->
-<div class="modal" id="modal-user">
-  <div class="modal-box" style="max-width:460px">
-    <h2 id="modal-user-title">Nouveau compte</h2>
-    <label class="field">Identifiant
-      <input type="text" id="u-username" maxlength="50">
-    </label>
-    <label class="field">Nom affiché
-      <input type="text" id="u-displayname" maxlength="100">
-    </label>
-    <label class="field">Rôle
-      <select id="u-role">
-        <option value="lecture">Lecture</option>
-        <option value="redacteur">Rédacteur</option>
-        <option value="admin">Administrateur</option>
-      </select>
-    </label>
-    <label class="field">Mot de passe (8 caractères minimum ; laisser vide pour ne pas changer)
-      <input type="password" id="u-password" autocomplete="new-password">
-    </label>
-    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
-      <button class="btn secondary" id="btn-cancel-user">Annuler</button>
-      <button class="btn primary" id="btn-save-user">Enregistrer</button>
-    </div>
-  </div>
-</div>
-
 <!-- Modale groupe -->
 <div class="modal" id="modal-group">
   <div class="modal-box" style="max-width:460px">
@@ -700,7 +675,6 @@ let currentDocId = null;
 let editingArticleId = null;
 let editingDocId = null;
 let editingCatId = null;
-let editingUsername = null;
 let editingGroupId = null;
 
 // --- Utilitaires ------------------------------------------------------------
@@ -1842,29 +1816,15 @@ async function loadHistory() {
 // --- Utilisateurs et groupes -----------------------------------------------------
 async function loadUsers() {
   [USERS, GROUPS] = await Promise.all([api('/api/users'), api('/api/groups')]);
-  document.getElementById('users-table').innerHTML =
-    '<table class="data"><thead><tr><th>Identifiant</th><th>Nom affiché</th><th>Rôle</th><th>Groupes</th><th></th></tr></thead><tbody>' +
+  document.getElementById('users-table').innerHTML = USERS.length ?
+    '<table class="data"><thead><tr><th>Identifiant</th><th>Nom affiché</th><th>Rôle</th><th>Groupes</th></tr></thead><tbody>' +
     USERS.map(u =>
       '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td>' +
       '<td><span class="badge role">' + esc(ROLE_LABELS[u.role] || u.role) + '</span></td>' +
       '<td>' + esc(GROUPS.filter(g => (g.members || []).includes(u.username)).map(g => g.name).join(', ') || '-') + '</td>' +
-      '<td style="text-align:right">' +
-        '<button class="btn secondary small" data-edit="' + esc(u.username) + '">Modifier</button> ' +
-        '<button class="btn danger small" data-del="' + esc(u.username) + '">Supprimer</button>' +
-      '</td></tr>'
-    ).join('') + '</tbody></table>';
-  document.querySelectorAll('#users-table [data-edit]').forEach(btn => {
-    btn.addEventListener('click', () => openUserModal(USERS.find(x => x.username === btn.dataset.edit)));
-  });
-  document.querySelectorAll('#users-table [data-del]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      if (!confirm('Supprimer le compte « ' + btn.dataset.del + ' » ?')) return;
-      try {
-        await api('/api/users/' + encodeURIComponent(btn.dataset.del), { method: 'DELETE' });
-        await loadUsers();
-      } catch (e) { alert(e.message); }
-    });
-  });
+      '</tr>'
+    ).join('') + '</tbody></table>'
+    : '<div class="muted">Aucun compte avec un accès à OSM-BDC.</div>';
 
   document.getElementById('groups-table').innerHTML = GROUPS.length ?
     '<table class="data"><thead><tr><th>Groupe</th><th>Membres</th><th></th></tr></thead><tbody>' +
@@ -1889,36 +1849,6 @@ async function loadUsers() {
       } catch (e) { alert(e.message); }
     });
   });
-}
-
-function openUserModal(user) {
-  editingUsername = user ? user.username : null;
-  document.getElementById('modal-user-title').textContent = user ? 'Modifier le compte' : 'Nouveau compte';
-  document.getElementById('u-username').value = user ? user.username : '';
-  document.getElementById('u-username').disabled = !!user;
-  document.getElementById('u-displayname').value = user ? user.displayName : '';
-  document.getElementById('u-role').value = user ? user.role : 'lecture';
-  document.getElementById('u-password').value = '';
-  document.getElementById('modal-user').classList.add('open');
-}
-
-async function saveUser() {
-  const payload = {
-    username: document.getElementById('u-username').value.trim(),
-    displayName: document.getElementById('u-displayname').value.trim(),
-    role: document.getElementById('u-role').value,
-    password: document.getElementById('u-password').value
-  };
-  try {
-    if (editingUsername) {
-      if (!payload.password) delete payload.password;
-      await api('/api/users/' + encodeURIComponent(editingUsername), { method: 'PUT', body: JSON.stringify(payload) });
-    } else {
-      await api('/api/users', { method: 'POST', body: JSON.stringify(payload) });
-    }
-    document.getElementById('modal-user').classList.remove('open');
-    await loadUsers();
-  } catch (e) { alert(e.message); }
 }
 
 function openGroupModal(group) {
@@ -2918,11 +2848,6 @@ document.getElementById('btn-cat-save').addEventListener('click', saveCat);
 document.getElementById('btn-cat-reset').addEventListener('click', () => { editingCatId = null; fillCatForm(); });
 document.getElementById('btn-close-cats').addEventListener('click', () => {
   document.getElementById('modal-cats').classList.remove('open');
-});
-document.getElementById('btn-new-user').addEventListener('click', () => openUserModal(null));
-document.getElementById('btn-save-user').addEventListener('click', saveUser);
-document.getElementById('btn-cancel-user').addEventListener('click', () => {
-  document.getElementById('modal-user').classList.remove('open');
 });
 document.getElementById('btn-close-revisions').addEventListener('click', () => {
   document.getElementById('modal-revisions').classList.remove('open');

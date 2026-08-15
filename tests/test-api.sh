@@ -12,9 +12,35 @@ B="http://127.0.0.1:$PORT"
 JAR=$(mktemp)
 PASS=0; FAIL=0
 
-OSM_DATA_DIR="$DATA" SESSION_SECRET=test PORT=$PORT node server.js > "$DATA/server.log" 2>&1 &
+# Comptes desormais centralises dans OSM-ANNUAIRE (chantier 4 option A) : ce
+# test ecrit directement un annuaire.json jetable, au meme format, plutot que
+# de demarrer un huitieme serveur pour ce seul besoin.
+ANNUAIRE_DATA=$(mktemp -d)
+ANNUAIRE_FILE="$ANNUAIRE_DATA/annuaire.json"
+echo '{"users":[]}' > "$ANNUAIRE_FILE"
+seed_compte() { # seed_compte <username> <displayName> <role> <password>
+  U="$1" D="$2" R="$3" P="$4" F="$ANNUAIRE_FILE" node -e "
+    const fs = require('fs'), crypto = require('crypto');
+    const f = process.env.F;
+    const a = JSON.parse(fs.readFileSync(f, 'utf8'));
+    const salt = crypto.randomBytes(16);
+    const hash = crypto.scryptSync(process.env.P, salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
+    a.users.push({
+      id: a.users.length + 1,
+      username: process.env.U, displayName: process.env.D,
+      passwordHash: salt.toString('hex') + ':' + hash,
+      annuaireAdmin: false, disabled: false, deleted: false, deletedAt: null, deletedBy: null,
+      createdAt: new Date().toISOString(), lastLogin: null,
+      roles: { 'osm-bdc': process.env.R }
+    });
+    fs.writeFileSync(f, JSON.stringify(a, null, 2));
+  "
+}
+seed_compte "admin" "Administrateur" "admin" "ChangeMoi123!"
+
+OSM_DATA_DIR="$DATA" OSM_ANNUAIRE_FILE="$ANNUAIRE_FILE" SESSION_SECRET=test PORT=$PORT node server.js > "$DATA/server.log" 2>&1 &
 SRV=$!
-trap 'kill $SRV 2>/dev/null; rm -rf "$DATA" "$JAR"' EXIT
+trap 'kill $SRV 2>/dev/null; rm -rf "$DATA" "$JAR" "$ANNUAIRE_DATA"' EXIT
 for i in $(seq 1 20); do curl -s -o /dev/null "$B/login.html" && break; sleep 0.3; done
 
 check() { # check <libelle> <attendu> <obtenu>
@@ -88,8 +114,8 @@ check "document DOC-0001 cree" DOC-0001 "$(jget "$DATA/doc.json" "d['ref']")"
 check "telechargement du document" "200" "$(code -b $JAR $B/api/documents/$DOC/file)"
 
 # --- Controle d'acces par groupe (test critique) --------------------------------
-A -X POST $B/api/users -d '{"username":"rssi1","displayName":"Le RSSI","role":"redacteur","password":"12345678"}' > /dev/null
-A -X POST $B/api/users -d '{"username":"tech1","displayName":"Technicien","role":"redacteur","password":"12345678"}' > /dev/null
+seed_compte "rssi1" "Le RSSI" "redacteur" "12345678"
+seed_compte "tech1" "Technicien" "redacteur" "12345678"
 A -X PUT $B/api/groups/$GID -d '{"members":["rssi1"]}' > /dev/null
 
 JR=$(mktemp); curl -s -o /dev/null -c $JR -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"rssi1","password":"12345678"}'
@@ -412,8 +438,7 @@ print('ok' if not any(x['id']==$ART for x in tous) else 'ko')")"
 check "suppression categorie non vide -> 400" 400 "$(code -b $JAR -X DELETE $B/api/categories/$PSSI -H "X-CSRF-Token: $CSRF")"
 
 # --- Roles ----------------------------------------------------------------------
-A -X POST $B/api/users -d '{"username":"lecteur","displayName":"Lecteur","role":"lecture","password":"12345678"}' > /dev/null
-check "mot de passe court -> 400" 400 "$(code -b $JAR -X POST $B/api/users -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"username":"court","role":"lecture","password":"1234"}')"
+seed_compte "lecteur" "Lecteur" "lecture" "12345678"
 JL=$(mktemp); curl -s -o /dev/null -c $JL -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"lecteur","password":"12345678"}'
 CL=$(curl -s -b $JL $B/api/me | python3 -c "import sys,json;print(json.load(sys.stdin)['csrf'])")
 check "creation article en lecture -> 403" 403 "$(code -b $JL -X POST $B/api/articles -H 'Content-Type: application/json' -H "X-CSRF-Token: $CL" -d '{"titre":"x"}')"
@@ -423,8 +448,13 @@ check "creation de modele en lecture seule -> 403" 403 "$(code -b $JL -X POST $B
 check "rapport d'entretien en lecture seule -> 403" 403 "$(code -b $JL $B/api/maintenance)"
 check "rapport d'entretien accessible au redacteur" 200 "$(code -b $JR $B/api/maintenance)"
 check "suppression article en redacteur -> 403" 403 "$(code -b $JR -X DELETE $B/api/articles/$ART -H "X-CSRF-Token: $CR")"
-check "suppression de son propre compte -> 400" 400 "$(code -b $JAR -X DELETE $B/api/users/admin -H "X-CSRF-Token: $CSRF")"
-check "retrogradation du dernier admin -> 400"  400 "$(code -b $JAR -X PUT $B/api/users/admin -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"role":"lecture"}')"
+
+# --- Comptes : gestion retiree, centralisee dans OSM-ANNUAIRE --------------------
+check "roster expose le role (lecture seule)" lecture "$(A $B/api/users | python3 -c "
+import sys,json;u=[x for x in json.load(sys.stdin) if x['username']=='lecteur'][0];print(u['role'])")"
+check "creation de compte retiree -> 404" 404 "$(code -b $JAR -X POST $B/api/users -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"username":"x","role":"lecture","password":"12345678"}')"
+check "modification de compte retiree -> 404" 404 "$(code -b $JAR -X PUT $B/api/users/admin -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"role":"lecture"}')"
+check "suppression de compte retiree -> 404" 404 "$(code -b $JAR -X DELETE $B/api/users/admin -H "X-CSRF-Token: $CSRF")"
 
 # --- Export / import -------------------------------------------------------------
 curl -s -b $JAR $B/api/export > "$DATA/export.json"
@@ -440,32 +470,23 @@ for i in 1 2 3 4 5; do curl -s -o /dev/null -X POST $B/login -H 'Content-Type: a
 check "6e tentative -> 429"                429 "$(code -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"faux"}')"
 check "bon mot de passe verrouille -> 429" 429 "$(code -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"ChangeMoi123!"}')"
 
-# --- Migration de hachage bcrypt vers scrypt  [CONVENTION SUITE S1] --------------
-# Serveur jetable distinct : le compte doit exister AVANT le demarrage, avec un
-# hachage bcrypt, pour verifier la migration transparente a la connexion.
+# --- Archivage de l'ancien fichier de comptes local -------------------------------
+# Serveur jetable distinct : simule un dossier de donnees issu d'avant le
+# retrofit, avec un users.json local encore present.
 DATA2=$(mktemp -d)
 PORT2=$((PORT + 1))
 B2="http://127.0.0.1:$PORT2"
-node -e "
-const b = require('bcryptjs'), fs = require('fs');
-fs.writeFileSync('$DATA2/users.json', JSON.stringify([{
-  username: 'admin', displayName: 'Administrateur', role: 'admin',
-  hash: b.hashSync('AncienMotDePasse1', 10)
-}], null, 2));
-"
-OSM_DATA_DIR="$DATA2" SESSION_SECRET=test PORT=$PORT2 node server.js > "$DATA2/log" 2>&1 &
+echo '[{"username":"admin","displayName":"Administrateur","role":"admin","hash":"x"}]' > "$DATA2/users.json"
+ANNUAIRE_DATA2=$(mktemp -d)
+ANNUAIRE_FILE2="$ANNUAIRE_DATA2/annuaire.json"
+echo '{"users":[]}' > "$ANNUAIRE_FILE2"
+OSM_DATA_DIR="$DATA2" OSM_ANNUAIRE_FILE="$ANNUAIRE_FILE2" SESSION_SECRET=test PORT=$PORT2 node server.js > "$DATA2/log" 2>&1 &
 SRV2=$!
-sleep 1.5
-check "migration : avertissement au demarrage" 1 "$(grep -c 'hachage bcrypt' "$DATA2/log")"
-check "migration : ancien mot de passe accepte" 200 "$(code -X POST $B2/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"AncienMotDePasse1"}')"
-sleep 0.4
-check "migration : hachage reecrit au format scrypt" ok "$(python3 -c "
-import json;h=json.load(open('$DATA2/users.json'))[0]['hash']
-print('ok' if ':' in h and not h.startswith('\$2') and len(h.split(':')[1])==128 else 'ko : '+h[:24])")"
-check "migration : reconnexion apres migration" 200 "$(code -X POST $B2/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"AncienMotDePasse1"}')"
-check "migration : mauvais mot de passe toujours refuse" 401 "$(code -X POST $B2/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"mauvais"}')"
+sleep 1
+check "ancien fichier de comptes archive au demarrage" 1 "$([ -f "$DATA2/users.json.pre-annuaire" ] && echo 1 || echo 0)"
+check "ancien fichier de comptes local absent" 0 "$([ -f "$DATA2/users.json" ] && echo 1 || echo 0)"
 kill $SRV2 2>/dev/null
-rm -rf "$DATA2"
+rm -rf "$DATA2" "$ANNUAIRE_DATA2"
 
 rm -f "$JR" "$JT" "$JL"
 echo ""

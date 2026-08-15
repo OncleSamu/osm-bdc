@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v7.3.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -17,7 +17,8 @@
 > rapport d'entretien ; v7.1 positionnement wiki généraliste ; v7.2 durcissement et
 > installation, **déploiement Docker validé en conditions réelles** ; v7.3 alignement
 > sur le socle commun (scrypt, contrôle de conventions par script, documentation
-> référencée).
+> référencée) ; v8 comptes retrofités vers OSM-ANNUAIRE (chantier 4 option A),
+> `bcryptjs` retiré des dépendances.
 
 ---
 
@@ -38,16 +39,16 @@ le niveau de sécurité, lui, reste celui d'un outil RSSI.
 ### 1.1 Conformité au socle de sécurité
 
 OSM-BDC est **conforme aux dix-neuf exigences** du §6 de `CONVENTIONS-SUITE-OSM.md`.
-Il sert d'implémentation de référence pour S1 (migration bcrypt vers scrypt), S9
-(assainissement par parseur), S12 (en-têtes et CSP), S15 (bandeau de mot de passe par
-défaut), S16 (refus en 404), S18 et S19 (fichiers déposés et contenu utilisateur).
+Il sert d'implémentation de référence pour S9 (assainissement par parseur), S12
+(en-têtes et CSP), S15 (bandeau de mot de passe par défaut), S16 (refus en 404), S18 et
+S19 (fichiers déposés et contenu utilisateur).
 
 **Écarts assumés, propres à cet outil** :
 
 | Sujet | Écart | Motif |
 |---|---|---|
 | S17 anti-SSRF | non applicable | l'outil ne fait aucun appel sortant, par construction |
-| Dépendance `bcryptjs` | encore présente | uniquement pour **vérifier** les hachages antérieurs à la v7.3 et les migrer ; à retirer quand l'avertissement de démarrage ne signale plus aucun compte concerné |
+| S8 garde-fous admin | non applicable localement | gestion des comptes centralisée dans OSM-ANNUAIRE depuis le chantier 4 option A (v8) ; le garde-fou du dernier administrateur y est appliqué, plus ici |
 | Sauvegardes automatiques | ne contiennent pas les fichiers binaires | contournement documenté : la sauvegarde de référence est l'archive du dossier `data` complet (voir README) |
 | `document.execCommand` | déprécié | porte toute la mise en forme de l'éditeur riche ; chantier commun avec OSM-GRC, voir §7 |
 
@@ -72,8 +73,9 @@ certaines branches sont à accès restreint.
    lecture d'article sous la liste ; boutons Nouvel article / Importer Markdown /
    Ajouter un document (rédacteur+) et Gérer les catégories.
 2. **Historique** — audit log global (2000 dernières actions), filtré selon les accès.
-3. **Utilisateurs et groupes** (admin) — comptes (avec rappel des groupes de chacun)
-   et groupes d'accès (nom + membres cochés).
+3. **Utilisateurs et groupes** (admin) — comptes en **lecture seule** depuis le chantier
+   4 (avec rappel des groupes de chacun ; création/modification/suppression dans
+   OSM-ANNUAIRE) et groupes d'accès (nom + membres cochés, toujours gérés ici).
 
 ### Articles
 - Référence `ART-xxxx` (compteur `meta.counterArt`, jamais réutilisée), titre,
@@ -354,11 +356,12 @@ contenus, restrictions conservées.
 
 ```
 osm-bdc/
-├── server.js              Express : auth, sessions fichier, CSRF, categories/groupes
-│                          et controle d'acces, articles (HTML/Markdown), documents,
-│                          pieces jointes, historique, export/import, utilisateurs
+├── server.js              Express : auth (comptes lus depuis OSM-ANNUAIRE), sessions
+│                          fichier, CSRF, categories/groupes et controle d'acces,
+│                          articles (HTML/Markdown), documents, pieces jointes,
+│                          historique, export/import
 ├── package.json           deps : express, express-session, session-file-store,
-│                          bcryptjs, marked, sanitize-html ; script "start"
+│                          marked, sanitize-html ; script "start"
 ├── Dockerfile             node:lts-alpine, npm install --omit=dev, utilisateur non-root,
 │                          PORT=3000, OSM_DATA_DIR=/data, HEALTHCHECK (wget login.html)
 ├── docker-compose.yml     port 3005:3000, montage ./data:/data (bind mount)
@@ -373,7 +376,6 @@ osm-bdc/
 │   └── style.css          charte de la suite + composants BDC
 └── <OSM_DATA_DIR>/        PERSISTANCE (./data par défaut, /data en Docker)
     ├── bdc.json           état : meta, categories, articles, documents
-    ├── users.json         comptes {username, displayName, role, hash(bcrypt)}
     ├── groups.json        groupes {id, name, members[usernames]}
     ├── history.json       audit log (2000 dernières entrées)
     ├── attachments/       pièces jointes d'articles (<articleId>-<ts>-<nom_assaini>)
@@ -390,7 +392,9 @@ osm-bdc/
   concaténation de chaînes avec `esc()`.
 - Node >= 18. Port : env `PORT` (défaut 3005). Données : env `OSM_DATA_DIR`
   (défaut `./data`).
-- Compte initial : `ADMIN_USER` / `ADMIN_PASS` (défaut `admin` / `ChangeMoi123!`).
+- Comptes : lus depuis l'annuaire partagé de la suite, env `OSM_ANNUAIRE_FILE`
+  (défaut `../osm-annuaire/data/annuaire.json`) — voir OSM-ANNUAIRE pour le compte
+  initial et sa gestion.
 - **Dépendance `marked`** (rendu Markdown côté serveur) : JS pur, **aucune dépendance
   native ni étape de build** (leçon `better-sqlite3` d'OSM-INCIDENT respectée).
   Le HTML produit par `marked` passe ensuite par `sanitizeHtml()` : du HTML brut
@@ -408,17 +412,17 @@ osm-bdc/
 Les exigences communes sont numérotées S1 à S19 dans `CONVENTIONS-SUITE-OSM.md` §6.
 Ne sont détaillées ici que les mises en œuvre **spécifiques à OSM-BDC**.
 
-- **S1 — Mots de passe** : `scrypt` du module `crypto` de Node depuis la v7.3
+- **S1 — Mots de passe** : vérification par `scrypt` du module `crypto` de Node
   (N=16384, r=8, p=1, clé 64 octets), format commun `<sel hex>:<hash hex>`, comparaison
-  `timingSafeEqual`, 8 caractères minimum. **Migration transparente** : un hachage
-  bcrypt antérieur reste vérifiable et est réécrit en scrypt à la première connexion
-  réussie — aucune réinitialisation. Un avertissement au démarrage compte les hachages
-  restants. `scryptSync` bloque la boucle d'événements environ 60 ms, ce qui est sans
-  risque ici : le verrouillage anti-bruteforce répond 429 **avant** toute vérification.
+  `timingSafeEqual`. Depuis la v8, OSM-BDC ne **produit** plus aucun hachage : les
+  comptes sont créés et modifiés dans OSM-ANNUAIRE, OSM-BDC se contente de vérifier le
+  mot de passe soumis contre le hachage lu dans l'annuaire à chaque connexion.
+  `scryptSync` bloque la boucle d'événements environ 60 ms, ce qui est sans risque ici :
+  le verrouillage anti-bruteforce répond 429 **avant** toute vérification.
 - **S3 — CSRF** : jeton par session exposé par `GET /api/me`, exigé en `X-CSRF-Token` sur
   tout POST/PUT/DELETE de l'API.
-- **S8 — Garde-fous** : pas d'auto-suppression, pas de suppression ni de rétrogradation
-  du dernier admin.
+- **S8 — Garde-fous** : le dernier `annuaireAdmin` est protégé dans OSM-ANNUAIRE, plus
+  ici (voir §1.1).
 - **S6 — Anti-bruteforce** : 5 échecs par IP → verrouillage 15 min (en mémoire, purge
   périodique) ; pendant le verrouillage, même le bon mot de passe est refusé (429).
 - **S5, S13 — Sessions** : `session-file-store`, cookie `osm.bdc.sid`. À remplacer par
@@ -456,7 +460,10 @@ Ne sont détaillées ici que les mises en œuvre **spécifiques à OSM-BDC**.
 | Mettre à la corbeille / restaurer / purger un article ou un document | non | non | oui |
 | Supprimer une catégorie vide | non | non | oui |
 | Créer et restaurer une sauvegarde | non | non | oui |
-| Gérer comptes et groupes, export / import JSON | non | non | oui |
+| Gérer les groupes, export / import JSON | non | non | oui |
+
+Gestion des comptes (création, mot de passe, rôle, désactivation) : dans OSM-ANNUAIRE,
+plus ici (chantier 4 option A, v8).
 
 ### API (toutes JSON, préfixe /api sauf login/logout ; écriture = CSRF requis)
 
@@ -506,7 +513,7 @@ Ne sont détaillées ici que les mises en œuvre **spécifiques à OSM-BDC**.
 | GET | /api/history?limit=&itemId= | session | audit log filtré selon les accès |
 | GET | /api/export | admin | export complet {state, groups, history} |
 | POST | /api/import | admin | import complet (sauvegarde de sécurité avant) |
-| GET/POST/PUT/DELETE | /api/users[/:username] | admin | gestion des comptes |
+| GET | /api/users | admin | roster **en lecture seule** (comptes ayant un rôle sur OSM-BDC, lu depuis OSM-ANNUAIRE) |
 
 Pages : `/` et `/index.html` (session), `/login.html` (public).
 
@@ -575,9 +582,10 @@ Pages : `/` et `/index.html` (session), `/login.html` (public).
 
 `revisions/<articleId>.json` : `[{ rev, at, by, titre, format, contenu, contenuHtml }]`,
 la plus récente en tête, 30 conservées ; `rev` est incrémental et jamais réutilisé.
-`backups/backup-<ts>.json` : `{ createdAt, reason, state, groups, history, users }`.
+`backups/backup-<ts>.json` : `{ createdAt, reason, state, groups, history }`.
 `groups.json` : `[{ "id": 1753034000009, "name": "RSSI", "members": ["rssi1"] }]`.
-`users.json` : `[{ "username", "displayName", "role", "hash" }]` (bcrypt).
+Les comptes ne sont plus stockés ici depuis la v8 : voir OSM-ANNUAIRE
+(`annuaire.json`, champ `roles["osm-bdc"]`).
 `history.json` : voir §3.
 
 Règles : `contenuHtml` est TOUJOURS ce qui est affiché (jamais `contenu` directement,
@@ -744,6 +752,19 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     d'antivirus sur les dépôts). Les fonctionnalités reprendront après le
     raccordement à la suite.
 
+11. **v8 (retrofit OSM-ANNUAIRE, chantier 4 option A)** : la gestion des comptes
+    devient centralisée dans un nouvel outil transverse, OSM-ANNUAIRE (port 3007).
+    OSM-BDC ne stocke plus aucun compte localement : `GET /api/users` lit désormais
+    `annuaire.json` (chemin `OSM_ANNUAIRE_FILE`, repli sur `../osm-annuaire/data/`) et
+    devient une **route en lecture seule** ; `POST/PUT/DELETE /api/users[/:username]`
+    sont retirées. L'ancien `users.json` local, s'il subsiste d'un démarrage
+    antérieur, est archivé (`users.json.pre-annuaire`) au démarrage plutôt que
+    supprimé. Conséquence directe : la migration bcrypt → scrypt (v7.3) n'a plus de
+    raison d'être dans OSM-BDC — plus aucun hachage n'y est ni produit ni stocké — et
+    `bcryptjs` est retiré des dépendances. Les groupes d'accès, eux, restent gérés ici
+    (ils ne portent qu'une liste de noms d'utilisateur, validée contre le roster de
+    l'annuaire).
+
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
 motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit figurer au
@@ -813,10 +834,12 @@ la conformité à `CONVENTIONS-SUITE-OSM.md`, sans serveur ni dépendance. Scrip
 change. À lancer en premier, c'est le plus rapide. `npm run test:all` enchaîne les trois
 suites.
 
-**API — `bash tests/test-api.sh`** (126 cas, serveur jetable sur un port et un dossier
+**API — `bash tests/test-api.sh`** (124 cas, serveur jetable sur un port et un dossier
 temporaires ; contrainte d'environnement de développement : le serveur ne survit pas
 entre deux commandes, le script démarre/teste/arrête donc en une seule exécution ;
-penser à `export no_proxy=127.0.0.1` pour curl en local). Couverture :
+penser à `export no_proxy=127.0.0.1` pour curl en local). Depuis la v8, le script écrit
+directement un `annuaire.json` jetable (fonction `seed_compte`) au lieu de créer les
+comptes par l'API, désormais retirée. Couverture :
 - Auth : 302 pages / 401 API sans session, login KO/OK, CSRF absent → 403.
 - **XSS (critique)** : article HTML avec script/onclick/javascript:/img onerror →
   tout retiré, lien https conservé avec `noopener` ; article **Markdown** avec HTML
@@ -831,12 +854,13 @@ penser à `export no_proxy=127.0.0.1` pour curl en local). Couverture :
   catégorie, et historique filtré ; cycle parent/enfant → 400 ; suppression de
   catégorie non vide → 400 ; `/api/groups` hors admin → 403.
 - Rôles : écriture en lecture → 403, suppression en rédacteur → 403, export hors
-  admin → 403, mot de passe court → 400, auto-suppression et rétrogradation du
-  dernier admin → 400.
-- **Migration de hachage (v7.3, cas critique)** : serveur jetable distinct amorcé avec
-  un hachage bcrypt — avertissement au démarrage, ancien mot de passe accepté, hachage
-  réécrit au format scrypt sur le disque, reconnexion réussie, mauvais mot de passe
-  toujours refusé.
+  admin → 403.
+- **Comptes retirés (v8, cas critique)** : roster `/api/users` en lecture seule
+  (rôle exposé, jamais le hachage) ; `POST/PUT/DELETE /api/users[/:username]` → 404
+  (routes retirées, gestion centralisée dans OSM-ANNUAIRE).
+- **Archivage de l'ancien fichier de comptes (v8)** : serveur jetable distinct amorcé
+  avec un `users.json` local préexistant — renommé `users.json.pre-annuaire` au
+  démarrage, jamais supprimé.
 - **Durcissement (v7.2)** : CSP et en-têtes présents sur les pages, absents des
   réponses API et des fichiers, présents sur la version imprimable ; signature
   Express retirée ; `defaultPassword` vrai avec le mot de passe livré, faux après

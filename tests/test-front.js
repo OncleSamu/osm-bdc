@@ -9,6 +9,7 @@
 
 const { JSDOM } = require('jsdom');
 const { spawn } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -16,6 +17,24 @@ const path = require('path');
 const PORT = 3199;
 const BASE = 'http://127.0.0.1:' + PORT;
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'bdc-front-'));
+
+// Comptes centralises dans OSM-ANNUAIRE (chantier 4 option A) : ce test ecrit
+// directement un annuaire.json jetable, au meme format, avec un compte admin.
+const ANNUAIRE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bdc-front-annuaire-'));
+const ANNUAIRE_FILE = path.join(ANNUAIRE_DIR, 'annuaire.json');
+(function seedAnnuaire() {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync('ChangeMoi123!', salt, 64, { N: 16384, r: 8, p: 1 }).toString('hex');
+  fs.writeFileSync(ANNUAIRE_FILE, JSON.stringify({
+    users: [{
+      id: 1, username: 'admin', displayName: 'Administrateur',
+      passwordHash: salt.toString('hex') + ':' + hash,
+      annuaireAdmin: true, disabled: false, deleted: false, deletedAt: null, deletedBy: null,
+      createdAt: new Date().toISOString(), lastLogin: null,
+      roles: { 'osm-bdc': 'admin' }
+    }]
+  }, null, 2));
+})();
 
 let pass = 0, fail = 0;
 function check(label, cond, detail) {
@@ -52,10 +71,14 @@ function goTo(win, doc, titre) {
 
 (async function main() {
   const srv = spawn('node', ['server.js'], {
-    env: { ...process.env, OSM_DATA_DIR: DATA, PORT: String(PORT), SESSION_SECRET: 'test' },
+    env: { ...process.env, OSM_DATA_DIR: DATA, OSM_ANNUAIRE_FILE: ANNUAIRE_FILE, PORT: String(PORT), SESSION_SECRET: 'test' },
     stdio: 'ignore'
   });
-  const stop = () => { try { srv.kill(); } catch (e) { /* deja arrete */ } fs.rmSync(DATA, { recursive: true, force: true }); };
+  const stop = () => {
+    try { srv.kill(); } catch (e) { /* deja arrete */ }
+    fs.rmSync(DATA, { recursive: true, force: true });
+    fs.rmSync(ANNUAIRE_DIR, { recursive: true, force: true });
+  };
   process.on('exit', stop);
 
   for (let i = 0; i < 40; i++) {

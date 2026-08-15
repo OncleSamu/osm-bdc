@@ -35,8 +35,7 @@
   "variablesAttendues": [
     "OSM_DATA_DIR",
     "SESSION_SECRET",
-    "ADMIN_USER",
-    "ADMIN_PASS",
+    "OSM_ANNUAIRE_FILE",
     "TRUST_PROXY",
     "COOKIE_SECURE"
   ],
@@ -46,17 +45,14 @@
     "DASHBOARD_USER",
     "DASHBOARD_PASS_HASH",
     "DASHY_",
-    "OSM_ADMIN_PASS"
+    "OSM_ADMIN_PASS",
+    "ADMIN_USER",
+    "ADMIN_PASS"
   ],
   "variablesTolerees": [],
   "exigencesNonApplicables": {
-    "S17": "aucun appel sortant"
+    "S17": "aucun appel sortant",
+    "S8": "gestion des comptes centralisee dans OSM-ANNUAIRE (chantier 4 option A) : le garde-fou du dernier administrateur y est applique, plus localement"
   },
-  "ecartsAssumes": [
-    {
-      "sujet": "bcryptjs",
-      "motif": "conserve transitoirement en verification seule (recette de migration 6.1)",
-      "permanent": false
-    }
-  ]
+  "ecartsAssumes": []
 }
