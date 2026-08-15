@@ -9,12 +9,23 @@
 
 const express = require('express');
 const session = require('express-session');
-const FileStore = require('session-file-store')(session);
 const { marked } = require('marked');
-const sanitizeLib = require('sanitize-html');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+
+// Logique commune a la suite (chantier 1) : voir CLAUDE.md pour la regle de
+// recopie (sync-common.sh). Ne pas modifier ces fichiers ici, remonter tout
+// changement dans /srv/osm_suite/common/ puis resynchroniser.
+const { verifyPassword, MIN_LENGTH: PASSWORD_MIN } = require('./lib/common/auth');
+const { FileSessionStore } = require('./lib/common/session');
+const { tokenFor: csrfTokenFor, csrfProtection } = require('./lib/common/csrf');
+const { LoginLimiter } = require('./lib/common/ratelimit');
+const { readJSON, writeJSON } = require('./lib/common/atomic');
+const { hardeningHeaders, DEFAULT_CSP } = require('./lib/common/http');
+const { buildSanitizer } = require('./lib/common/sanitize');
+const { buildBackupManager } = require('./lib/common/backup');
+const { exportHeaders } = require('./lib/common/exchange');
 
 const PORT = parseInt(process.env.PORT || '3005', 10);
 const DATA_DIR = path.resolve(process.env.OSM_DATA_DIR || path.join(__dirname, 'data'));
@@ -37,10 +48,9 @@ const BACKUP_DIR = path.join(DATA_DIR, 'backups');
 const MAX_ATTACH_SIZE = 5 * 1024 * 1024;   // pieces jointes d'article : 5 Mo (comme la suite)
 const MAX_DOC_SIZE = 20 * 1024 * 1024;     // documents de la bibliotheque : 20 Mo
 const HISTORY_MAX = 2000;
-// Plus appliquee ici : la creation et la modification des comptes se font
-// desormais dans OSM-ANNUAIRE. Conservee en reference, pour rester alignee
-// sur le minimum impose la-bas.
-const PASSWORD_MIN = 8;
+// PASSWORD_MIN (common/auth.js) : plus appliquee ici, la creation et la
+// modification des comptes se font desormais dans OSM-ANNUAIRE. Reference
+// gardee pour le manifeste de conventions.
 const REVISIONS_KEEP = 30;                 // versions conservees par article
 const BACKUP_KEEP = parseInt(process.env.BACKUP_KEEP || '14', 10);
 const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -58,16 +68,6 @@ fs.mkdirSync(DOC_DIR, { recursive: true });
 fs.mkdirSync(SESSION_DIR, { recursive: true });
 fs.mkdirSync(REVISION_DIR, { recursive: true });
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
-
-function readJSON(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fallback; }
-}
-
-function writeJSON(file, obj) {
-  const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
-  fs.renameSync(tmp, file);
-}
 
 function newId() { return Date.now() + Math.floor(Math.random() * 1000); }
 
@@ -188,35 +188,8 @@ if (!state) {
 }
 
 // ---------------------------------------------------------------------------
-// Hachage des mots de passe  [CONVENTION SUITE S1]
-// ---------------------------------------------------------------------------
-// scrypt du module crypto de Node : aucune dependance, fonction memoire-dure
-// (donc bien plus couteuse a attaquer par GPU), maintenue par Node lui-meme.
-// Format unique pour toute la suite : "<sel hex>:<hash hex>".
-//
-// Note : scryptSync bloque la boucle d'evenements le temps du calcul (~60 ms).
-// C'est acceptable ici parce que le verrouillage anti-bruteforce (S6) repond 429
-// AVANT toute verification : un attaquant ne peut pas declencher ce calcul en
-// rafale.
-const SCRYPT_KEYLEN = 64;
-const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
-
-// Comparaison en temps constant  [CONVENTION SUITE S2]
-function verifyPassword(password, stored) {
-  const s = String(stored || '');
-  if (!s) return false;
-  const sep = s.indexOf(':');
-  if (sep < 1) return false;
-  let salt, attendu, calcule;
-  try {
-    salt = Buffer.from(s.slice(0, sep), 'hex');
-    attendu = Buffer.from(s.slice(sep + 1), 'hex');
-    if (!salt.length || attendu.length !== SCRYPT_KEYLEN) return false;
-    calcule = crypto.scryptSync(String(password || ''), salt, SCRYPT_KEYLEN, SCRYPT_PARAMS);
-  } catch (e) { return false; }
-  return crypto.timingSafeEqual(calcule, attendu);
-}
-
+// Hachage des mots de passe [CONVENTION SUITE S1/S2] : common/auth.js
+// (verifyPassword importe en tete de fichier).
 // ---------------------------------------------------------------------------
 // Comptes : lus depuis l'annuaire partage de la suite (chantier 4 option A).
 // OSM-BDC ne stocke plus aucun compte localement ; l'ancien fichier, s'il
@@ -333,103 +306,13 @@ if (state.meta.version < 4) {
 }
 
 // ---------------------------------------------------------------------------
-// Assainissement HTML - liste blanche pour un wiki (mise en forme, titres,
-// listes, liens, code, tableaux Markdown). Aucun attribut conserve, sauf href
-// valide sur les liens. Tout contenu (editeur riche OU rendu Markdown) passe ici.
+// Assainissement HTML [S9/S19] : common/sanitize.js (liste blanche partagee,
+// implementation de reference). INTERNAL_IMG_RE reste propre a OSM-BDC : ce
+// sont ses propres chemins de pieces jointes et de documents.
 // ---------------------------------------------------------------------------
 
-const ALLOWED_TAGS = [
-  'b', 'strong', 'i', 'em', 'u', 'p', 'br', 'ul', 'ol', 'li', 'div', 'span',
-  'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'code', 'blockquote', 'a', 'hr',
-  'table', 'thead', 'tbody', 'tr', 'th', 'td', 'del', 'img', 'figure', 'figcaption'
-];
-
-// Les images ne peuvent pointer que vers des fichiers DE L'OUTIL (pieces jointes
-// ou documents), jamais vers un domaine exterieur : pas de fuite de navigation
-// vers un tiers, pas de contenu qui disparait, cohérent avec le choix
-// auto-heberge de la suite. Les images externes sont retirees a l'enregistrement.
 const INTERNAL_IMG_RE = /^\/api\/(attachments\/[^"'\s]+|documents\/\d+\/file)(\?[\w=&%.-]*)?$/;
-
-// Assainissement par un VRAI parseur HTML (sanitize-html, base sur htmlparser2,
-// JS pur : aucune dependance native ni etape de build). Remplace l'ancien
-// nettoyage par expressions regulieres, contournable par du HTML malforme
-// (par exemple "<scr<script>ipt>"). Liste blanche stricte, aucun attribut
-// conserve sauf href sur les liens (schemas http/https, ancres et chemins
-// relatifs uniquement), force en rel="noopener noreferrer".
-// Styles autorises : uniquement la typographie (couleur, taille, police,
-// alignement, surlignage). Tout le reste (position, url(), expression()...) est
-// supprime par sanitize-html, qui analyse le CSS avec postcss et n'accepte que
-// les valeurs correspondant a ces expressions.
-const ALLOWED_STYLES = {
-  '*': {
-    'color': [/^#[0-9a-f]{3,8}$/i, /^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/i, /^[a-z]{3,20}$/i],
-    'background-color': [/^#[0-9a-f]{3,8}$/i, /^rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)$/i, /^[a-z]{3,20}$/i],
-    'font-size': [/^\d{1,3}(\.\d+)?(px|pt|em|rem|%)$/],
-    'font-family': [/^[\w\s",'-]{1,80}$/],
-    'font-weight': [/^(normal|bold|bolder|lighter|[1-9]00)$/],
-    'font-style': [/^(normal|italic)$/],
-    'text-align': [/^(left|right|center|justify)$/],
-    'text-decoration': [/^(none|underline|line-through)$/],
-    'width': [/^\d{1,4}(px|%)$/],
-    'max-width': [/^\d{1,4}(px|%)$/],
-    'height': [/^(auto|\d{1,4}(px|%))$/],
-    'float': [/^(left|right|none)$/],
-    'display': [/^(block|inline|inline-block|table)$/],
-    'margin': [/^(auto|0|[\d.]{1,6}(px|em|rem|%))(\s+(auto|0|[\d.]{1,6}(px|em|rem|%))){0,3}$/],
-    'margin-left': [/^(auto|0|[\d.]{1,6}(px|em|rem|%))$/],
-    'margin-right': [/^(auto|0|[\d.]{1,6}(px|em|rem|%))$/],
-    'border-collapse': [/^(collapse|separate)$/],
-    'vertical-align': [/^(top|middle|bottom|baseline)$/],
-    'border-left': [/^[\d.]{1,4}px solid (#[0-9a-f]{3,8}|[a-z]{3,20})$/i],
-    'border': [/^[\d.]{1,4}px solid (#[0-9a-f]{3,8}|[a-z]{3,20})$/i],
-    'border-radius': [/^[\d.]{1,4}px$/],
-    'padding': [/^(0|[\d.]{1,5}(px|em|rem))(\s+(0|[\d.]{1,5}(px|em|rem))){0,3}$/]
-  }
-};
-
-const SANITIZE_OPTIONS = {
-  allowedTags: ALLOWED_TAGS,
-  allowedAttributes: {
-    a: ['href', 'target', 'rel'],
-    img: ['src', 'alt', 'title', 'width', 'height'],
-    '*': ['style']
-  },
-  allowedStyles: ALLOWED_STYLES,
-  allowedSchemes: ['http', 'https', 'mailto'],
-  allowProtocolRelative: false,
-  allowedSchemesAppliedToAttributes: ['href'],
-  disallowedTagsMode: 'discard',
-  nonTextTags: ['script', 'style', 'textarea', 'noscript', 'iframe', 'object', 'embed'],
-  // une image dont la source n'est pas interne perd son src, puis est retiree
-  // par exclusiveFilter : rien d'exterieur n'est charge depuis un article.
-  exclusiveFilter: (frame) => frame.tag === 'img' && !frame.attribs.src,
-  transformTags: {
-    img: (tagName, attribs) => {
-      const src = String(attribs.src || '');
-      const ok = INTERNAL_IMG_RE.test(src);
-      const out = {};
-      if (ok) {
-        out.src = src;
-        if (attribs.alt) out.alt = String(attribs.alt).slice(0, 200);
-        if (attribs.title) out.title = String(attribs.title).slice(0, 200);
-        if (/^\d{1,4}$/.test(String(attribs.width || ''))) out.width = attribs.width;
-        if (/^\d{1,4}$/.test(String(attribs.height || ''))) out.height = attribs.height;
-        if (attribs.style) out.style = attribs.style;
-      }
-      return { tagName: 'img', attribs: out };
-    },
-    a: (tagName, attribs) => {
-      const href = String(attribs.href || '');
-      const safe = /^(https?:\/\/|mailto:|#|\/)/i.test(href) ? href : '#';
-      return { tagName: 'a', attribs: { href: safe, target: '_blank', rel: 'noopener noreferrer' } };
-    }
-  }
-};
-
-function sanitizeHtml(html) {
-  if (typeof html !== 'string') return '';
-  try { return sanitizeLib(html, SANITIZE_OPTIONS); } catch (e) { return ''; }
-}
+const sanitizeHtml = buildSanitizer({ internalImgPattern: INTERNAL_IMG_RE });
 
 function stripHtml(html) {
   return String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -578,39 +461,12 @@ function deleteRevisions(articleId) {
 // sont pas inclus - ils restent sur disque dans attachments/ et documents/.
 // Sauvegarder le repertoire de donnees complet reste donc necessaire.
 
-function backupList() {
-  try {
-    return fs.readdirSync(BACKUP_DIR)
-      .filter(f => f.startsWith('backup-') && f.endsWith('.json'))
-      .sort().reverse()
-      .map(f => {
-        const st = fs.statSync(path.join(BACKUP_DIR, f));
-        return { file: f, size: st.size, at: st.mtime.toISOString() };
-      });
-  } catch (e) { return []; }
-}
-
-function makeBackup(reason) {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const file = path.join(BACKUP_DIR, 'backup-' + stamp + '.json');
-  writeJSON(file, {
-    createdAt: new Date().toISOString(),
-    reason: reason || 'automatique',
-    state, groups, history
-  });
-  // rotation : ne conserver que les BACKUP_KEEP plus recentes
-  const all = backupList();
-  all.slice(BACKUP_KEEP).forEach(b => {
-    try { fs.unlinkSync(path.join(BACKUP_DIR, b.file)); } catch (e) { /* deja absent */ }
-  });
-  return path.basename(file);
-}
-
-function lastBackupAge() {
-  const all = backupList();
-  if (!all.length) return Infinity;
-  return Date.now() - new Date(all[0].at).getTime();
-}
+// common/backup.js (implementation de reference) : rotation par BACKUP_KEEP.
+const { backupList, makeBackup, lastBackupAge } = buildBackupManager({
+  dir: BACKUP_DIR,
+  keep: BACKUP_KEEP,
+  getSnapshot: () => ({ state, groups, history })
+});
 
 // Purge automatique de la corbeille au-dela de la retention configuree.
 function purgeOldTrash() {
@@ -710,33 +566,10 @@ const app = express();
 if (TRUST_PROXY) app.set('trust proxy', 1);
 app.disable('x-powered-by');
 
-// En-tetes de securite appliques aux pages HTML de l'application (la connexion,
-// l'application et la version imprimable). Les routes /api/ n'en ont pas besoin
-// (reponses JSON ou fichiers) et la politique CSP pourrait genes le lecteur PDF
-// integre du navigateur : elles sont servies sans, hormis nosniff pose partout.
-const PAGE_CSP = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",   // l'application est en JS embarque, sans build
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
-  "frame-src 'self'",                    // visionneuse PDF interne
-  "connect-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'self'"
-].join('; ');
-
-app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  if (!req.path.startsWith('/api/')) {
-    res.setHeader('Content-Security-Policy', PAGE_CSP);
-  }
-  next();
-});
+// En-tetes de securite [S12] : common/http.js (implementation de reference).
+// Sa CSP par defaut est celle-ci meme (visionneuse PDF interne comprise) :
+// aucune option a passer.
+app.use(hardeningHeaders());
 
 app.use(express.json({ limit: '30mb' }));
 app.use(express.urlencoded({ extended: false }));
@@ -747,7 +580,7 @@ if (!process.env.SESSION_SECRET) {
 const sessionSecret = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
 app.use(session({
-  store: new FileStore({ path: SESSION_DIR, retries: 1, logFn: () => {} }),
+  store: new FileSessionStore({ file: path.join(SESSION_DIR, 'sessions.json'), ttl: 8 * 60 * 60 * 1000 }),
   name: 'osm.bdc.sid',
   secret: sessionSecret,
   resave: false,
@@ -760,20 +593,11 @@ app.use(session({
   }
 }));
 
-// --- Anti-bruteforce : 5 echecs par IP -> verrouillage 15 minutes -----------
+// --- Anti-bruteforce [S6] : common/ratelimit.js (5 echecs -> 15 min, par defaut) ---
 
-const loginFails = new Map();
-const FAIL_MAX = 5;
-const LOCK_MS = 15 * 60 * 1000;
+const loginLimiter = new LoginLimiter();
 
 function clientIp(req) { return req.ip || req.socket.remoteAddress || 'inconnu'; }
-
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, info] of loginFails) {
-    if (info.until && info.until < now) loginFails.delete(ip);
-  }
-}, 60 * 1000).unref();
 
 // --- Middlewares ------------------------------------------------------------
 
@@ -795,15 +619,7 @@ function requireRole(...roles) {
 const requireWrite = requireRole('admin', 'redacteur');
 const requireAdmin = requireRole('admin');
 
-function checkCsrf(req, res, next) {
-  if (['POST', 'PUT', 'DELETE'].includes(req.method)) {
-    const token = req.get('X-CSRF-Token');
-    if (!token || !req.session || token !== req.session.csrf) {
-      return res.status(403).json({ error: 'Jeton CSRF invalide' });
-    }
-  }
-  next();
-}
+// checkCsrf [S3] : common/csrf.js (csrfProtection importe en tete de fichier).
 
 // --- Pages ------------------------------------------------------------------
 
@@ -816,27 +632,23 @@ app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 
 app.post('/login', (req, res) => {
   const ip = clientIp(req);
-  const info = loginFails.get(ip);
-  if (info && info.until && info.until > Date.now()) {
+  if (loginLimiter.isLocked(ip)) {
     return res.status(429).json({ error: 'Trop de tentatives. Compte verrouillé 15 minutes.' });
   }
   const { username, password } = req.body || {};
   const user = utilisateurAnnuaire(String(username || ''));
   const ok = user && verifyPassword(password, user.hash);
   if (!ok) {
-    const cur = loginFails.get(ip) || { count: 0, until: 0 };
-    cur.count += 1;
-    if (cur.count >= FAIL_MAX) { cur.until = Date.now() + LOCK_MS; cur.count = 0; }
-    loginFails.set(ip, cur);
+    loginLimiter.registerFailure(ip);
     return res.status(401).json({ error: 'Identifiants invalides' });
   }
-  loginFails.delete(ip);
+  loginLimiter.clear(ip);
   req.session.regenerate(err => {
     if (err) return res.status(500).json({ error: 'Erreur de session' });
     req.session.user = { username: user.username, displayName: user.displayName, role: user.role };
     // signal non bloquant : le compte utilise encore le mot de passe livre par defaut
     req.session.defaultPassword = (password === 'ChangeMoi123!');
-    req.session.csrf = crypto.randomBytes(24).toString('hex');
+    csrfTokenFor(req.session);
     res.json({ ok: true });
   });
 });
@@ -848,13 +660,13 @@ app.get('/logout', (req, res) => {
 app.get('/api/me', requireAuth, (req, res) => {
   res.json({
     ...req.session.user,
-    csrf: req.session.csrf,
+    csrf: csrfTokenFor(req.session),
     // signal non bloquant, affiche en bandeau par le client
     defaultPassword: !!req.session.defaultPassword
   });
 });
 
-app.use('/api', requireAuth, checkCsrf);
+app.use('/api', requireAuth, csrfProtection);
 
 // --- Apercu de rendu (aucune ecriture) ----------------------------------------
 // Le rendu reste cote serveur, donc l'apercu est EXACTEMENT ce qui sera stocke :
@@ -1458,7 +1270,7 @@ app.get('/api/articles/:id/print', (req, res) => {
   if (!article) return;
   const chemin = catChain(article.categoryId).map(c => c.name).reverse().join(' > ');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Content-Security-Policy', PAGE_CSP);
+  res.setHeader('Content-Security-Policy', DEFAULT_CSP);
   res.send(printableHtml(article, chemin, { autoPrint: req.query.print !== '0' }));
 });
 
@@ -1873,8 +1685,7 @@ app.get('/api/history', (req, res) => {
 // --- Export / import JSON complet ---------------------------------------------
 
 app.get('/api/export', requireAdmin, (req, res) => {
-  res.setHeader('Content-Disposition',
-    'attachment; filename="osm-bdc-export-' + new Date().toISOString().slice(0, 10) + '.json"');
+  exportHeaders(res, 'osm-bdc');
   res.json({ exportedAt: new Date().toISOString(), state, groups, history });
 });
 

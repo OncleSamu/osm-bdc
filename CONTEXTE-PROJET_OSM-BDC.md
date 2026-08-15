@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.1.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.2.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -19,7 +19,11 @@
 > sur le socle commun (scrypt, contrôle de conventions par script, documentation
 > référencée) ; v8 comptes retrofités vers OSM-ANNUAIRE (chantier 4 option A),
 > `bcryptjs` retiré des dépendances ; v8.1 charte graphique extraite vers
-> `osm-theme.css` (chantier 2, implémentation de référence).
+> `osm-theme.css` (chantier 2, implémentation de référence) ; v8.2 auth/session/
+> csrf/ratelimit/atomic/http/sanitize/backup/exchange extraits vers `common/`
+> (chantier 1, vague 1/3, implémentation de référence pour le comportement),
+> `session-file-store` retiré des dépendances, comparaison CSRF corrigée en
+> temps constant au passage.
 
 ---
 
@@ -781,6 +785,44 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     itération (structure trop divergente d'un outil à l'autre pour converger sans
     vérification visuelle en navigateur, dont je ne dispose pas ici) — reliquat
     documenté au §7, pas oublié.
+13. **v8.2 (chantier 1, `osm-common`, vague 1/3, implémentation de référence pour le
+    comportement)** : `server.js` adopte les dix modules communs de
+    `/srv/osm_suite/common/` (copiés dans `lib/common/`, voir CLAUDE.md pour la règle
+    de recopie) : `auth.js` (vérification scrypt), `session.js` (store de sessions
+    sans dépendance, **remplace `session-file-store`**, retiré de `package.json` —
+    17 paquets en moins avec ses dépendances transitives), `csrf.js` (comparaison à
+    temps constant — **la comparaison locale précédente utilisait `!==`, pas
+    `crypto.timingSafeEqual`**, corrigé par cette migration), `ratelimit.js`
+    (`LoginLimiter`, généralise la `Map` IP → compteur déjà en place),
+    `atomic.js` (`readJSON`/`writeJSON`, identique à l'existant), `http.js`
+    (en-têtes de durcissement, CSP par défaut identique à l'ancienne `PAGE_CSP` —
+    un second point d'usage de `PAGE_CSP`, sur la route d'impression d'article,
+    avait été oublié dans une première passe et faisait planter cette route ;
+    trouvé par la suite de tests d'API, corrigé en pointant vers
+    `DEFAULT_CSP` exporté par `http.js`), `sanitize.js` (liste blanche identique,
+    `INTERNAL_IMG_RE` reste propre à l'outil et passé en option), `backup.js`
+    (rotation `BACKUP_KEEP`, identique), `exchange.js` (uniquement l'en-tête
+    `Content-Disposition` de l'export — la sauvegarde de sécurité `bdc-avant-import-
+    *.json` avant un import reste **locale**, testée par son nom de fichier exact
+    dans `tests/test-api.sh`, donc non déplacée vers `backup.js`). `audit.js` existe
+    dans `common/` mais n'est **pas** consommé ici : OSM-BDC n'a jamais eu de journal
+    d'audit append-only, seulement un historique de versions par article
+    (`history`, tableau capé à 2000 entrées, réécrit en entier à chaque
+    modification) — un concept différent, resté local.
+
+    Effet de bord découvert et corrigé en cours de migration : le script partagé
+    `tests/test-conventions.js` cherchait certains motifs de sécurité (S6, S12)
+    uniquement dans `server.js`, jamais dans `lib/`, ratant désormais ce qui vit
+    dans `lib/common/`. Corrigé dans `test-conventions.reference.js` (recopié dans
+    les sept outils dans la même itération) : `collecteDir('lib')` devient
+    récursif (il ignorait déjà `lib/common/` comme sous-dossier), et les
+    contrôles S6/S12 concernés lisent désormais `corpusSecurite` au lieu de
+    `serveur` seul.
+
+    Suites revérifiées : conventions (140/140), API (124/124), front (101/101).
+    Vérification manuelle en plus des suites automatisées : connexion, jeton CSRF
+    exposé et vérifié, session persistante après redémarrage, verrouillage au
+    6e échec, CSP présente sur les pages HTML et absente sur `/api/`.
 
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
@@ -798,6 +840,13 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
    locaux à OSM-BDC au chantier 2 (v8.1) — leur structure diverge trop des six autres
    outils pour converger sans vérification visuelle en navigateur. À reprendre si
    l'outil de vérification devient disponible.
+2 bis. **Chantier 1 (`osm-common`), vague 1/3 seulement.** OSM-BDC et OSM-DASHBOARD
+   sont migrés (v8.2) ; OSM-ITAM, OSM-INFRA, OSM-GRC (vague 2), puis OSM-INCIDENT
+   (vague 3, le plus d'écarts) restent à faire — voir `PLAN-SOCLE-SUITE-OSM.md`.
+   `common/audit.js` existe mais n'a pas encore de consommateur réel : OSM-BDC n'a
+   qu'un historique de versions par article (concept différent, resté local), pas
+   un journal d'audit append-only ; son premier consommateur réel sera un outil de
+   la vague 2 (OSM-GRC en a un).
 3. **Déploiement Docker : VALIDÉ le 21/07/2026** (chantier clos). `docker compose
    up -d --build` a été exécuté avec succès par le propriétaire sur WSL2 / Ubuntu :
    construction de l'image, montage lié, publication `3005:3000` et démarrage
@@ -845,10 +894,10 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
 
 ## 8. Comment tester
 
-**Conventions — `node tests/test-conventions.js`** (127 contrôles, chantier 0 bis :
+**Conventions — `node tests/test-conventions.js`** (140 contrôles, chantier 0 bis :
 version réconciliée, union des six variantes qui avaient divergé) : analyse statique de
 la conformité à `CONVENTIONS-SUITE-OSM.md`, sans serveur ni dépendance. Script **commun
-à la suite**, identique octet pour octet dans les six outils ; seul `osm-conventions.json`
+à la suite**, identique octet pour octet dans les sept outils ; seul `osm-conventions.json`
 change. À lancer en premier, c'est le plus rapide. `npm run test:all` enchaîne les trois
 suites.
 
