@@ -24,6 +24,16 @@
 
    Pour modifier la charte : voir conventions §11 (implémentation de référence
    d'abord, puis copie recopiée dans les sept outils dans la même itération).
+
+   PIÈGE DE SPÉCIFICITÉ CSS À CONNAÎTRE : la règle de champs génériques ci-dessous
+   cible les types par attribut (input[type="text"], ...), plus spécifique qu'un
+   sélecteur générique "input, select, textarea" déjà présent dans un outil (cas
+   d'OSM-INFRA et d'OSM-ANNUAIRE). Un tel sélecteur générique local, même chargé
+   après ce fichier, PERD sur les propriétés en commun pour ces types précis — la
+   spécificité l'emporte sur l'ordre de chargement. Si un outil a ce motif, il doit
+   réaffirmer localement ses valeurs avec un sélecteur de spécificité égale
+   (input[type="text"], input[type="password"], ...), pas juste compter sur l'ordre
+   des <link>. Voir osm-infra/public/style.css et osm-annuaire/public/style.css.
    ============================================================================ */
 
 :root {
