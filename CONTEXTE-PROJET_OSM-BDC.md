@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.1.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -18,7 +18,8 @@
 > installation, **déploiement Docker validé en conditions réelles** ; v7.3 alignement
 > sur le socle commun (scrypt, contrôle de conventions par script, documentation
 > référencée) ; v8 comptes retrofités vers OSM-ANNUAIRE (chantier 4 option A),
-> `bcryptjs` retiré des dépendances.
+> `bcryptjs` retiré des dépendances ; v8.1 charte graphique extraite vers
+> `osm-theme.css` (chantier 2, implémentation de référence).
 
 ---
 
@@ -764,6 +765,22 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     `bcryptjs` est retiré des dépendances. Les groupes d'accès, eux, restent gérés ici
     (ils ne portent qu'une liste de noms d'utilisateur, validée contre le roster de
     l'annuaire).
+12. **v8.1 (chantier 2, `osm-theme.css`, implémentation de référence)** : les variables
+    de charte (`--bg-color`, `--card-bg`, `--text-main`, `--text-muted`,
+    `--primary-color`, `--success`, `--warning`, `--alert`, `--danger`, `--neutral`,
+    police, rayon) et les composants à faible risque (`.btn` et ses variantes, `.panel`,
+    `.tab-btn`, champs de formulaire génériques) sortent de `public/style.css` vers un
+    fichier unique et versionné, `/srv/osm_suite/osm-theme.css`, copié à l'identique
+    dans `public/osm-theme.css` et chargé **avant** `style.css` dans `login.html` et
+    `index.html`. OSM-BDC devient l'implémentation de référence (conventions §11) :
+    les valeurs pixel du fichier commun (rayon de bouton 6 px, de panneau 10 px) sont
+    reprises de son propre CSS, qui était déjà le plus proche de la charte documentée.
+    Alias conservés (`--text-color`, `--green`/`--yellow`/`--orange`/`--red`/`--gray`)
+    pour que le CSS propre à chaque outil continue de fonctionner sans réécriture.
+    `.modal`, `.badge` et `.tag`/`.tag-chip` restent locaux à chaque outil pour cette
+    itération (structure trop divergente d'un outil à l'autre pour converger sans
+    vérification visuelle en navigateur, dont je ne dispose pas ici) — reliquat
+    documenté au §7, pas oublié.
 
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
@@ -774,13 +791,14 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
 
 ## 7. Travaux restants identifiés (non faits, par ordre conseillé)
 
-1. **Reporter le port 3005 dans le reste de la suite** (le port est confirmé). Deux
-   gestes, à faire dans les autres projets : ajouter la ligne OSM-BDC / 3005 aux
-   tableaux « suite » des CONTEXTE-PROJET d'OSM-GRC, d'OSM-ITAM et d'OSM-INCIDENT, et
-   renseigner l'URL dans l'objet `OUTILS` en tête du script de `views/grc.html` côté
-   OSM-GRC, pour que son onglet « Base de connaissance » pointe vers la bonne adresse.
-   Le port 3003 pressenti d'OSM-RISQUE reste, lui, à confirmer.
-2. **Déploiement Docker : VALIDÉ le 21/07/2026** (chantier clos). `docker compose
+1. ~~Reporter le port 3005 dans le reste de la suite~~ — **fait** côté OSM-GRC : son
+   onglet « Base de connaissance » lit désormais `OSM_BDC_URL` (variable
+   d'environnement, plus d'URL codée en dur), voir `CONTEXTE-PROJET_OSM-GRC.md` v8.1.
+2. **Convergence CSS complète** : `.modal`, `.badge` et `.tag`/`.tag-chip` sont restés
+   locaux à OSM-BDC au chantier 2 (v8.1) — leur structure diverge trop des six autres
+   outils pour converger sans vérification visuelle en navigateur. À reprendre si
+   l'outil de vérification devient disponible.
+3. **Déploiement Docker : VALIDÉ le 21/07/2026** (chantier clos). `docker compose
    up -d --build` a été exécuté avec succès par le propriétaire sur WSL2 / Ubuntu :
    construction de l'image, montage lié, publication `3005:3000` et démarrage
    confirmés. Ce point n'est donc plus une inconnue. Deux pièges rencontrés à
@@ -795,22 +813,22 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
      en cours d'écriture et exfiltre les données. Le projet doit vivre dans le
      système de fichiers Linux (`~/osm/osm-bdc`), ce qui est aussi bien plus rapide.
 
-3. **Prévisualisation des formats bureautiques** (Word, Excel, PowerPoint) : non
+4. **Prévisualisation des formats bureautiques** (Word, Excel, PowerPoint) : non
    traitée, faute d'une solution sans dépendance lourde. Les fichiers restent
    téléchargeables. À réexaminer si le besoin se confirme.
-4. **Recherche dans les PDF** : la recherche plein texte couvre les articles mais pas
+5. **Recherche dans les PDF** : la recherche plein texte couvre les articles mais pas
    le texte contenu dans les documents déposés. Nécessiterait une extraction à
    l'import (bibliothèque JS pure à évaluer, pas de dépendance native).
-5. **Sauvegarde des fichiers binaires** : les sauvegardes automatiques ne contiennent
+6. **Sauvegarde des fichiers binaires** : les sauvegardes automatiques ne contiennent
    que le JSON (contenus et métadonnées). Les pièces jointes et documents déposés
    restent uniquement dans `attachments/` et `documents/`. Prévoir soit une archive
    incluant les fichiers, soit une consigne de sauvegarde du répertoire complet
    (documentée dans le README, mais non automatisée).
-6. Limite connue du filtrage d'historique : les entrées d'éléments **purgés**
+7. Limite connue du filtrage d'historique : les entrées d'éléments **purgés**
    ne peuvent plus être rattachées à une catégorie et restent visibles (titre
    compris) pour tous les utilisateurs authentifiés. Les éléments en corbeille, eux,
    restent correctement filtrés (ils existent encore avec leur `categoryId`).
-7. **Raccordement à la suite OSM (prochain chantier annoncé par le propriétaire)** :
+8. **Raccordement à la suite OSM (prochain chantier annoncé par le propriétaire)** :
    commencer par les liens croisés (OSM-BDC dans l'objet `OUTILS` d'OSM-GRC, lien
    retour vers le tableau de bord dans l'en-tête d'OSM-BDC, port 3005 reporté dans
    les CONTEXTE-PROJET des autres outils). L'étape d'après — API de lecture à jeton
