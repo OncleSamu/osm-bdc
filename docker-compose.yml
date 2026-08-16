@@ -21,4 +21,14 @@ services:
       # - TRASH_RETENTION_DAYS=30
       # Derriere un reverse proxy HTTPS :
       # - TRUST_PROXY=1
+      # Chantier 4 option B (SSO-lite, cookie de session partage) : desactive
+      # par defaut, aucun effet tant que COOKIE_DOMAIN n'est pas defini.
+      # A n'activer qu'avec la MEME valeur sur tous les outils participants
+      # (SESSION_SECRET compris) et un montage /sessions partage (lecture-
+      # ecriture) entre leurs conteneurs, contrairement au montage annuaire
+      # ci-dessus qui reste en lecture seule :
+      # - COOKIE_DOMAIN=.exemple.interne
+      # - OSM_SESSIONS_DIR=/sessions
+      # volumes:
+      #   - ../osm-sessions-partagees:/sessions
     restart: unless-stopped

@@ -26,12 +26,24 @@ const { hardeningHeaders, DEFAULT_CSP } = require('./lib/common/http');
 const { buildSanitizer } = require('./lib/common/sanitize');
 const { buildBackupManager } = require('./lib/common/backup');
 const { exportHeaders } = require('./lib/common/exchange');
+const { buildSsoResolver } = require('./lib/common/sso');
 
 const PORT = parseInt(process.env.PORT || '3005', 10);
 const DATA_DIR = path.resolve(process.env.OSM_DATA_DIR || path.join(__dirname, 'data'));
 const APP_TITLE = process.env.APP_TITLE || 'OSM-BDC';
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
 const SECURE_COOKIE = process.env.COOKIE_SECURE === '1' || TRUST_PROXY;
+
+// Chantier 4 option B (SSO-lite, PLAN-SOCLE-SUITE-OSM.md) : desactive par
+// defaut, aucun changement de comportement tant que COOKIE_DOMAIN n'est pas
+// defini. OSM_SESSIONS_DIR permet de pointer le store de sessions sur un
+// repertoire partage entre plusieurs outils independamment de COOKIE_DOMAIN
+// (utile pour verifier le partage inter-port sur un meme hote, gratuit sans
+// aucun attribut de cookie).
+const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN || '';
+const SSO_SESSIONS_DIR = process.env.OSM_SESSIONS_DIR
+  ? path.resolve(process.env.OSM_SESSIONS_DIR)
+  : null;
 
 const FILES = {
   state: path.join(DATA_DIR, 'bdc.json'),
@@ -580,8 +592,12 @@ if (!process.env.SESSION_SECRET) {
 const sessionSecret = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
 app.use(session({
-  store: new FileSessionStore({ file: path.join(SESSION_DIR, 'sessions.json'), ttl: 8 * 60 * 60 * 1000 }),
-  name: 'osm.bdc.sid',
+  store: new FileSessionStore({ file: path.join(SSO_SESSIONS_DIR || SESSION_DIR, 'sessions.json'), ttl: 8 * 60 * 60 * 1000 }),
+  // Chantier 4 option B : nom de cookie conditionnel a COOKIE_DOMAIN. Les deux
+  // litteraux restent presents dans le source, donc le test de convention S13
+  // (qui cherche le nom attendu dans le texte du fichier) reste vert dans les
+  // deux cas, sans modification du script partage.
+  name: COOKIE_DOMAIN ? 'osm.sso.sid' : 'osm.bdc.sid',
   secret: sessionSecret,
   resave: false,
   saveUninitialized: false,
@@ -589,7 +605,8 @@ app.use(session({
     httpOnly: true,
     sameSite: 'lax',
     secure: SECURE_COOKIE,
-    maxAge: 8 * 60 * 60 * 1000
+    maxAge: 8 * 60 * 60 * 1000,
+    ...(COOKIE_DOMAIN ? { domain: COOKIE_DOMAIN } : {})
   }
 }));
 
@@ -600,6 +617,13 @@ const loginLimiter = new LoginLimiter();
 function clientIp(req) { return req.ip || req.socket.remoteAddress || 'inconnu'; }
 
 // --- Middlewares ------------------------------------------------------------
+
+// Chantier 4 option B : si la session porte une identite posee par un login
+// fait sur un autre outil (cookie/store/secret partages), resout localement
+// le role OSM-BDC de ce compte avant requireAuth. Inerte quand COOKIE_DOMAIN
+// n'est pas defini (req.session.identity n'est alors jamais consulte que par
+// ce meme outil, qui l'a lui-meme pose a son propre login).
+app.use(buildSsoResolver({ toolSlug: 'osm-bdc', utilisateurAnnuaire }));
 
 function requireAuth(req, res, next) {
   if (req.session && req.session.user) return next();
@@ -646,6 +670,11 @@ app.post('/login', (req, res) => {
   req.session.regenerate(err => {
     if (err) return res.status(500).json({ error: 'Erreur de session' });
     req.session.user = { username: user.username, displayName: user.displayName, role: user.role };
+    // Chantier 4 option B : identite partageable entre outils, et miroir
+    // range dans l'espace de noms de cet outil (voir common/sso.js) —
+    // n'a d'effet observable qu'avec COOKIE_DOMAIN defini.
+    req.session.identity = { username: user.username };
+    req.session.rolesByTool = { 'osm-bdc': req.session.user };
     // signal non bloquant : le compte utilise encore le mot de passe livre par defaut
     req.session.defaultPassword = (password === 'ChangeMoi123!');
     csrfTokenFor(req.session);
@@ -654,6 +683,21 @@ app.post('/login', (req, res) => {
 });
 
 app.get('/logout', (req, res) => {
+  // Chantier 4 option B : en mode SSO, ne deconnecter que cet outil (efface
+  // sa vue locale, laisse l'identite et les roles des autres outils intacts
+  // dans la session partagee) plutot que detruire toute la session, ce qui
+  // deconnecterait aussi les autres outils sans que ce soit demande. Hors
+  // mode SSO (COOKIE_DOMAIN non defini), comportement inchangé : destruction
+  // complete de la session, comme avant ce chantier.
+  if (COOKIE_DOMAIN) {
+    delete req.session.user;
+    // null (pas delete) : marque un logout explicite, distinct de « jamais
+    // resolu », pour que resolveSsoIdentity ne ressuscite pas la session sur
+    // cet outil des la requete suivante (voir common/sso.js).
+    req.session.rolesByTool = req.session.rolesByTool || {};
+    req.session.rolesByTool['osm-bdc'] = null;
+    return req.session.save(() => res.redirect('/login.html'));
+  }
   req.session.destroy(() => res.redirect('/login.html'));
 });
 

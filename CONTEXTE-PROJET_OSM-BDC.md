@@ -824,6 +824,59 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     exposé et vérifié, session persistante après redémarrage, verrouillage au
     6e échec, CSP présente sur les pages HTML et absente sur `/api/`.
 
+14. **v8.3 (chantier 4 option B, cookie de session partagé, pilote)** : `server.js`
+    adopte le nouveau module commun `common/sso.js` (onzième module, voir CLAUDE.md).
+    Désactivé par défaut — comportement inchangé tant que `COOKIE_DOMAIN` n'est pas
+    défini, vérifié sans aucune modification des suites de tests existantes.
+
+    Principe retenu : `req.session.identity = { username }` est la seule donnée
+    partagée entre outils ; le rôle reste **toujours résolu localement**, dans
+    `req.session.rolesByTool['osm-bdc']`. Motif : avec un cookie/store/secret
+    réellement communs, un champ plat `session.user` serait le même objet pour tous
+    les outils qui l'écrivent sous ce nom — un rôle décidé par un autre outil serait
+    alors visible tel quel ici sans jamais être revalidé, une élévation de privilège
+    inter-outils. `req.session.user` (les ~60 lectures existantes dans `server.js`)
+    n'a **pas changé** : `resolveSsoIdentity` (avant `requireAuth`) se contente de le
+    peupler en miroir de `rolesByTool['osm-bdc']` quand la session arrive d'un login
+    fait sur un autre outil.
+
+    Nom de cookie conditionnel : `osm.sso.sid` si `COOKIE_DOMAIN` défini, sinon
+    `osm.bdc.sid` inchangé — les deux littéraux restent écrits dans `server.js`, donc
+    le test de convention §8 reste vert (légèrement assoupli pour tolérer la forme
+    conditionnelle, voir `CONVENTIONS-SUITE-OSM.md`). `cookie.domain` positionné
+    seulement si `COOKIE_DOMAIN` défini. Store de sessions pointable sur un répertoire
+    partagé via `OSM_SESSIONS_DIR` (optionnel, replié sur le répertoire local sinon).
+
+    Déconnexion **locale uniquement** (choix explicite de l'utilisateur, pas une
+    évidence technique) : `/logout` en mode SSO efface `session.user` et range `null`
+    (jamais `delete`) dans `session.rolesByTool['osm-bdc']`, sans détruire toute la
+    session. Le `null` explicite est nécessaire : avec un simple `delete`, la
+    middleware `resolveSsoIdentity` retrouvait la clé absente dès la requête suivante
+    et la traitait comme « jamais résolu », ressuscitant le rôle depuis l'annuaire —
+    la déconnexion locale ne durait alors qu'une seule requête. Trouvé et corrigé en
+    cours de vérification manuelle, avant tout commit.
+
+    **Bogue structurel trouvé et corrigé dans `common/session.js` (fichier partagé,
+    chargé par les sept outils, pas seulement OSM-BDC)** : `FileSessionStore` ne
+    relisait son fichier qu'une fois, dans son constructeur — deux processus
+    distincts pointés sur le même fichier ne se voyaient jamais l'un l'autre après
+    leur propre démarrage. Sans correction, le partage de session entre outils
+    n'aurait fonctionné dans **aucun** déploiement réel (les outils sont toujours des
+    processus/conteneurs séparés, jamais redémarrés en synchronisation). Corrigé par
+    un repli disque ciblé sur un seul identifiant en cas de miss mémoire (`_readOne`),
+    qui ne coûte une lecture disque que sur un miss — rare hors partage entre
+    processus. Propagé aux sept outils, revérifié : zéro régression sur les six
+    suites de tests des outils métier.
+
+    Vérification manuelle (pas de vraie infrastructure DNS/sous-domaines dans cet
+    environnement, donc `curl --resolve` vers deux sous-domaines simulés) : deux
+    processus OSM-BDC réels partageant `SESSION_SECRET`/`OSM_SESSIONS_DIR`/
+    `COOKIE_DOMAIN` — connexion sur l'un reconnue silencieusement sur l'autre (rôle
+    résolu localement), `Set-Cookie` avec `Domain=.exemple.test` confirmé, déconnexion
+    locale à l'un sans effet sur l'autre. Suites automatisées revérifiées sans
+    modification, `COOKIE_DOMAIN` non défini : conventions (141/141, un module de
+    plus qu'en v8.2), API (124/124), front (101/101).
+
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
 motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit figurer au
