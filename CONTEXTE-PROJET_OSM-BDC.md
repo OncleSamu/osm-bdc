@@ -877,6 +877,17 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     modification, `COOKIE_DOMAIN` non défini : conventions (141/141, un module de
     plus qu'en v8.2), API (124/124), front (101/101).
 
+    **Amendement (voir `CONTEXTE-PROJET_OSM-GRC.md` v8.4 pour le détail complet)** :
+    la vérification ci-dessus utilisait deux processus **OSM-BDC**, donc ne pouvait
+    pas révéler un bogue qui ne se manifeste qu'entre deux outils réellement
+    différents. En câblant OSM-GRC ensuite, un vrai test à deux outils (OSM-BDC +
+    OSM-GRC, rôles différents sur l'annuaire) a montré que `session.user` — champ
+    plat, écrit directement par chaque `/login` sous le même nom — pouvait rester
+    porteur du rôle du dernier outil visité directement au lieu du rôle propre à
+    l'outil courant. Corrigé dans `common/sso.js` (resynchronisation à chaque
+    requête, pas seulement si absent), republié et revérifié ici : conventions
+    (141/141), API (124/124), front (101/101), sans aucune régression.
+
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
 motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit figurer au
