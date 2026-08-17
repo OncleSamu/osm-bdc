@@ -138,6 +138,8 @@ main { padding: 20px; }
   font-size: 0.72rem;
   margin: 2px 4px 0 0;
 }
+.tag-chip-link { cursor: pointer; }
+.tag-chip-link:hover { background: rgba(59, 130, 246, 0.3); }
 
 /* --- Lecture d'un article -------------------------------------------------- */
 
@@ -849,3 +851,56 @@ mark {
   padding: 14px;
 }
 
+/* ---- Autocompletion des liens internes [[ ---- */
+.ac-box {
+  position: fixed;
+  z-index: 500;
+  background: var(--card-bg);
+  border: 1px solid var(--primary-color);
+  border-radius: 8px;
+  padding: 4px;
+  min-width: 220px;
+  max-width: 360px;
+  max-height: 260px;
+  overflow-y: auto;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.ac-item {
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ac-item:hover { background: var(--primary-color); color: #fff; }
+.ac-ref { color: var(--text-muted); font-size: 0.75rem; margin-right: 6px; }
+.ac-item:hover .ac-ref { color: rgba(255, 255, 255, 0.8); }
+
+/* ---- Graphe des liens internes ---- */
+.graph-legend { margin-left: 10px; }
+.graph-dot {
+  display: inline-block;
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  margin: 0 4px 0 0;
+  vertical-align: middle;
+}
+.graph-dot-isole { background: var(--orange); }
+#graph-holder {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-color);
+  overflow: hidden;
+}
+.graph-svg { width: 100%; height: 60vh; min-height: 420px; display: block; cursor: grab; }
+.graph-svg:active { cursor: grabbing; }
+.graph-edge { stroke: var(--border); stroke-width: 1.2; }
+.graph-node circle { fill: var(--primary-color); stroke: var(--bg-color); stroke-width: 1.5; }
+.graph-node text { fill: var(--text-muted); font-size: 10px; pointer-events: none; }
+.graph-node { cursor: pointer; }
+.graph-node:hover circle { fill: var(--text-main); }
+.graph-node:hover text { fill: var(--text-main); }
+.graph-node-epingle circle { fill: var(--yellow); }
+.graph-node-isole circle { fill: var(--orange); }

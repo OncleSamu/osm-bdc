@@ -24,6 +24,7 @@
 <nav class="tabs">
   <button class="tab-btn active" data-tab="sommaire">Sommaire</button>
   <button class="tab-btn" data-tab="contenu">Articles et documents</button>
+  <button class="tab-btn" data-tab="graphe">Graphe</button>
   <button class="tab-btn" data-tab="historique">Historique</button>
   <button class="tab-btn" data-tab="entretien" id="tab-maint" style="display:none">Entretien</button>
   <button class="tab-btn" data-tab="corbeille" id="tab-trash" style="display:none">Corbeille</button>
@@ -509,6 +510,23 @@ systemctl restart nginx
         </div>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- Onglet Graphe : circulation par les liens internes entre articles -->
+  <section id="tab-graphe" style="display:none">
+    <div class="panel graph-panel">
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <h2 style="margin:0;flex:1">Graphe des articles</h2>
+        <span class="muted" id="graph-totals"></span>
+        <button class="btn secondary small" id="btn-graph-reset">Recentrer</button>
+      </div>
+      <div class="muted" style="margin-bottom:10px">
+        Chaque trait relie deux articles cités l'un par l'autre (liens <code>[[ART-xxxx]]</code>).
+        Cliquez sur un article pour l'ouvrir. Molette pour zoomer, glisser pour déplacer.
+        <span class="graph-legend"><span class="graph-dot graph-dot-isole"></span> article isolé</span>
+      </div>
+      <div id="graph-holder"></div>
     </div>
   </section>
 
@@ -1089,7 +1107,8 @@ function renderView(article) {
         (readingTime(article.contenuHtml) ? ' - ' + readingTime(article.contenuHtml) : '') +
         ' - <a href="#' + esc(article.ref) + '" class="permalink">lien direct</a></div>' +
       ((article.tags || []).length
-        ? '<div style="margin-bottom:10px">' + article.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
+        ? '<div style="margin-bottom:10px">' + article.tags.map(t =>
+            '<span class="tag-chip tag-chip-link" data-tag="' + esc(t) + '">' + esc(t) + '</span>').join('') + '</div>' : '') +
       '<div class="article-layout">' +
         '<div id="article-toc"></div>' +
         '<div class="article-content" id="article-body">' +
@@ -1124,6 +1143,9 @@ function renderView(article) {
   });
   view.querySelectorAll('[data-goart]').forEach(a => {
     a.addEventListener('click', (e) => { e.preventDefault(); openArticle(parseInt(a.dataset.goart, 10)); });
+  });
+  view.querySelectorAll('[data-tag]').forEach(chip => {
+    chip.addEventListener('click', () => browseTag(chip.dataset.tag).catch(e => alert(e.message)));
   });
   // les liens internes du corps ouvrent l'article sans recharger la page
   body.querySelectorAll('a.internal-link:not(.broken)').forEach(a => {
@@ -1289,6 +1311,127 @@ async function saveArticle(silencieux) {
     return saved;
   } catch (e) { alert(e.message); return null; }
 }
+
+// --- Autocompletion des liens internes [[ ----------------------------------------
+// Se declenche a la frappe de "[[" dans l'un ou l'autre editeur. La liste proposee
+// vient de ARTICLES, deja filtre selon les acces par /api/articles : aucun controle
+// supplementaire a faire ici.
+let acBox = null;
+function acClose() { if (acBox) { acBox.remove(); acBox = null; } }
+
+function acCandidats(requete) {
+  const q = requete.trim().toLowerCase();
+  return ARTICLES
+    .filter(a => !q || a.titre.toLowerCase().includes(q) || a.ref.toLowerCase().includes(q))
+    .slice(0, 8);
+}
+
+// x, y : coordonnees ecran (viewport) ou placer le menu ; onPick(article) est appele
+// au choix d'un candidat.
+function acShow(x, y, requete, onPick) {
+  acClose();
+  const items = acCandidats(requete);
+  if (!items.length) return;
+  acBox = document.createElement('div');
+  acBox.className = 'ac-box';
+  acBox.style.left = Math.round(x) + 'px';
+  acBox.style.top = Math.round(y) + 'px';
+  acBox.innerHTML = items.map((a, i) =>
+    '<div class="ac-item" data-i="' + i + '"><span class="ac-ref">' + esc(a.ref) + '</span> ' + esc(a.titre) + '</div>').join('');
+  document.body.appendChild(acBox);
+  acBox.querySelectorAll('.ac-item').forEach((el, i) => {
+    // mousedown (pas click) : se declenche avant que le blur du champ ne ferme le menu
+    el.addEventListener('mousedown', (e) => { e.preventDefault(); onPick(items[i]); acClose(); });
+  });
+}
+
+// Position ecran du curseur dans un textarea (technique du miroir : aucune API native
+// ne l'expose). Le miroir reprend la mise en forme du texte, pas les dimensions du
+// champ, donc position:fixed hors-ecran suffit ; seul l'ecart entre le marqueur et
+// l'origine du miroir est reutilise.
+function textareaCaretRect(ta, pos) {
+  const style = getComputedStyle(ta);
+  const miroir = document.createElement('div');
+  ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+    'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth',
+    'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing'].forEach(p => {
+    miroir.style[p] = style[p];
+  });
+  miroir.style.position = 'fixed';
+  miroir.style.visibility = 'hidden';
+  miroir.style.left = '-9999px';
+  miroir.style.whiteSpace = 'pre-wrap';
+  miroir.style.wordWrap = 'break-word';
+  miroir.textContent = ta.value.slice(0, pos);
+  const marqueur = document.createElement('span');
+  marqueur.textContent = '​';
+  miroir.appendChild(marqueur);
+  document.body.appendChild(miroir);
+  const taRect = ta.getBoundingClientRect();
+  const mRect = marqueur.getBoundingClientRect();
+  const dRect = miroir.getBoundingClientRect();
+  document.body.removeChild(miroir);
+  return {
+    x: taRect.left + (mRect.left - dRect.left) - ta.scrollLeft,
+    y: taRect.top + (mRect.top - dRect.top) - ta.scrollTop + 20
+  };
+}
+
+const AC_TRIGGER_RE = /\[\[([^[\]\n]{0,60})$/;
+
+function wireLinkAutocomplete(champ, estTextarea) {
+  const gerer = () => {
+    if (estTextarea) {
+      const pos = champ.selectionStart;
+      const m = AC_TRIGGER_RE.exec(champ.value.slice(0, pos));
+      if (!m) { acClose(); return; }
+      const rect = textareaCaretRect(champ, pos);
+      acShow(rect.x, rect.y, m[1], (a) => {
+        const debut = pos - m[0].length;
+        const inserer = '[[' + a.ref + ']]';
+        champ.value = champ.value.slice(0, debut) + inserer + champ.value.slice(pos);
+        const nouvellePos = debut + inserer.length;
+        champ.selectionStart = champ.selectionEnd = nouvellePos;
+        champ.focus();
+        champ.dispatchEvent(new Event('input'));
+      });
+    } else {
+      const sel = window.getSelection();
+      if (!sel.rangeCount) { acClose(); return; }
+      const range = sel.getRangeAt(0);
+      if (!range.collapsed || range.startContainer.nodeType !== Node.TEXT_NODE) { acClose(); return; }
+      const noeud = range.startContainer;
+      const offset = range.startOffset;
+      const m = AC_TRIGGER_RE.exec(noeud.textContent.slice(0, offset));
+      if (!m) { acClose(); return; }
+      const rects = range.getClientRects();
+      const r = rects.length ? rects[0] : champ.getBoundingClientRect();
+      acShow(r.left, r.bottom + 4, m[1], (a) => {
+        const debut = offset - m[0].length;
+        const inserer = '[[' + a.ref + ']]';
+        noeud.textContent = noeud.textContent.slice(0, debut) + inserer + noeud.textContent.slice(offset);
+        const nouvelleRange = document.createRange();
+        nouvelleRange.setStart(noeud, debut + inserer.length);
+        nouvelleRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(nouvelleRange);
+        champ.focus();
+      });
+    }
+  };
+  champ.addEventListener('input', gerer);
+  champ.addEventListener('keydown', (e) => {
+    if (!acBox) return;
+    if (e.key === 'Escape') { acClose(); return; }
+    if (e.key === 'Enter') {
+      const premier = acBox.querySelector('.ac-item');
+      if (premier) { e.preventDefault(); premier.dispatchEvent(new MouseEvent('mousedown')); }
+    }
+  });
+  champ.addEventListener('blur', () => setTimeout(acClose, 150));
+}
+wireLinkAutocomplete(document.getElementById('f-contenu'), false);
+wireLinkAutocomplete(document.getElementById('f-contenu-md'), true);
 
 // --- Barre d'outils de l'editeur riche ------------------------------------------
 // document.execCommand est deprecie mais reste le choix de la suite (chantier
@@ -2233,6 +2376,18 @@ async function fillFacets() {
   } catch (e) { /* facettes indisponibles : les filtres restent utilisables */ }
 }
 
+// Page par tag : parcourt tout le contenu (deja filtre selon les acces cote serveur)
+// portant ce tag, en reutilisant le panneau de recherche avancee existant.
+async function browseTag(tag) {
+  goToTab('contenu');
+  showList();   // la recherche avancee vit dans le panneau liste, pas dans la page
+  document.getElementById('search').value = '';
+  document.getElementById('adv-search').style.display = '';
+  await fillFacets();
+  document.getElementById('adv-tag').value = tag;
+  runSearch('');
+}
+
 // --- Recherche plein texte ------------------------------------------------------
 // Le filtrage local ne voyait que titre, resume et tags. La recherche serveur
 // porte sur le CONTENU complet et renvoie un extrait autour de la correspondance.
@@ -2473,6 +2628,157 @@ async function loadSummary() {
   });
 }
 
+// --- Graphe des liens internes --------------------------------------------------------
+// Construit a partir de ARTICLES (deja filtre selon les acces par /api/articles) et du
+// HTML rendu de chaque article (deja enrichi des liens [[ART-xxxx]] par le serveur, cote
+// affichage). Un article inaccessible ne peut pas apparaitre comme cible : sa reference
+// n'est simplement pas trouvee dans ARTICLES, comme pour un lien mort.
+function computeGraph() {
+  const nodes = ARTICLES.map(a => ({ id: a.id, ref: a.ref, titre: a.titre, epingle: !!a.epingle, degre: 0 }));
+  const byRef = new Map(ARTICLES.map(a => [a.ref, a.id]));
+  const vus = new Set();
+  const edges = [];
+  const degres = new Map(nodes.map(n => [n.id, 0]));
+  ARTICLES.forEach(a => {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = a.contenuHtml || '';
+    tmp.querySelectorAll('a[href^="#ART-"]').forEach(lien => {
+      const ref = lien.getAttribute('href').slice(1).toUpperCase();
+      const targetId = byRef.get(ref);
+      if (targetId == null || targetId === a.id) return;
+      const cle = a.id < targetId ? a.id + '-' + targetId : targetId + '-' + a.id;
+      if (vus.has(cle)) return;
+      vus.add(cle);
+      edges.push({ source: a.id, target: targetId });
+      degres.set(a.id, (degres.get(a.id) || 0) + 1);
+      degres.set(targetId, (degres.get(targetId) || 0) + 1);
+    });
+  });
+  nodes.forEach(n => { n.degre = degres.get(n.id) || 0; });
+  return { nodes, edges };
+}
+
+// Disposition par forces (Fruchterman-Reingold simplifie) : pas de dependance,
+// suffisant pour l'echelle d'une base de connaissance (quelques centaines d'articles).
+function layoutGraph(nodes, edges, w, h) {
+  const parId = new Map(nodes.map(n => [n.id, n]));
+  const k = Math.sqrt((w * h) / Math.max(1, nodes.length)) * 0.9;
+  nodes.forEach(n => {
+    n.x = w / 2 + (Math.random() - 0.5) * w * 0.7;
+    n.y = h / 2 + (Math.random() - 0.5) * h * 0.7;
+  });
+  const iterations = nodes.length > 300 ? 80 : 250;
+  for (let iter = 0; iter < iterations; iter++) {
+    nodes.forEach(n => { n.fx = 0; n.fy = 0; });
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j];
+        let dx = a.x - b.x, dy = a.y - b.y;
+        let dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+        const force = (k * k) / dist;
+        dx /= dist; dy /= dist;
+        a.fx += dx * force; a.fy += dy * force;
+        b.fx -= dx * force; b.fy -= dy * force;
+      }
+    }
+    edges.forEach(e => {
+      const a = parId.get(e.source), b = parId.get(e.target);
+      let dx = a.x - b.x, dy = a.y - b.y;
+      let dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+      const force = (dist * dist) / k;
+      dx /= dist; dy /= dist;
+      a.fx -= dx * force; a.fy -= dy * force;
+      b.fx += dx * force; b.fy += dy * force;
+    });
+    const temp = Math.max(1, 44 * (1 - iter / iterations));
+    nodes.forEach(n => {
+      n.fx += (w / 2 - n.x) * 0.008;
+      n.fy += (h / 2 - n.y) * 0.008;
+      const mag = Math.sqrt(n.fx * n.fx + n.fy * n.fy) || 0.01;
+      const lim = Math.min(mag, temp);
+      n.x += (n.fx / mag) * lim;
+      n.y += (n.fy / mag) * lim;
+      n.x = Math.max(24, Math.min(w - 24, n.x));
+      n.y = Math.max(24, Math.min(h - 24, n.y));
+    });
+  }
+}
+
+let graphView = null;
+function graphSetViewBox(svg) {
+  svg.setAttribute('viewBox', graphView.x + ' ' + graphView.y + ' ' + graphView.w + ' ' + graphView.h);
+}
+
+function renderGraph() {
+  const holder = document.getElementById('graph-holder');
+  const { nodes, edges } = computeGraph();
+  const isoles = nodes.filter(n => n.degre === 0).length;
+  document.getElementById('graph-totals').textContent =
+    nodes.length + ' article(s), ' + edges.length + ' lien(s), ' + isoles + ' isolé(s)';
+  if (!nodes.length) {
+    holder.innerHTML = '<div class="muted">Aucun article à représenter.</div>';
+    return;
+  }
+  const W = 900, H = 560;
+  layoutGraph(nodes, edges, W, H);
+  graphView = { x: 0, y: 0, w: W, h: H };
+
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const parts = [];
+  edges.forEach(e => {
+    const a = nodes.find(n => n.id === e.source), b = nodes.find(n => n.id === e.target);
+    parts.push('<line class="graph-edge" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"></line>');
+  });
+  nodes.forEach(n => {
+    const rayon = n.epingle ? 9 : 6;
+    const cls = 'graph-node' + (n.degre === 0 ? ' graph-node-isole' : '') + (n.epingle ? ' graph-node-epingle' : '');
+    parts.push('<g class="' + cls + '" data-node="' + n.id + '" transform="translate(' + n.x + ',' + n.y + ')">' +
+      '<title>' + esc(n.ref) + ' - ' + esc(n.titre) + (n.degre === 0 ? ' (isolé)' : '') + '</title>' +
+      '<circle r="' + rayon + '"></circle>' +
+      '<text x="' + (rayon + 4) + '" y="4">' + esc(n.titre.length > 28 ? n.titre.slice(0, 27) + '…' : n.titre) + '</text>' +
+      '</g>');
+  });
+  holder.innerHTML = '<svg class="graph-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="' + svgNS + '"></svg>';
+  const svg = holder.querySelector('svg');
+  svg.innerHTML = parts.join('');
+
+  svg.querySelectorAll('[data-node]').forEach(g => {
+    g.addEventListener('click', () => { goToTab('contenu'); openArticle(parseInt(g.dataset.node, 10)); });
+  });
+
+  svg.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const scale = e.deltaY > 0 ? 1.12 : 0.9;
+    const rect = svg.getBoundingClientRect();
+    const mx = graphView.x + (e.clientX - rect.left) / rect.width * graphView.w;
+    const my = graphView.y + (e.clientY - rect.top) / rect.height * graphView.h;
+    graphView.w = Math.max(60, Math.min(W * 3, graphView.w * scale));
+    graphView.h = Math.max(40, Math.min(H * 3, graphView.h * scale));
+    graphView.x = mx - (e.clientX - rect.left) / rect.width * graphView.w;
+    graphView.y = my - (e.clientY - rect.top) / rect.height * graphView.h;
+    graphSetViewBox(svg);
+  }, { passive: false });
+
+  let drag = null;
+  svg.addEventListener('mousedown', (e) => {
+    if (e.target.closest('[data-node]')) return;
+    drag = { x: e.clientX, y: e.clientY, vx: graphView.x, vy: graphView.y };
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!drag) return;
+    const rect = svg.getBoundingClientRect();
+    graphView.x = drag.vx - (e.clientX - drag.x) / rect.width * graphView.w;
+    graphView.y = drag.vy - (e.clientY - drag.y) / rect.height * graphView.h;
+    graphSetViewBox(svg);
+  });
+  window.addEventListener('mouseup', () => { drag = null; });
+
+  document.getElementById('btn-graph-reset').onclick = () => {
+    graphView = { x: 0, y: 0, w: W, h: H };
+    graphSetViewBox(svg);
+  };
+}
+
 // --- Navigation par onglets et par adresse -------------------------------------------
 function goToTab(name) {
   const btn = document.querySelector('.tab-btn[data-tab="' + name + '"]');
@@ -2645,7 +2951,7 @@ async function renderDocumentPage(doc) {
         ' - <a href="#' + esc(doc.ref) + '" class="permalink">lien direct</a></div>' +
       (doc.description ? '<p class="doc-description">' + esc(doc.description) + '</p>' : '') +
       ((doc.tags || []).length ? '<div style="margin-bottom:2px">' +
-        doc.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
+        doc.tags.map(t => '<span class="tag-chip tag-chip-link" data-tag="' + esc(t) + '">' + esc(t) + '</span>').join('') + '</div>' : '') +
     '</div>' +
     '<div class="viewer doc-preview-card">' + viewerHtml(doc) + '</div>' +
   '</div>';
@@ -2668,6 +2974,9 @@ async function renderDocumentPage(doc) {
   if (ed) ed.addEventListener('click', () => startDocEdit(DOCUMENTS.find(d => d.id === doc.id) || doc));
   const del = document.getElementById('btn-doc-del');
   if (del) del.addEventListener('click', async () => { await deleteDoc(doc.id); closeView(); });
+  view.querySelectorAll('[data-tag]').forEach(chip => {
+    chip.addEventListener('click', () => browseTag(chip.dataset.tag).catch(e => alert(e.message)));
+  });
   document.querySelectorAll('#article-view .breadcrumb a[data-bcat]').forEach(a => {
     a.addEventListener('click', (e) => {
       e.preventDefault();
@@ -2825,10 +3134,11 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     if (!leaveEditIfNeeded()) return;
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    ['sommaire', 'contenu', 'historique', 'entretien', 'corbeille', 'utilisateurs'].forEach(t => {
+    ['sommaire', 'contenu', 'graphe', 'historique', 'entretien', 'corbeille', 'utilisateurs'].forEach(t => {
       document.getElementById('tab-' + t).style.display = t === btn.dataset.tab ? '' : 'none';
     });
     if (btn.dataset.tab === 'sommaire') loadSummary().catch(e => alert(e.message));
+    if (btn.dataset.tab === 'graphe') renderGraph();
     if (btn.dataset.tab === 'historique') loadHistory().catch(e => alert(e.message));
     if (btn.dataset.tab === 'entretien') loadMaintenance().catch(e => alert(e.message));
     if (btn.dataset.tab === 'corbeille') loadTrash().catch(e => alert(e.message));

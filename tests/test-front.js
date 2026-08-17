@@ -112,6 +112,7 @@ function goTo(win, doc, titre) {
     method: 'POST', headers: csrf,
     body: JSON.stringify({
       titre: 'Guide de sauvegarde', format: 'markdown', statut: 'publie', epingle: true, categoryId: cat.id,
+      tags: ['sauvegarde'],
       contenu: '# Introduction\n\nVoir [[' + cible.ref + ']].\n\n## Restauration\n\nTexte unique : lexploitant.\n\n## Contrôles\n\nFin.\n\n### Detail\n\nx'
     })
   });
@@ -189,6 +190,23 @@ function goTo(win, doc, titre) {
     interne && interne.textContent === 'Article cible' && !interne.classList.contains('broken'),
     interne ? interne.textContent : 'absent');
   check('adresse partageable renseignee', /#ART-/.test(win.location.hash), win.location.hash);
+
+  // --- page par tag : clic sur une etiquette depuis la fiche article --------
+  const etiquette = $('#article-view [data-tag]');
+  check('etiquette affichee et cliquable', !!etiquette, txt('#article-view'));
+  etiquette.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(900);
+  check('page par tag : recherche avancee ouverte avec le tag preselectionne',
+    estVisible(win, $('#adv-search')) && $('#adv-tag').value === 'sauvegarde');
+  check('page par tag : contenu porteur du tag liste',
+    estVisible(win, $('#search-results')) && /Guide de sauvegarde/.test(txt('#search-results')));
+
+  $('#btn-adv-reset').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  $('#btn-adv-toggle').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  goTo(win, doc, 'Guide de sauvegarde');
+  await wait(700);
 
   // --- liens entrants sur la cible ------------------------------------------
   interne.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -378,6 +396,21 @@ function goTo(win, doc, titre) {
   check('edition : champs pre-remplis avec l\'article',
     $('#f-titre').value === 'Guide de sauvegarde' && /Introduction/.test($('#f-contenu-md').value));
 
+  // --- autocompletion des liens internes [[ ----------------------------------
+  const zoneAc = $('#f-contenu-md');
+  zoneAc.value += '\n\nVoir [[Article';
+  zoneAc.selectionStart = zoneAc.selectionEnd = zoneAc.value.length;
+  zoneAc.dispatchEvent(new win.Event('input', { bubbles: true }));
+  await wait(300);
+  const suggestion = doc.querySelector('.ac-box .ac-item');
+  check('autocompletion : suggestion proposee a la frappe de [[', !!suggestion);
+  if (suggestion) {
+    suggestion.dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await wait(200);
+    check('autocompletion : reference inseree dans le texte',
+      /\[\[ART-\d+\]\]$/.test(zoneAc.value.trim()), zoneAc.value.slice(-30));
+  }
+
   // enregistrement : retour direct sur la page de l'article
   $('#f-titre').value = 'Guide de sauvegarde (v2)';
   $('#btn-save-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -564,6 +597,21 @@ function goTo(win, doc, titre) {
   await wait(600);
   check('recherche avancee : reinitialisation',
     $('#adv-statut').value === '' && !estVisible(win, $('#search-results')));
+
+  // --- graphe des liens internes -----------------------------------------------------
+  doc.querySelector('.tab-btn[data-tab="graphe"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(600);
+  check('graphe : onglet accessible', estVisible(win, $('#tab-graphe')));
+  check('graphe : totaux affiches',
+    /\d+ article\(s\), \d+ lien\(s\), \d+ isolé\(s\)/.test(txt('#graph-totals')), txt('#graph-totals'));
+  check('graphe : svg rendu avec au moins un article et un lien',
+    doc.querySelectorAll('.graph-node').length >= 2 && doc.querySelectorAll('.graph-edge').length >= 1);
+
+  const noeud = $('.graph-node');
+  noeud.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(700);
+  check('graphe : clic sur un article ouvre sa fiche',
+    $('.tab-btn[data-tab="contenu"]').classList.contains('active') && estVisible(win, $('#article-view')));
 
   // --- rapport d'entretien -----------------------------------------------------------
   doc.querySelector('.tab-btn[data-tab="entretien"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));

@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.3.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.4.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -28,7 +28,12 @@
 > repliée), page article resserrée en largeur de lecture avec sommaire d'article
 > collant et surlignage de la section courante, temps de lecture estimé, page document
 > resserrée en fiche — CSS et gabarits client uniquement, aucune donnée ni route
-> modifiée, non vérifié visuellement faute de navigateur disponible dans cette session.
+> modifiée, non vérifié visuellement faute de navigateur disponible dans cette session ;
+> v8.4 chantier 2 de la refonte (circulation par les liens) : autocomplétion des
+> `[[`, vue graphe des liens internes (nouvel onglet, SVG, disposition par forces,
+> zoom/glisser), page par tag via la recherche avancée existante — aucune route
+> serveur ajoutée, deux bogues d'affichage trouvés et corrigés en écrivant les tests
+> (voir plus bas), non vérifié visuellement pour la même raison qu'en v8.3.
 
 ---
 
@@ -87,8 +92,10 @@ certaines branches sont à accès restreint.
    sélectionner une catégorie affiche aussi le contenu de ses sous-catégories ;
    lecture d'article sous la liste ; boutons Nouvel article / Importer Markdown /
    Ajouter un document (rédacteur+) et Gérer les catégories.
-3. **Historique** — audit log global (2000 dernières actions), filtré selon les accès.
-4. **Utilisateurs et groupes** (admin) — comptes en **lecture seule** depuis le chantier
+3. **Graphe** (v8.4, chantier « circulation par les liens ») — carte des articles reliés
+   par leurs liens internes `[[ART-xxxx]]`, voir plus bas.
+4. **Historique** — audit log global (2000 dernières actions), filtré selon les accès.
+5. **Utilisateurs et groupes** (admin) — comptes en **lecture seule** depuis le chantier
    4 (avec rappel des groupes de chacun ; création/modification/suppression dans
    OSM-ANNUAIRE) et groupes d'accès (nom + membres cochés, toujours gérés ici).
 
@@ -298,8 +305,53 @@ page côté client, aucune donnée ni route serveur modifiée.
 - **Non vérifié visuellement en navigateur** dans cette session (extension Chrome non
   connectée ici) — seules les trois suites de tests ont validé le comportement. À revoir
   à l'œil avant de considérer ce chantier définitivement clos, même si rien ne bloque.
-- **Chantiers 2 (liens/graphe) et 3 (éditeur par blocs)** du même plan restent à faire,
-  dans cet ordre, chacun sur sa propre session.
+- **Chantiers 2 (liens/graphe, fait en v8.4 ci-dessous) et 3 (éditeur par blocs, à
+  faire)** du même plan, dans cet ordre, chacun sur sa propre session.
+
+### Circulation par les liens (v8.4, chantier « apport Obsidian »)
+Deuxième des trois chantiers du plan de refonte (voir la section précédente). S'appuie
+entièrement sur l'existant (`[[ART-xxxx]]`, backlinks, résolution des titres) : **aucune
+route serveur ajoutée**, tout est construit côté client à partir de `ARTICLES` (déjà
+filtré selon les accès par `/api/articles`, `contenuHtml` compris) et de l'infrastructure
+de recherche existante.
+
+- **Autocomplétion des `[[`** (`wireLinkAutocomplete()`) : à la frappe de `[[` suivi de
+  texte, dans l'éditeur riche (`#f-contenu`, via Selection/Range) comme dans l'éditeur
+  Markdown (`#f-contenu-md`, via `selectionStart` et une mesure de la position du curseur
+  par la technique du miroir — aucune API native ne donne les coordonnées d'un curseur
+  dans un `<textarea>`), une liste filtrée (titre ou référence) apparaît et insère
+  `[[ART-xxxx]]` au choix. Access control gratuit : la liste vient de `ARTICLES`, déjà
+  restreinte. `Échap` ferme, `Entrée` choisit le premier candidat.
+- **Vue graphe** (nouvel onglet « Graphe », `computeGraph()` / `layoutGraph()` /
+  `renderGraph()`) : les arêtes sont extraites en reparsant `contenuHtml` de chaque
+  article visible (`a[href^="#ART-"]`, déjà résolu côté serveur par `linkInternalRefs()`
+  à l'affichage) — pas de nouvel endpoint, la même logique que `decorateContent()`.
+  Disposition par un algorithme de forces (Fruchterman-Reingold simplifié, ~250
+  itérations, O(n²) par itération — recalculé côté client à chaque ouverture de
+  l'onglet, sans dépendance ; limite assumée : au-delà de quelques centaines d'articles,
+  passer à moins d'itérations ou à un algorithme incrémental, pas fait ici). SVG pur,
+  molette pour zoomer et glisser pour déplacer (manipulation du `viewBox`). Les articles
+  isolés (degré 0, aucun lien entrant ni sortant résolu) ressortent en orange. Clic sur
+  un article : ouvre sa fiche.
+- **Page par tag** (`browseTag()`) : réutilise le panneau de recherche avancée existant
+  (`#adv-search`, `/api/search?tag=...`, déjà filtré selon les accès) plutôt qu'une
+  nouvelle vue — les étiquettes (`.tag-chip`) deviennent cliquables sur la page article
+  et la page document (pas dans les listes, où elles sont déjà dans une ligne cliquable
+  vers l'article ou le document lui-même : décision d'ampleur, pas de blocage).
+- **Deux bogues réels trouvés et corrigés en écrivant les tests**, tous deux de la même
+  famille — un appel qui change l'état de la *vue interne* (liste/page/édition) sans
+  changer l'*onglet extérieur*, ou l'inverse, laissant un panneau ciblé par id dans un
+  ancêtre resté masqué : `browseTag()` n'appelait que `goToTab('contenu')` sans
+  `showList()`, alors que `#adv-search` vit dans `#list-panel` (masqué en mode page) ; le
+  clic sur un nœud du graphe appelait `openArticle()` sans `goToTab('contenu')` d'abord,
+  alors que `#article-view` vit dans `#tab-contenu` (masqué depuis l'onglet Graphe).
+  Aucun des deux n'aurait été vu sans un test bout-en-bout cliquant réellement l'élément
+  et vérifiant la visibilité réelle (`estVisible()`, qui remonte les ancêtres) plutôt que
+  la seule présence du texte dans le DOM.
+- **Non vérifié visuellement en navigateur** dans cette session, même limite qu'au
+  chantier 1 ci-dessus — en particulier le rendu du graphe (disposition, lisibilité des
+  étiquettes, zoom/glisser) mériterait un vrai regard avant de le considérer abouti.
+- **Chantier 3 (éditeur par blocs)** du même plan reste à faire, sur sa propre session.
 
 ### Images dans les articles (v5)
 Une image est une **pièce jointe de l'article** insérée dans le contenu par une balise
@@ -1110,7 +1162,7 @@ Validé à la main ; à rejouer après toute modification de `migrateFromJSON`/d
 **Persistance** : validée à la main — redémarrage sur le même `OSM_DATA_DIR` : session
 encore valide (cookie), articles/documents/pièces jointes retrouvés.
 
-**Frontend — `node tests/test-front.js`** (102 cas, jsdom branché sur un vrai serveur
+**Frontend — `node tests/test-front.js`** (111 cas, jsdom branché sur un vrai serveur
 jetable, méthode reprise d'OSM-ITAM). Piège à connaître : le `fetch` proxifié doit être
 injecté dans `beforeParse`, car l'application s'initialise dès l'analyse du document ;
 et les clics simulés doivent être `cancelable: true`, sinon `preventDefault()` est
