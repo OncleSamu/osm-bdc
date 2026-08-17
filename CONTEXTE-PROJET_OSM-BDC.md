@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.2.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.3.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -23,7 +23,12 @@
 > csrf/ratelimit/atomic/http/sanitize/backup/exchange extraits vers `common/`
 > (chantier 1, vague 1/3, implémentation de référence pour le comportement),
 > `session-file-store` retiré des dépendances, comparaison CSRF corrigée en
-> temps constant au passage.
+> temps constant au passage ; v8.3 chantier 1 de la refonte visuelle (soin visuel) :
+> sommaire transformé en page d'accueil (épinglés, mes articles, récents, arborescence
+> repliée), page article resserrée en largeur de lecture avec sommaire d'article
+> collant et surlignage de la section courante, temps de lecture estimé, page document
+> resserrée en fiche — CSS et gabarits client uniquement, aucune donnée ni route
+> modifiée, non vérifié visuellement faute de navigateur disponible dans cette session.
 
 ---
 
@@ -70,15 +75,20 @@ déposés tels quels (PDF…), le tout rangé dans une arborescence de catégori
 certaines branches sont à accès restreint.
 
 ### Onglets (dans l'ordre)
-1. **Articles et documents** — barre latérale : « Tout le contenu », « Articles
+1. **Sommaire** — page d'accueil, point de départ plutôt que liste à plat depuis la
+   v8.3 (voir « Page d'accueil et pages de lecture » plus bas) : bandeau avec totaux
+   et actions rapides, trois panneaux de départ (Épinglés, Mes articles, Modifiés
+   récemment), arborescence complète repliée dans un panneau « Parcourir par
+   catégorie ».
+2. **Articles et documents** — barre latérale : « Tout le contenu », « Articles
    épinglés », l'arborescence des catégories (avec compteurs contenu propre +
    descendants et marqueur `[R]`), « Sans catégorie » ; filtres statut et type
    (articles / documents) ; liste de droite en deux sections (Articles, Documents) ;
    sélectionner une catégorie affiche aussi le contenu de ses sous-catégories ;
    lecture d'article sous la liste ; boutons Nouvel article / Importer Markdown /
    Ajouter un document (rédacteur+) et Gérer les catégories.
-2. **Historique** — audit log global (2000 dernières actions), filtré selon les accès.
-3. **Utilisateurs et groupes** (admin) — comptes en **lecture seule** depuis le chantier
+3. **Historique** — audit log global (2000 dernières actions), filtré selon les accès.
+4. **Utilisateurs et groupes** (admin) — comptes en **lecture seule** depuis le chantier
    4 (avec rappel des groupes de chacun ; création/modification/suppression dans
    OSM-ANNUAIRE) et groupes d'accès (nom + membres cochés, toujours gérés ici).
 
@@ -236,14 +246,60 @@ ont leur propre rendu de page (`renderDocumentPage()`), les articles conservent 
 ### Navigation (v4)
 - Onglet **Sommaire** (`GET /api/summary`) : page d'accueil de l'outil — compteurs,
   articles épinglés, arborescence complète avec le contenu listé sous chaque catégorie,
-  et les huit derniers articles modifiés. Tout est cliquable.
+  et les huit derniers articles modifiés. Tout est cliquable. **Mise en page reprise en
+  v8.3**, voir plus bas ; le point d'entrée `GET /api/summary` et les identifiants
+  `#summary-totals` / `#summary-pinned` / `#summary-tree` / `#summary-recent` n'ont pas
+  changé, pour ne pas casser les tests de front existants.
 - **Sommaire d'article** : construit côté client (`buildToc()`) à partir des h1-h4 du
   rendu, avec identifiants posés dans le DOM (et non dans le HTML stocké, puisque les
   attributs `id` ne sont pas dans la liste blanche). Affiché à partir de 3 titres.
+  **Suit le défilement et surligne la section courante depuis la v8.3**, voir plus bas.
 - **Fil d'Ariane** cliquable (Tout le contenu > Catégorie > Sous-catégorie).
 - **Arborescence repliable** dans la barre latérale (état en mémoire, non persisté).
 - **Adresse partageable** : `#ART-0007` ouvre directement l'article (au chargement et
   sur `hashchange`), ce qui rend les liens internes et les liens copiés fonctionnels.
+
+### Page d'accueil et pages de lecture (v8.3, chantier « soin visuel »)
+Premier des trois chantiers du plan de refonte visuelle d'OSM-BDC (« on y circule, on
+n'y fouille pas », objectif de niveau Notion/Obsidian sans rien lâcher côté groupes
+d'accès, refus en 404 et assainissement serveur). Périmètre strictement CSS et mise en
+page côté client, aucune donnée ni route serveur modifiée.
+
+- **Mode par défaut : sombre, plus aéré** (décision du propriétaire). Ne nécessite
+  aucune nouvelle variable : la palette par défaut d'`osm-theme.css` (le fichier commun,
+  identique dans les sept outils, §3.8 de `CLAUDE.md`) est déjà sombre — c'est le thème
+  « Slate » qu'OSM-DASHBOARD utilise aussi comme valeur de départ avant surcharge par son
+  sélecteur de seize thèmes (exception documentée, propre à cet outil indépendant,
+  `osm-theme.css` en tête de fichier). Rien à synchroniser dans les sept outils pour ce
+  chantier.
+- **Sommaire transformé en point de départ** : bandeau d'accueil (totaux + actions
+  rapides « Parcourir tout le contenu » / « Rechercher ») ; trois panneaux de départ
+  côte à côte — Épinglés (inchangé), **Mes articles** (nouveau : `ARTICLES.filter(a =>
+  a.createdBy === ME.displayName||ME.username)`, calculé côté client à partir de la
+  liste déjà chargée par `loadAll()`, qui contient `createdBy` — `/api/summary` ne
+  l'expose pas, allégé pour l'arborescence, donc pas la bonne source ici), Modifiés
+  récemment (inchangé) ; arborescence complète repliée dans un `<details>` (« Parcourir
+  par catégorie »), plus disponible mais plus discrète — le texte reste présent dans le
+  DOM replié, donc invisible pour l'utilisateur non dépliant mais toujours vu par les
+  tests qui lisent `textContent`.
+- **Page article** : largeur de lecture limitée à 750px (`.article-layout`), interlignes
+  et respiration typographique accrus (`.article-content`), temps de lecture estimé
+  ajouté à la ligne de méta (`readingTime()`, calcul client, ~200 mots/minute, ne modifie
+  aucune donnée stockée), sommaire d'article devenu une colonne latérale collante à
+  partir de 980px de large (`position: sticky`, CSS seul — DOM inchangé, `#article-toc`
+  garde son ordre dans le HTML mais passe visuellement à droite via `order` en grille
+  CSS) qui surligne la section visible (`watchTocScroll()`, `IntersectionObserver`,
+  ignoré silencieusement si absent — jsdom en test n'en fournit pas), articles liés
+  (liens entrants) présentés en cartes plutôt qu'en liste plate, texte inchangé (« Cité
+  par N article(s) », utilisé par un test).
+- **Page document** : fiche resserrée dans un bandeau (`.doc-hero`) et aperçu dans son
+  propre encart (`.doc-preview-card`), sans changer les éléments ni le texte utilisés
+  par les tests (`.viewer-pdf`, lien de téléchargement, fil d'Ariane).
+- **Non vérifié visuellement en navigateur** dans cette session (extension Chrome non
+  connectée ici) — seules les trois suites de tests ont validé le comportement. À revoir
+  à l'œil avant de considérer ce chantier définitivement clos, même si rien ne bloque.
+- **Chantiers 2 (liens/graphe) et 3 (éditeur par blocs)** du même plan restent à faire,
+  dans cet ordre, chacun sur sa propre session.
 
 ### Images dans les articles (v5)
 Une image est une **pièce jointe de l'article** insérée dans le contenu par une balise
@@ -958,7 +1014,10 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
 
 ## 8. Comment tester
 
-**Conventions — `node tests/test-conventions.js`** (140 contrôles, chantier 0 bis :
+**Conventions — `node tests/test-conventions.js`** (141 contrôles au 2026-08-17, un
+avertissement non bloquant préexistant (§2.2, clé technique « export ») ; décompte
+constaté en repassant la suite pour le chantier 1 de la refonte visuelle, écart avec le
+chiffre précédemment consigné ici, non causé par ce chantier ; chantier 0 bis :
 version réconciliée, union des six variantes qui avaient divergé) : analyse statique de
 la conformité à `CONVENTIONS-SUITE-OSM.md`, sans serveur ni dépendance. Script **commun
 à la suite**, identique octet pour octet dans les sept outils ; seul `osm-conventions.json`
@@ -1051,7 +1110,7 @@ Validé à la main ; à rejouer après toute modification de `migrateFromJSON`/d
 **Persistance** : validée à la main — redémarrage sur le même `OSM_DATA_DIR` : session
 encore valide (cookie), articles/documents/pièces jointes retrouvés.
 
-**Frontend — `node tests/test-front.js`** (101 cas, jsdom branché sur un vrai serveur
+**Frontend — `node tests/test-front.js`** (102 cas, jsdom branché sur un vrai serveur
 jetable, méthode reprise d'OSM-ITAM). Piège à connaître : le `fetch` proxifié doit être
 injecté dans `beforeParse`, car l'application s'initialise dès l'analyse du document ;
 et les clics simulés doivent être `cancelable: true`, sinon `preventDefault()` est

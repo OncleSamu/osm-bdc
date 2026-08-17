@@ -37,27 +37,45 @@
 
 <main>
 
-  <!-- Onglet Sommaire : vue d'ensemble de toute la base -->
+  <!-- Onglet Sommaire : page d'accueil, point de depart plutot que liste a plat -->
   <section id="tab-sommaire">
-    <div class="panel">
-      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-        <h2 style="margin:0;flex:1">Sommaire de la base de connaissance</h2>
-        <span class="muted" id="summary-totals"></span>
+    <div class="home-hero">
+      <div>
+        <h2 id="home-title">Base de connaissance</h2>
+        <div class="muted" id="summary-totals"></div>
       </div>
-      <div id="summary-pinned" style="margin-top:12px"></div>
+      <div class="home-hero-actions">
+        <button class="btn secondary small" data-hero-goto="contenu">Parcourir tout le contenu</button>
+        <button class="btn secondary small" id="home-search-focus">Rechercher</button>
+      </div>
     </div>
-    <div class="panel">
-      <h2>Contenu par catégorie</h2>
-      <div class="muted" style="margin-bottom:10px">
+
+    <div class="home-starters">
+      <div class="panel home-starter">
+        <h2>Épinglés</h2>
+        <div class="muted home-starter-sub">Vos articles de référence, à retrouver en un clic.</div>
+        <div id="summary-pinned"></div>
+      </div>
+      <div class="panel home-starter">
+        <h2>Mes articles</h2>
+        <div class="muted home-starter-sub">Ce que vous avez rédigé.</div>
+        <div id="summary-mine"></div>
+      </div>
+      <div class="panel home-starter">
+        <h2>Modifiés récemment</h2>
+        <div class="muted home-starter-sub">D'après le journal d'activité.</div>
+        <div id="summary-recent"></div>
+      </div>
+    </div>
+
+    <details class="panel home-browse">
+      <summary><h2>Parcourir par catégorie</h2></summary>
+      <div class="muted" style="margin:6px 0 10px 0">
         Cliquez sur un titre pour l'ouvrir, sur une catégorie pour la filtrer dans
         l'onglet Articles et documents.
       </div>
       <div id="summary-tree"></div>
-    </div>
-    <div class="panel">
-      <h2>Modifiés récemment</h2>
-      <div id="summary-recent"></div>
-    </div>
+    </details>
   </section>
 
   <!-- Onglet Articles et documents -->
@@ -697,6 +715,14 @@ function fmtSize(size) {
   return Math.max(1, Math.round(size / 1024)) + ' Ko';
 }
 
+// Estimation grossiere, cote client, a partir du texte du contenu rendu (200 mots/min).
+function readingTime(html) {
+  const texte = String(html || '').replace(/<[^>]*>/g, ' ');
+  const mots = texte.split(/\s+/).filter(Boolean).length;
+  if (!mots) return '';
+  return Math.max(1, Math.round(mots / 200)) + ' min de lecture';
+}
+
 async function api(url, options) {
   options = options || {};
   options.headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
@@ -1060,12 +1086,15 @@ function renderView(article) {
       '<div class="muted" style="margin-bottom:10px">' + esc(article.ref) +
         ' - créé le ' + fmtDate(article.createdAt) + ' par ' + esc(article.createdBy) +
         ' - modifié le ' + fmtDate(article.updatedAt) + ' par ' + esc(article.updatedBy) +
+        (readingTime(article.contenuHtml) ? ' - ' + readingTime(article.contenuHtml) : '') +
         ' - <a href="#' + esc(article.ref) + '" class="permalink">lien direct</a></div>' +
       ((article.tags || []).length
         ? '<div style="margin-bottom:10px">' + article.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
-      '<div id="article-toc"></div>' +
-      '<div class="article-content" id="article-body">' +
-        (article.contenuHtml || '<span class="muted">Article vide.</span>') + '</div>' +
+      '<div class="article-layout">' +
+        '<div id="article-toc"></div>' +
+        '<div class="article-content" id="article-body">' +
+          (article.contenuHtml || '<span class="muted">Article vide.</span>') + '</div>' +
+      '</div>' +
       (canWrite() ? '<div class="edit-bottom">' +
         '<button class="btn secondary small" id="btn-edit-bottom">Modifier cet article</button></div>' : '') +
       backlinksHtml(article) +
@@ -1083,6 +1112,7 @@ function renderView(article) {
       if (cible) cible.scrollIntoView({ behavior: 'smooth', block: 'start' });
     });
   });
+  watchTocScroll(body);
   view.querySelectorAll('.breadcrumb a[data-bcat]').forEach(a => {
     a.addEventListener('click', (e) => {
       e.preventDefault();
@@ -2349,6 +2379,24 @@ function buildToc(root) {
     }).join('') + '</ul></details>';
 }
 
+// Surligne dans le sommaire d'article la section actuellement a l'ecran. Ignore
+// silencieusement si IntersectionObserver est indisponible (environnement de test).
+let tocObserver = null;
+function watchTocScroll(body) {
+  if (tocObserver) { tocObserver.disconnect(); tocObserver = null; }
+  if (typeof IntersectionObserver === 'undefined') return;
+  const titres = [...body.querySelectorAll('h1, h2, h3, h4')];
+  if (!titres.length) return;
+  tocObserver = new IntersectionObserver((entrees) => {
+    entrees.forEach(entree => {
+      const lien = document.querySelector('#article-toc a[data-toc="' + entree.target.id.replace('sec-', '') + '"]');
+      if (!lien) return;
+      lien.classList.toggle('active', entree.isIntersecting);
+    });
+  }, { rootMargin: '-15% 0px -70% 0px' });
+  titres.forEach(t => tocObserver.observe(t));
+}
+
 // --- Sommaire general ---------------------------------------------------------------
 async function loadSummary() {
   const data = await api('/api/summary');
@@ -2358,12 +2406,22 @@ async function loadSummary() {
 
   const pinned = data.articles.filter(a => a.epingle);
   document.getElementById('summary-pinned').innerHTML = pinned.length
-    ? '<h2 style="margin:0 0 8px 0">Articles épinglés</h2>' +
-      pinned.map(a => '<div class="article-row pinned" data-sart="' + a.id + '">' +
+    ? pinned.map(a => '<div class="article-row pinned" data-sart="' + a.id + '">' +
         '<div class="title">' + esc(a.titre) + '</div>' +
         '<div class="meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') + '</div>' +
         '</div>').join('')
     : '<div class="muted">Aucun article épinglé. Épinglez vos articles de référence pour les retrouver ici.</div>';
+
+  // Mes articles : necessite createdBy, absent de /api/summary (allege pour la vue
+  // arborescente) mais deja present sur ARTICLES, charge integralement par loadAll().
+  const moi = ME && (ME.displayName || ME.username);
+  const mine = moi ? ARTICLES.filter(a => a.createdBy === moi).sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)).slice(0, 8) : [];
+  document.getElementById('summary-mine').innerHTML = mine.length
+    ? mine.map(a => '<div class="article-row" data-sart="' + a.id + '">' +
+        '<div class="title">' + esc(a.titre) + '</div>' +
+        '<div class="meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') + '</div>' +
+        '</div>').join('')
+    : '<div class="muted">Vous n’avez pas encore rédigé d’article.</div>';
 
   // arborescence complete avec le contenu de chaque categorie
   const render = (parentId, depth) => {
@@ -2573,21 +2631,23 @@ async function renderDocumentPage(doc) {
   if (isAdmin()) actions += '<button class="btn danger small" id="btn-doc-del">Mettre à la corbeille</button> ';
   actions += '<button class="btn secondary small" id="btn-back-list">Retour à la liste</button>';
 
-  view.innerHTML = '<div class="article-view">' +
+  view.innerHTML = '<div class="article-view doc-view">' +
     '<div class="breadcrumb">' + breadcrumb(doc.categoryId) + '</div>' +
-    '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">' +
-      '<h1 style="flex:1">' + esc(doc.name) + '<span class="badge format">' +
-        esc((doc.extension || '').replace('.', '').toUpperCase() || 'FICHIER') + '</span></h1>' +
-      '<div>' + actions + '</div>' +
+    '<div class="doc-hero">' +
+      '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">' +
+        '<h1 style="flex:1">' + esc(doc.name) + '<span class="badge format">' +
+          esc((doc.extension || '').replace('.', '').toUpperCase() || 'FICHIER') + '</span></h1>' +
+        '<div>' + actions + '</div>' +
+      '</div>' +
+      '<div class="muted doc-meta-line">' + esc(doc.ref) + ' - ' + fmtSize(doc.size) +
+        ' - déposé par ' + esc(doc.by) + ' le ' + fmtDate(doc.at) +
+        (doc.updatedBy ? ' - modifié par ' + esc(doc.updatedBy) + ' le ' + fmtDate(doc.updatedAt) : '') +
+        ' - <a href="#' + esc(doc.ref) + '" class="permalink">lien direct</a></div>' +
+      (doc.description ? '<p class="doc-description">' + esc(doc.description) + '</p>' : '') +
+      ((doc.tags || []).length ? '<div style="margin-bottom:2px">' +
+        doc.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
     '</div>' +
-    '<div class="muted" style="margin-bottom:10px">' + esc(doc.ref) + ' - ' + fmtSize(doc.size) +
-      ' - déposé par ' + esc(doc.by) + ' le ' + fmtDate(doc.at) +
-      (doc.updatedBy ? ' - modifié par ' + esc(doc.updatedBy) + ' le ' + fmtDate(doc.updatedAt) : '') +
-      ' - <a href="#' + esc(doc.ref) + '" class="permalink">lien direct</a></div>' +
-    (doc.description ? '<p>' + esc(doc.description) + '</p>' : '') +
-    ((doc.tags || []).length ? '<div style="margin-bottom:10px">' +
-      doc.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
-    '<div class="viewer">' + viewerHtml(doc) + '</div>' +
+    '<div class="viewer doc-preview-card">' + viewerHtml(doc) + '</div>' +
   '</div>';
 
   if (doc.vue === 'texte') {
@@ -2750,6 +2810,14 @@ async function loadMaintenance() {
     });
   });
 }
+
+// --- Bandeau d'accueil du sommaire (elements statiques, cables une seule fois) ----
+document.querySelectorAll('[data-hero-goto]').forEach(btn => {
+  btn.addEventListener('click', () => goToTab(btn.dataset.heroGoto));
+});
+document.getElementById('home-search-focus').addEventListener('click', () => {
+  document.getElementById('search').focus();
+});
 
 // --- Onglets et initialisation ---------------------------------------------------
 document.querySelectorAll('.tab-btn').forEach(btn => {

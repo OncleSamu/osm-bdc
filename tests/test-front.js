@@ -165,6 +165,8 @@ function goTo(win, doc, titre) {
   check('sommaire : arborescence rendue',
     /Sécurité/.test(txt('#summary-tree')) && /PSSI/.test(txt('#summary-tree')));
   check('sommaire : article epingle mis en avant', /Guide de sauvegarde/.test(txt('#summary-pinned')));
+  check('sommaire : mes articles (auteur courant)',
+    /Article cible/.test(txt('#summary-mine')) && /Guide de sauvegarde/.test(txt('#summary-mine')));
   check('sommaire : modifies recemment', doc.querySelectorAll('#summary-recent .sum-item').length === 2);
 
   // --- navigation vers un article via le sommaire ---------------------------

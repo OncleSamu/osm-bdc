@@ -141,11 +141,15 @@ main { padding: 20px; }
 
 /* --- Lecture d'un article -------------------------------------------------- */
 
-.article-view h1 { font-size: 1.4rem; margin-top: 0; }
-.article-content { line-height: 1.6; }
-.article-content h1 { font-size: 1.25rem; }
-.article-content h2 { font-size: 1.1rem; }
-.article-content h3 { font-size: 1rem; }
+.article-view h1 { font-size: 1.5rem; margin-top: 0; }
+.article-content { line-height: 1.75; font-size: 1rem; }
+.article-content h1 { font-size: 1.3rem; margin: 1.6em 0 0.6em 0; }
+.article-content h2 { font-size: 1.15rem; margin: 1.5em 0 0.6em 0; }
+.article-content h3 { font-size: 1.05rem; margin: 1.3em 0 0.5em 0; }
+.article-content h1:first-child, .article-content h2:first-child, .article-content h3:first-child { margin-top: 0; }
+.article-content p { margin: 0 0 1em 0; }
+.article-content ul, .article-content ol { margin: 0 0 1em 0; padding-left: 1.4em; }
+.article-content li { margin-bottom: 0.3em; }
 .article-content pre {
   background: var(--bg-color);
   border: 1px solid var(--border);
@@ -160,6 +164,24 @@ main { padding: 20px; }
   padding: 4px 12px;
   color: var(--text-muted);
 }
+
+/* Mise en page de la page de lecture : largeur de confort + sommaire qui suit
+   le defilement. #article-toc precede .article-content dans le DOM (genere
+   par buildToc()) ; order permet de l'afficher a droite sans reordonner le
+   HTML, dont depend l'ordre de rendu du sommaire lui-meme. */
+.article-layout { display: block; }
+@media (min-width: 980px) {
+  .article-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 750px) 230px;
+    gap: 32px;
+    align-items: start;
+  }
+  .article-layout .article-content { order: 1; }
+  .article-layout #article-toc { order: 2; position: sticky; top: 78px; max-height: calc(100vh - 100px); overflow-y: auto; }
+}
+.article-layout .article-content { max-width: 750px; }
+.toc a.active { color: var(--primary-color); font-weight: 600; }
 
 /* --- Formulaires et editeur ------------------------------------------------ */
 
@@ -321,8 +343,18 @@ mark {
   margin-top: 18px;
   border-top: 1px solid var(--border);
   padding-top: 12px;
+  max-width: 750px;
 }
-.backlinks h2 { margin: 0 0 8px 0; }
+.backlinks h2 { margin: 0 0 10px 0; font-size: 1rem; }
+.backlinks .sum-item {
+  display: inline-block;
+  padding: 6px 12px;
+  margin: 0 8px 8px 0;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.backlinks .sum-item a { font-weight: 600; }
 
 /* ---- Navigation : fil d'Ariane, sommaire d'article, arborescence ---- */
 .breadcrumb {
@@ -773,3 +805,47 @@ mark {
   margin: 12px 16px 0 16px;
   font-size: 0.88rem;
 }
+
+/* ---- Accueil (onglet Sommaire) : point de depart plutot que liste a plat ---- */
+.home-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.home-hero h2 { margin: 0 0 4px 0; font-size: 1.5rem; }
+.home-hero-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.home-starters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.home-starter { margin-bottom: 0; }
+.home-starter h2 { font-size: 1rem; margin: 0 0 2px 0; }
+.home-starter-sub { font-size: 0.78rem; margin-bottom: 10px; }
+.home-browse summary { cursor: pointer; list-style: none; }
+.home-browse summary::-webkit-details-marker { display: none; }
+.home-browse summary h2 { display: inline-block; font-size: 1.05rem; margin: 0; }
+.home-browse summary::before { content: '\25B8'; display: inline-block; margin-right: 8px; color: var(--text-muted); }
+.home-browse[open] summary::before { content: '\25BE'; }
+
+/* ---- Page document : fiche desirable plutot qu'inventaire ---- */
+.doc-hero {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+}
+.doc-meta-line { margin-bottom: 8px; }
+.doc-description { margin: 4px 0 10px 0; }
+.doc-preview-card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+}
+
