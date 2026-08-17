@@ -1532,6 +1532,26 @@ function renderBlockList() {
   wireBlockEvents();
 }
 
+// Recopie dans le modele (blocks[]) le texte actuellement affiche par chaque bloc,
+// avant tout rendu qui reconstruit le DOM depuis ce modele : b.content n'est mis a
+// jour qu'a la frappe (ecouteur 'input', voir wireBlockEvents) ou par les fonctions
+// qui manipulent directement un bloc (scission, fusion, conversion) ; un rendu
+// declenche par UN AUTRE bloc (ajout, suppression, glisser-deposer, redimension
+// d'image, edition de tableau...) ecraserait sinon le texte non encore synchronise
+// des blocs texte ordinaires. exceptId : bloc que l'appelant s'apprete a ecraser
+// lui-meme (conversion par /, scission) - ne pas le resynchroniser depuis le DOM.
+function syncLiveBlocksIntoModel(exceptId) {
+  document.querySelectorAll('#f-contenu .block').forEach(wrapper => {
+    const id = wrapper.dataset.id;
+    if (id === exceptId) return;
+    const b = blocks.find(x => x.id === id);
+    if (!b) return;
+    if (b.type === 'tableau') { b.data.rows = tableLiveRows(b); return; }
+    const contenu = wrapper.querySelector(':scope > .block-body > .block-content');
+    if (contenu) b.content = contenu.innerHTML;
+  });
+}
+
 // numerote visuellement les listes numerotees (pure presentation, CSS ne suffit pas
 // puisque chaque bloc est independant, pas un vrai <ol>)
 function numberListItems() {
@@ -1591,6 +1611,7 @@ function nextTypeAfterEnter(type) {
 }
 
 function splitBlockAtCaret(b, el) {
+  syncLiveBlocksIntoModel(b.id);
   const sel = window.getSelection();
   let contenuApres = '';
   if (sel.rangeCount) {
@@ -1615,12 +1636,21 @@ function mergeWithPrevious(b, el) {
   if (idx <= 0) return;
   const prev = blocks[idx - 1];
   if (!isTextType(prev.type)) {
-    if (el.textContent.trim() === '') { blocks.splice(idx, 1); renderBlockList(); focusBlockEnd(prev.id); }
+    if (el.textContent.trim() === '') {
+      syncLiveBlocksIntoModel();
+      blocks.splice(idx, 1);
+      renderBlockList();
+      focusBlockEnd(prev.id);
+    }
     return;
   }
   const prevEl = blockLiveEl(prev.id);
   const avantLongueur = prevEl.textContent.length;
-  prev.content = prevEl.innerHTML + el.innerHTML;
+  // fusion directement dans le DOM (comme la scission le fait par extraction) : la
+  // synchronisation ci-dessous relit alors la bonne valeur pour tous les blocs sans
+  // ecraser celle-ci avec l'ancien contenu non fusionne de prevEl.
+  prevEl.innerHTML = prevEl.innerHTML + el.innerHTML;
+  syncLiveBlocksIntoModel();
   blocks.splice(idx, 1);
   renderBlockList();
   focusBlockAtOffset(prev.id, avantLongueur);
@@ -1649,6 +1679,7 @@ function showSlash(b, el, filtre) {
 
 function applySlashChoice(b, type) {
   closeSlash();
+  syncLiveBlocksIntoModel(b.id);
   if (type === 'image') {
     b.type = 'paragraphe'; b.content = '';
     renderBlockList();
@@ -1769,6 +1800,7 @@ function wireDrag(wrapper, b) {
     const toIdx = blockIndex(b.id);
     dragSourceId = null;
     if (fromIdx < 0 || toIdx < 0) return;
+    syncLiveBlocksIntoModel();
     const [moved] = blocks.splice(fromIdx, 1);
     blocks.splice(blockIndex(b.id) + (fromIdx < toIdx ? 1 : 0), 0, moved);
     renderBlockList();
@@ -1783,7 +1815,12 @@ function wireBlockEvents() {
     if (!b) return;
     wireDrag(wrapper, b);
     wrapper.querySelector('.block-del').addEventListener('click', () => {
-      if (blocks.length <= 1) { b.type = 'paragraphe'; b.content = ''; b.data = {}; renderBlockList(); return; }
+      if (blocks.length <= 1) {
+        b.type = 'paragraphe'; b.content = ''; b.data = {};
+        renderBlockList();
+        return;
+      }
+      syncLiveBlocksIntoModel(b.id);
       const idx = blockIndex(b.id);
       blocks.splice(idx, 1);
       renderBlockList();
@@ -1794,6 +1831,7 @@ function wireBlockEvents() {
     const contenu = wrapper.querySelector(':scope > .block-body > .block-content');
     if (contenu) {
       contenu.addEventListener('input', () => {
+        b.content = contenu.innerHTML;   // filet de securite, voir syncLiveBlocksIntoModel()
         const texte = contenu.textContent;
         if (texte.startsWith('/')) showSlash(b, contenu, texte.slice(1));
         else closeSlash();
@@ -1812,7 +1850,12 @@ function wireBlockEvents() {
         }
         if (e.key === 'Enter' && !e.shiftKey && b.type !== 'code') {
           if (isTextType(b.type) && (b.type === 'liste-puce' || b.type === 'liste-num') && contenu.textContent.trim() === '') {
-            e.preventDefault(); b.type = 'paragraphe'; renderBlockList(); focusBlockStart(b.id); return;
+            e.preventDefault();
+            syncLiveBlocksIntoModel(b.id);
+            b.type = 'paragraphe';
+            renderBlockList();
+            focusBlockStart(b.id);
+            return;
           }
           e.preventDefault();
           splitBlockAtCaret(b, contenu);
@@ -1826,6 +1869,7 @@ function wireBlockEvents() {
     if (b.type === 'image') {
       wrapper.querySelectorAll('[data-imgsize]').forEach(btn => {
         btn.addEventListener('click', () => {
+          syncLiveBlocksIntoModel();
           b.data.style = 'width:' + btn.dataset.imgsize + '%;max-width:100%;height:auto';
           renderBlockList();
         });
@@ -1833,7 +1877,7 @@ function wireBlockEvents() {
     }
 
     if (b.type === 'tableau') {
-      const syncRows = () => { b.data.rows = tableLiveRows(b); };
+      const syncRows = () => { syncLiveBlocksIntoModel(b.id); b.data.rows = tableLiveRows(b); };
       wrapper.querySelector('[data-trow]').addEventListener('click', () => {
         syncRows();
         const cols = (b.data.rows[0] || ['']).length;
@@ -1887,6 +1931,7 @@ var BlockEditor = {
   },
   focus() { if (blocks[0]) focusBlockStart(blocks[0].id); },
   insertImageBlock(url, name) {
+    syncLiveBlocksIntoModel();
     const nb = newBlock('image', '', { src: url, alt: name || '', style: 'max-width:100%' });
     const idFocus = currentFocusedBlockId();
     const ref = idFocus && blocks.find(x => x.id === idFocus);
@@ -1895,6 +1940,7 @@ var BlockEditor = {
   }
 };
 document.getElementById('btn-be-add-end').addEventListener('click', () => {
+  syncLiveBlocksIntoModel();
   const nb = newBlock('paragraphe', '');
   blocks.push(nb);
   renderBlockList();

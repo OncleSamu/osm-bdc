@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.5.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.6.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -38,9 +38,15 @@
 > `document.execCommand`) : nouvel éditeur pour le format HTML (le format Markdown,
 > son textarea, ne change pas), toujours sans migration de schéma ni changement de
 > `sanitizeHtml()` — voir la section dédiée plus bas pour le détail et les limites
-> assumées de ce premier jet ; non vérifié visuellement pour la même raison qu'en
-> v8.3/v8.4, plus sensible ici vu l'ampleur des interactions (glisser-déposer, menu
-> `/`, mini-barre flottante).
+> assumées de ce premier jet ; non vérifié visuellement dans cette session, plus
+> sensible ici vu l'ampleur des interactions (glisser-déposer, menu `/`, mini-barre
+> flottante) ; **v8.6 vérification visuelle en navigateur des trois chantiers de la
+> refonte** (session suivante, conteneur Docker reconstruit pour charger le code) :
+> tout conforme sauf le glisser-déposer, non concluant (limite probable de l'outil
+> d'automatisation, pas confirmée côté code) — **un vrai bogue trouvé et corrigé**,
+> absent des tests jsdom : le texte tapé dans un bloc pouvait être effacé par le rendu
+> déclenché par un **autre** bloc (`b.content` non synchronisé à chaque frappe), voir
+> la section « Éditeur par blocs » pour le détail ; test de non-régression ajouté.
 
 ---
 
@@ -450,12 +456,30 @@ cause l'architecture :
 - **Nettoyage** : CSS de l'ancienne barre d'outils (`.tb-menu`, `.tb-panel*`,
   `.swatch`, `.tb-color`, `.tb-context*`, `.rich-editor`, `.tb-select`, etc.) retiré de
   `public/style.css`, plus aucune référence dans `public/index.html`.
-- **Non vérifié visuellement en navigateur** dans cette session, même limite qu'aux
-  chantiers 1 et 2 — plus sensible ici : glisser-déposer, menu `/`, mini-barre
-  flottante et positionnement (`position: fixed`, coordonnées écran calculées à la
-  main) sont exactement le genre d'interactions qu'un test jsdom ne peut pas garantir
-  pixel pour pixel. **À revoir à l'œil avant de considérer ce chantier abouti**, plus
-  encore que les deux précédents.
+- **Vérifié visuellement en navigateur le 17/08/2026** (session suivante, extension
+  Chrome connectée) : sommaire/page d'accueil, page article (largeur de lecture, temps
+  de lecture), tableau, encadré, autocomplétion `[[`, graphe (nœuds/arêtes/isolés,
+  clic pour ouvrir, backlinks), lien mort affiché en rouge après suppression de la
+  cible — tout conforme, sur un conteneur Docker reconstruit (`docker compose up -d
+  --build`) pour charger le code du jour. **Glisser-déposer non concluant** : la
+  simulation d'un geste de glisser-déposer HTML5 natif par l'outil d'automatisation du
+  navigateur ne déclenche pas `dragstart`/`drop` (limite connue de ce type d'outil, pas
+  forcément du code) — reste à confirmer par un geste réel à la souris.
+- **Un vrai bogue trouvé et corrigé** pendant cette vérification, absent des tests
+  jsdom (aucun d'eux ne combinait exactement cette séquence) : taper du texte dans un
+  bloc puis déclencher le rendu d'un **autre** bloc (bouton « + Ajouter un bloc »,
+  suppression, glisser-déposer, redimensionnement d'image, édition de tableau...)
+  effaçait le texte tapé. Cause : `b.content` (le modèle) n'était mis à jour qu'aux
+  frontières structurelles (Entrée, fusion, choix du menu `/`), jamais à chaque frappe
+  ; `renderBlockList()` reconstruit tout le DOM depuis ce modèle, donc tout texte
+  tapé mais pas encore synchronisé disparaissait au rendu suivant, même si ce rendu
+  était déclenché par un bloc totalement différent. Corrigé par une fonction
+  `syncLiveBlocksIntoModel()` appelée avant chaque rendu déclenché ailleurs que par le
+  bloc lui-même, plus une synchronisation systématique à chaque frappe (filet de
+  sécurité) ; `mergeWithPrevious()` corrigée au passage pour fusionner directement
+  dans le DOM (comme `splitBlockAtCaret()` le fait déjà par extraction) plutôt que
+  dans le modèle seul, pour ne pas être elle-même écrasée par cette synchronisation.
+  Test de non-régression ajouté (`tests/test-front.js`, 118 cas désormais).
 - **Chantier 3, donc le plan de refonte visuelle d'OSM-BDC, est maintenant soldé sur
   son périmètre v1** — reste ouvert : vérification visuelle des trois chantiers,
   fonctionnalités différées ci-dessus si le besoin se confirme.
@@ -1271,7 +1295,7 @@ Validé à la main ; à rejouer après toute modification de `migrateFromJSON`/d
 **Persistance** : validée à la main — redémarrage sur le même `OSM_DATA_DIR` : session
 encore valide (cookie), articles/documents/pièces jointes retrouvés.
 
-**Frontend — `node tests/test-front.js`** (117 cas, jsdom branché sur un vrai serveur
+**Frontend — `node tests/test-front.js`** (118 cas, jsdom branché sur un vrai serveur
 jetable, méthode reprise d'OSM-ITAM). Piège à connaître : le `fetch` proxifié doit être
 injecté dans `beforeParse`, car l'application s'initialise dès l'analyse du document ;
 et les clics simulés doivent être `cancelable: true`, sinon `preventDefault()` est

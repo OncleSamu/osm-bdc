@@ -332,6 +332,23 @@ function placerCurseurFin(win, el) {
   check('serialisation : le gras survit dans le HTML genere',
     /<h2><strong>Mon titre<\/strong><\/h2>/.test(win.BlockEditor.getHtml()), win.BlockEditor.getHtml());
 
+  // --- regression : un rendu declenche par un AUTRE bloc ne doit pas effacer le
+  // texte tape (bogue reel trouve en verification visuelle : b.content n'etait mis
+  // a jour qu'aux frontieres structurelles - Entree, fusion, choix du menu / -, pas
+  // a chaque frappe ; un rendu entre-temps ecrasait le texte non encore synchronise) ---
+  $('#btn-be-add-end').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(100);
+  let blocsActuels = [...doc.querySelectorAll('#f-contenu .block .block-content')];
+  const dernierBloc = blocsActuels[blocsActuels.length - 1];
+  dernierBloc.textContent = 'Texte tape sans passer par Entree';
+  dernierBloc.dispatchEvent(new win.Event('input', { bubbles: true }));
+  $('#btn-be-add-end').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(100);
+  blocsActuels = [...doc.querySelectorAll('#f-contenu .block .block-content')];
+  check('regression : texte non perdu par le rendu declenche par un autre bloc',
+    blocsActuels.some(el => el.textContent === 'Texte tape sans passer par Entree'),
+    blocsActuels.map(el => el.textContent).join(' | '));
+
   // --- aide Markdown ----------------------------------------------------------
   check('barre Markdown presente', doc.querySelectorAll('#md-toolbar [data-md]').length >= 15,
     String(doc.querySelectorAll('#md-toolbar [data-md]').length));
