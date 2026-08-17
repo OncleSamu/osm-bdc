@@ -42,11 +42,12 @@
 > sensible ici vu l'ampleur des interactions (glisser-déposer, menu `/`, mini-barre
 > flottante) ; **v8.6 vérification visuelle en navigateur des trois chantiers de la
 > refonte** (session suivante, conteneur Docker reconstruit pour charger le code) :
-> tout conforme sauf le glisser-déposer, non concluant (limite probable de l'outil
-> d'automatisation, pas confirmée côté code) — **un vrai bogue trouvé et corrigé**,
-> absent des tests jsdom : le texte tapé dans un bloc pouvait être effacé par le rendu
-> déclenché par un **autre** bloc (`b.content` non synchronisé à chaque frappe), voir
-> la section « Éditeur par blocs » pour le détail ; test de non-régression ajouté.
+> tout conforme, glisser-déposer entre blocs compris (confirmé le 18/08/2026 après un
+> premier essai automatisé non concluant par imprécision de visée, pas par limite de
+> l'outil ni du code) — **un vrai bogue trouvé et corrigé**, absent des tests jsdom :
+> le texte tapé dans un bloc pouvait être effacé par le rendu déclenché par un
+> **autre** bloc (`b.content` non synchronisé à chaque frappe), voir la section
+> « Éditeur par blocs » pour le détail ; test de non-régression ajouté.
 
 ---
 
@@ -461,10 +462,11 @@ cause l'architecture :
   de lecture), tableau, encadré, autocomplétion `[[`, graphe (nœuds/arêtes/isolés,
   clic pour ouvrir, backlinks), lien mort affiché en rouge après suppression de la
   cible — tout conforme, sur un conteneur Docker reconstruit (`docker compose up -d
-  --build`) pour charger le code du jour. **Glisser-déposer non concluant** : la
-  simulation d'un geste de glisser-déposer HTML5 natif par l'outil d'automatisation du
-  navigateur ne déclenche pas `dragstart`/`drop` (limite connue de ce type d'outil, pas
-  forcément du code) — reste à confirmer par un geste réel à la souris.
+  --build`) pour charger le code du jour. **Glisser-déposer confirmé le 18/08/2026** :
+  premier essai automatisé non concluant (coordonnées imprécises sur la poignée, pas
+  une limite de l'outil ni du code) ; réordonnancement testé et validé (3 blocs, l'un
+  glissé en tête de liste, ordre stable après relâchement) une fois la poignée visée
+  précisément.
 - **Un vrai bogue trouvé et corrigé** pendant cette vérification, absent des tests
   jsdom (aucun d'eux ne combinait exactement cette séquence) : taper du texte dans un
   bloc puis déclencher le rendu d'un **autre** bloc (bouton « + Ajouter un bloc »,
