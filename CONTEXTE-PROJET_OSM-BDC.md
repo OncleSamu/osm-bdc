@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.4.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.5.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -33,7 +33,14 @@
 > `[[`, vue graphe des liens internes (nouvel onglet, SVG, disposition par forces,
 > zoom/glisser), page par tag via la recherche avancée existante — aucune route
 > serveur ajoutée, deux bogues d'affichage trouvés et corrigés en écrivant les tests
-> (voir plus bas), non vérifié visuellement pour la même raison qu'en v8.3.
+> (voir plus bas), non vérifié visuellement pour la même raison qu'en v8.3 ; v8.5
+> chantier 3 de la refonte, dernier du plan (éditeur par blocs, solde de la dette
+> `document.execCommand`) : nouvel éditeur pour le format HTML (le format Markdown,
+> son textarea, ne change pas), toujours sans migration de schéma ni changement de
+> `sanitizeHtml()` — voir la section dédiée plus bas pour le détail et les limites
+> assumées de ce premier jet ; non vérifié visuellement pour la même raison qu'en
+> v8.3/v8.4, plus sensible ici vu l'ampleur des interactions (glisser-déposer, menu
+> `/`, mini-barre flottante).
 
 ---
 
@@ -65,7 +72,13 @@ S19 (fichiers déposés et contenu utilisateur).
 | S17 anti-SSRF | non applicable | l'outil ne fait aucun appel sortant, par construction |
 | S8 garde-fous admin | non applicable localement | gestion des comptes centralisée dans OSM-ANNUAIRE depuis le chantier 4 option A (v8) ; le garde-fou du dernier administrateur y est appliqué, plus ici |
 | Sauvegardes automatiques | ne contiennent pas les fichiers binaires | contournement documenté : la sauvegarde de référence est l'archive du dossier `data` complet (voir README) |
-| `document.execCommand` | déprécié | porte toute la mise en forme de l'éditeur riche ; chantier commun avec OSM-GRC, voir §7 |
+
+**Écart soldé depuis la v8.5** : `document.execCommand`, déprécié, portait toute la
+mise en forme de l'éditeur riche (chantier alors commun avec OSM-GRC, voir §7).
+Remplacé par un éditeur par blocs propre à OSM-BDC pour le format HTML (voir la
+section « Éditeur par blocs » plus bas) — **le commentaire « chantier commun avec
+OSM-GRC » ne s'applique plus qu'à OSM-GRC**, à vérifier avant de le supposer encore
+partagé.
 
 **Vérification** : `node tests/test-conventions.js` contrôle ces conventions par script
 à chaque itération (§10 des conventions). Le manifeste propre à l'outil est
@@ -104,9 +117,10 @@ certaines branches sont à accès restreint.
   catégorie, tags, statut (`brouillon` / `publie` / `archive`), épinglage, pièces
   jointes 5 Mo, résumé automatique (200 caractères).
 - **Deux formats au choix par article** (décision du propriétaire) : `html` (éditeur
-  riche execCommand, comme OSM-GRC) ou `markdown` (textarea ; rendu **côté serveur**
-  par `marked`, tableaux GFM compris). Pas de conversion automatique entre formats à
-  la bascule : le client prévient et l'utilisateur copie lui-même.
+  par blocs depuis la v8.5, voir plus bas — `execCommand`, alors comme OSM-GRC,
+  abandonné) ou `markdown` (textarea ; rendu **côté serveur** par `marked`, tableaux
+  GFM compris). Pas de conversion automatique entre formats à la bascule : le client
+  prévient et l'utilisateur copie lui-même.
 - **Import Markdown** : jusqu'à 50 fichiers d'un coup ; titre = premier `# titre` du
   fichier, sinon nom du fichier sans extension ; créés en brouillon dans la catégorie
   sélectionnée ; action `import_markdown` à l'historique.
@@ -117,9 +131,12 @@ certaines branches sont à accès restreint.
   `marked` + `sanitizeHtml()` qu'à l'enregistrement. Décision : ne pas embarquer de
   moteur Markdown côté client, qui donnerait un aperçu potentiellement différent du
   contenu réellement stocké. Appel temporisé (400 ms), aperçu repliable.
-- **Typographie** (éditeur riche uniquement) : police, taille, couleur du texte,
-  surlignage, effacement de la mise en forme. `document.execCommand` est appelé après
-  `styleWithCSS`, ce qui produit des `<span style="...">` et non des `<font>` obsolètes.
+- **Typographie** (éditeur riche uniquement, historique — **retiré du format HTML
+  depuis la v8.5**, différé jusqu'à nouvel ordre, voir « Éditeur par blocs » plus bas ;
+  toujours d'actualité pour comprendre `ALLOWED_STYLES` côté serveur, inchangé) :
+  police, taille, couleur du texte, surlignage, effacement de la mise en forme.
+  `document.execCommand` était appelé après `styleWithCSS`, ce qui produisait des
+  `<span style="...">` et non des `<font>` obsolètes.
   Côté serveur, `ALLOWED_STYLES` n'autorise que color, background-color, font-size,
   font-family, font-weight, font-style, text-align et text-decoration, avec des
   expressions de validation par propriété : `position`, `url(...)`, `expression(...)`
@@ -133,7 +150,7 @@ certaines branches sont à accès restreint.
   les liens morts. `GET /api/articles/:id` renvoie les **liens entrants** (`backlinks`),
   calculés en scannant `contenu` des articles visibles.
 
-### Outils de rédaction (v6)
+### Outils de rédaction (v6, historique — voir « Éditeur par blocs », v8.5, pour l'état actuel du format HTML)
 - **Barre d'outils repensée** (demande du propriétaire : la précédente était trop
   chargée). Une seule ligne compacte, groupée par familles avec séparateurs, icônes
   **SVG inline** (aucune ressource externe, aucun emoji) et libellés courts. Ce qui
@@ -352,6 +369,96 @@ de recherche existante.
   chantier 1 ci-dessus — en particulier le rendu du graphe (disposition, lisibilité des
   étiquettes, zoom/glisser) mériterait un vrai regard avant de le considérer abouti.
 - **Chantier 3 (éditeur par blocs)** du même plan reste à faire, sur sa propre session.
+
+### Éditeur par blocs (v8.5, chantier « refonte de fond », dernier du plan)
+Remplace `document.execCommand` (déprécié) pour le format HTML par un éditeur par
+blocs façon Notion : chaque paragraphe/titre/liste/image/tableau/encadré/citation/code
+est un bloc indépendant, poignée pour glisser-déposer, `/` pour insérer, Entrée pour
+enchaîner, Retour arrière en début de bloc pour fusionner avec le précédent. Le format
+Markdown (`#f-contenu-md`, textarea + aperçu serveur) **n'est pas concerné**, aucun
+changement.
+
+**Décision d'architecture, confrontée aux conventions comme demandé** : l'éditeur par
+blocs reste une façon de composer la même chaîne HTML déjà stockée et déjà assainie —
+`article.format` reste `'html'`, `article.contenu` reste une chaîne HTML,
+`sanitizeHtml()` (`lib/common/sanitize.js`) **n'a pas changé**, aucun endpoint serveur
+ajouté, aucune migration de schéma. Les suites XSS de `tests/test-api.sh` (script/
+onclick/javascript:/onerror, HTML malformé) tapent `POST /api/articles` directement :
+elles couvrent déjà n'importe quel client qui produit du HTML, bloc-éditeur compris,
+sans qu'il faille les réétendre — **contrairement à l'anticipation du brief initial**
+(« probable migration de schéma, cas XSS à réétendre »), qui supposait une
+représentation stockée différente. Conséquence : tout ce qui lit `contenuHtml` en
+aval (sommaire d'article, graphe, liens entrants, temps de lecture, recherche, export
+PDF) continue de fonctionner sans changement, du moment que les blocs produisent le
+même vocabulaire de balises qu'avant (`p`, `h2`-`h4`, `ul`/`ol`/`li`, `table`, `img`,
+`blockquote`, `pre`/`code`, `div` de callout) — exactement la liste blanche déjà
+autorisée par `sanitizeHtml()`.
+
+**Bascule progressive (ne pas casser les articles existants)** : `htmlToBlocks()`
+découpe les nœuds de premier niveau du HTML stocké par balise reconnue ; tout nœud non
+reconnu devient un bloc « Contenu existant » (`html-brut`) — contenu original préservé
+au caractère près, déplaçable et supprimable mais pas décomposé en champs de bloc.
+Aucun article existant ne peut donc être tronqué ou corrompu à l'ouverture, quelle que
+soit sa forme d'origine. Testé (`tests/test-front.js`) sur un article HTML représentatif
+(titre, paragraphe avec lien externe, liste, tableau, encadré) : aller-retour blocs →
+HTML → blocs sans perte.
+
+**Portée v1, volontairement réduite par rapport à l'ancienne barre d'outils** (celle-ci
+avait fini par accumuler, au fil des chantiers 6 et suivants : couleurs de texte/
+surlignage, choix de police/taille, indentation libre, annuler/rétablir document
+entier, alignement). Repêchables plus tard si le besoin se confirme, sans remettre en
+cause l'architecture :
+- **Blocs** : paragraphe, titre (1-3, mappés sur h2-h4 comme l'ancienne barre),
+  liste à puces/numérotée (chaque item est son propre bloc, les puces/numéros
+  regroupent visuellement les blocs consécutifs de même type — la sérialisation les
+  réunit en un seul `<ul>`/`<ol>`), citation, code, encadré info/avertissement (même
+  rendu que l'ancien `insertCallout()`), séparateur, image (réutilise
+  `pickAndInsertImage()`/`uploadImage()`/`ensureArticleSaved()` inchangés), tableau
+  (cellules éditables individuellement, lignes/colonnes ajoutables/supprimables,
+  en-tête basculable).
+- **Mise en forme en ligne** : gras/italique/souligné/code/lien, sur une mini-barre
+  flottante apparaissant à la sélection, reconstruits à la main via l'API Selection/
+  Range (`toggleMark()` : enveloppe ou désenveloppe la sélection dans la balise
+  correspondante, fusion des balises adjacentes non traitée en v1).
+- **Différé, non implémenté** : couleurs de texte/surlignage, police/taille,
+  indentation libre, alignement, annuler/rétablir personnalisé (repli sur l'annulation
+  native du navigateur, disponible **par bloc** puisque chaque bloc est sa propre
+  petite zone `contenteditable` — moins puissant que l'ancien Ctrl+Z document entier,
+  limite assumée). Changer le type d'un bloc déjà rempli n'est pas possible directement
+  (il faut le vider puis retaper `/`) : pas de menu de conversion a posteriori en v1.
+- **Mise en forme dans les cellules de tableau** : les cellules sont directement
+  `contenteditable`, pas des blocs — texte brut, pas de mini-barre flottante dedans
+  (elle ne se déclenche que dans `.block-content`). Écart mineur non documenté au
+  départ, découvert en écrivant cette section : accepté sans changement pour ce v1.
+- **Deux bogues réels trouvés et corrigés en cours de route**, tous deux dans du code
+  déjà en place, révélés par la restructuration : `wireLinkAutocomplete()` (chantier 2)
+  fermait son menu au `blur` du champ — non-bulle par nature, ça ne fonctionnait plus
+  une fois `#f-contenu` devenu un conteneur de blocs imbriqués plutôt que la zone
+  `contenteditable` elle-même ; corrigé en `focusout`, qui bulle. Le contrôle de
+  conventions §10 (balises `<div>` équilibrées, régression réelle d'OSM-BDC v6, compte
+  les occurrences dans le texte source du fichier, pas au rendu) a signalé un faux
+  déséquilibre : une `<div>` ouverte dans une fonction commune (`blockOuterOpen()`,
+  poignée + suppression, partagée par les cinq gabarits de bloc) puis fermée par une
+  chaîne littérale éparpillée dans chacun des cinq gabarits ne compte qu'une fois côté
+  ouverture pour cinq côté fermeture ; corrigé en ajoutant une `blockOuterClose()`
+  symétrique et en équilibrant chaque gabarit localement.
+- **`document.execCommand` totalement abandonné pour le format HTML** — l'objectif du
+  chantier. Le commentaire historique « chantier commun avec OSM-GRC » (le choix de
+  garder `execCommand` était partagé entre les deux outils) **n'est plus vrai pour
+  OSM-BDC** : à signaler à qui reprendra OSM-GRC, ne pas supposer que les deux outils
+  sont encore alignés sur ce point sans vérifier.
+- **Nettoyage** : CSS de l'ancienne barre d'outils (`.tb-menu`, `.tb-panel*`,
+  `.swatch`, `.tb-color`, `.tb-context*`, `.rich-editor`, `.tb-select`, etc.) retiré de
+  `public/style.css`, plus aucune référence dans `public/index.html`.
+- **Non vérifié visuellement en navigateur** dans cette session, même limite qu'aux
+  chantiers 1 et 2 — plus sensible ici : glisser-déposer, menu `/`, mini-barre
+  flottante et positionnement (`position: fixed`, coordonnées écran calculées à la
+  main) sont exactement le genre d'interactions qu'un test jsdom ne peut pas garantir
+  pixel pour pixel. **À revoir à l'œil avant de considérer ce chantier abouti**, plus
+  encore que les deux précédents.
+- **Chantier 3, donc le plan de refonte visuelle d'OSM-BDC, est maintenant soldé sur
+  son périmètre v1** — reste ouvert : vérification visuelle des trois chantiers,
+  fonctionnalités différées ci-dessus si le besoin se confirme.
 
 ### Images dans les articles (v5)
 Une image est une **pièce jointe de l'article** insérée dans le contenu par une balise
@@ -1055,12 +1162,14 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
    les CONTEXTE-PROJET des autres outils). L'étape d'après — API de lecture à jeton
    pour afficher des procédures liées depuis OSM-INCIDENT ou OSM-GRC — se décidera
    à ce moment-là ; ne rien implémenter d'ici là.
-8. Confort restant : glisser-déposer pour ranger les articles entre catégories ;
+8. Confort restant : glisser-déposer pour ranger les articles **entre catégories**
+   (différent du glisser-déposer **entre blocs** d'un même article, fait en v8.5) ;
    date de revue par article (indicateur de contenu périmé, sur le modèle des
    pastilles d'échéance d'OSM-INCIDENT) ; export PDF d'un article ou d'une branche ;
-   sauvegarde automatique du brouillon en cours de rédaction ; page des tags ;
-   remplacement de `document.execCommand` (déprécié — chantier commun avec OSM-GRC,
-   d'autant plus sensible maintenant que la typographie s'appuie dessus).
+   sauvegarde automatique du brouillon en cours de rédaction.
+   **Faits depuis la rédaction de cette liste** : page des tags (v8.4, `browseTag()`
+   via la recherche avancée) ; remplacement de `document.execCommand` pour le format
+   HTML (v8.5, éditeur par blocs — reste vrai pour OSM-GRC, à vérifier séparément).
 
 ---
 
@@ -1162,7 +1271,7 @@ Validé à la main ; à rejouer après toute modification de `migrateFromJSON`/d
 **Persistance** : validée à la main — redémarrage sur le même `OSM_DATA_DIR` : session
 encore valide (cookie), articles/documents/pièces jointes retrouvés.
 
-**Frontend — `node tests/test-front.js`** (111 cas, jsdom branché sur un vrai serveur
+**Frontend — `node tests/test-front.js`** (117 cas, jsdom branché sur un vrai serveur
 jetable, méthode reprise d'OSM-ITAM). Piège à connaître : le `fetch` proxifié doit être
 injecté dans `beforeParse`, car l'application s'initialise dès l'analyse du document ;
 et les clics simulés doivent être `cancelable: true`, sinon `preventDefault()` est
@@ -1198,9 +1307,13 @@ modification), application d'un modèle (contenu, format et description), enregi
 de l'article issu du modèle, panneau de recherche avancée (ouverture, facettes chargées,
 filtre seul sans mot-clé, réinitialisation), onglet Entretien (indicateurs, neuf
 sections, ouverture directe de l'article concerné).
-Limites de jsdom : impression, rendu CSS réel, rendu réel du PDF dans l'iframe et
-`document.execCommand` (donc l'application effective des couleurs et polices est à
-vérifier dans un navigateur).
+Limites de jsdom : impression, rendu CSS réel, rendu réel du PDF dans l'iframe et,
+depuis la v8.5 (éditeur par blocs), le glisser-déposer entre blocs, le positionnement
+écran réel du menu `/` et de la mini-barre de mise en forme (`position: fixed`,
+coordonnées calculées à la main), et le rendu visuel des styles obtenus par
+`document.execCommand` en format Markdown/aperçu — l'exécution des fonctions
+(`toggleMark`, `splitBlockAtCaret`, `htmlToBlocks`...) est bien couverte, leur rendu
+visuel reste à vérifier dans un navigateur.
 
 **Frontend (vérifications manuelles complémentaires)** : rendu des onglets,
 arborescence et compteurs, marqueur `[R]`, bascule éditeur riche ↔ Markdown dans la

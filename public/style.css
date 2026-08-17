@@ -194,18 +194,6 @@ input[type="text"], input[type="password"], select, textarea {
   margin-top: 4px;
 }
 
-.editor-toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 6px 0; }
-.editor-toolbar .btn { background: var(--bg-color); border: 1px solid var(--border); color: var(--text-color); }
-.rich-editor {
-  min-height: 260px;
-  background: var(--bg-color);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 10px 12px;
-  line-height: 1.6;
-  overflow-y: auto;
-}
-.rich-editor:focus { outline: 2px solid var(--primary-color); }
 
 /* --- Modale ---------------------------------------------------------------- */
 
@@ -550,126 +538,10 @@ mark {
 .tb-btn:hover { background: var(--card-bg); border-color: var(--border); }
 .tb-btn:active { background: var(--primary-color); color: #fff; }
 .tb-btn.tb-danger:hover { border-color: var(--red); color: var(--red); }
-.tb-btn-wide { padding: 0 10px; }
-.tb-btn svg {
-  width: 16px; height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.tb-btn svg.tb-caret { width: 11px; height: 11px; opacity: 0.7; }
-.tb-a { font-weight: 700; font-size: 0.9rem; line-height: 1; }
-.tb-underbar {
-  display: block;
-  width: 12px; height: 3px;
-  border-radius: 2px;
-  background: var(--primary-color);
-  margin-left: -13px;
-  margin-top: 13px;
-}
 
-.tb-select {
-  background: var(--card-bg);
-  color: var(--text-color);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  height: 28px;
-  padding: 0 6px;
-  font-size: 0.78rem;
-  font-family: inherit;
-  max-width: 150px;
-}
 
-/* Menus deroulants */
-.tb-menu { position: relative; display: inline-flex; }
-.tb-panel {
-  display: none;
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 40;
-  min-width: 210px;
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
-  padding: 8px;
-}
-.tb-menu.open .tb-panel { display: block; }
-.tb-panel-compact { min-width: 190px; padding: 5px; }
-.tb-panel-title {
-  color: var(--text-muted);
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin: 4px 0 5px 2px;
-}
-.tb-panel-full { width: 100%; max-width: none; margin-bottom: 4px; }
-.tb-panel-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--text-color);
-  font-size: 0.78rem;
-  margin: 6px 2px 8px 2px;
-}
-.tb-panel-sep { height: 1px; background: var(--border); margin: 4px 0; }
-.tb-item {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  color: var(--text-color);
-  border: none;
-  border-radius: 4px;
-  padding: 6px 9px;
-  font-size: 0.8rem;
-  font-family: inherit;
-  cursor: pointer;
-}
-.tb-item:hover { background: var(--bg-color); color: var(--primary-color); }
-
-.tb-swatches { display: flex; gap: 4px; margin-bottom: 4px; }
-.swatch {
-  width: 20px; height: 20px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0;
-  cursor: pointer;
-}
-.swatch:hover { outline: 2px solid var(--primary-color); outline-offset: 1px; }
-.tb-color {
-  width: 34px; height: 24px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--card-bg);
-  padding: 1px;
-  cursor: pointer;
-}
-
-/* Barres contextuelles (image, tableau) */
-.tb-context {
-  background: rgba(59, 130, 246, 0.09);
-  border-color: var(--primary-color);
-}
-.tb-context-label {
-  color: var(--primary-color);
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  font-weight: 600;
-  margin-right: 6px;
-}
-#f-contenu img.selected {
-  outline: 2px solid var(--primary-color);
-  outline-offset: 2px;
-}
-
-/* La zone de saisie prolonge la barre d'outils */
-.rich-editor, #editor-md .md-split textarea { border-radius: 0 0 6px 6px; }
+/* La zone de saisie Markdown prolonge sa barre d'outils */
+#editor-md .md-split textarea { border-radius: 0 0 6px 6px; }
 
 /* =====================================================================
    Memo Markdown
@@ -727,16 +599,6 @@ mark {
 }
 .md-help-list { margin: 4px 0 0 0; padding-left: 18px; font-size: 0.79rem; color: var(--text-muted); }
 .md-help-list li { margin-bottom: 3px; }
-
-/* Tableaux dans l'editeur riche */
-.rich-editor table { border-collapse: collapse; width: 100%; margin: 8px 0; }
-.rich-editor th, .rich-editor td {
-  border: 1px solid var(--border);
-  padding: 5px 9px;
-  min-width: 40px;
-}
-.rich-editor th { background: var(--bg-color); font-weight: 600; }
-.rich-editor td:focus, .rich-editor th:focus { outline: 2px solid var(--primary-color); outline-offset: -2px; }
 
 /* ---- Recherche avancee ---- */
 .adv-search {
@@ -904,3 +766,120 @@ mark {
 .graph-node:hover text { fill: var(--text-main); }
 .graph-node-epingle circle { fill: var(--yellow); }
 .graph-node-isole circle { fill: var(--orange); }
+
+/* ---- Editeur par blocs (chantier 3, remplace document.execCommand) ---- */
+.be-hint { font-size: 0.8rem; margin-bottom: 8px; }
+.be-hint code { background: var(--bg-color); border-radius: 4px; padding: 1px 5px; }
+.be-handle-sample { display: inline-block; }
+.be-add-end { margin-top: 6px; }
+
+.block-list { display: flex; flex-direction: column; }
+.block {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 4px 2px 26px;
+  border-radius: 6px;
+}
+.block:hover { background: rgba(59, 130, 246, 0.06); }
+.block.drag-over { outline: 2px dashed var(--primary-color); outline-offset: -2px; }
+.block-handle {
+  position: absolute;
+  left: 2px;
+  top: 4px;
+  width: 18px;
+  text-align: center;
+  color: var(--text-muted);
+  cursor: grab;
+  opacity: 0;
+  user-select: none;
+  font-size: 0.85rem;
+}
+.block:hover .block-handle { opacity: 1; }
+.block-del {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  opacity: 0;
+  font-size: 0.95rem;
+  line-height: 1;
+}
+.block:hover .block-del { opacity: 1; }
+.block-del:hover { background: var(--red); color: #fff; }
+.block-body { flex: 1; min-width: 0; padding-right: 22px; }
+.block-body-liste { display: flex; align-items: baseline; gap: 8px; }
+
+.block-content { outline: none; line-height: 1.6; padding: 2px 0; }
+.block-content:empty:before { content: attr(data-placeholder); color: var(--text-muted); }
+.bt-titre1 { font-size: 1.3rem; font-weight: 600; }
+.bt-titre2 { font-size: 1.15rem; font-weight: 600; }
+.bt-titre3 { font-size: 1.05rem; font-weight: 600; }
+.bt-citation {
+  border-left: 3px solid var(--primary-color);
+  padding: 2px 12px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+.bt-code {
+  font-family: Consolas, 'Courier New', monospace;
+  background: var(--bg-color);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+}
+.bt-encadre { border-left: 3px solid var(--primary-color); background: var(--bg-color); padding: 6px 12px; border-radius: 4px; }
+.bt-encadre-avertissement { border-left-color: var(--orange); }
+.bt-puce { color: var(--text-muted); flex: none; }
+.bt-puce-num { min-width: 1.4em; }
+
+.block-image .block-body img { max-width: 100%; display: block; border-radius: 6px; }
+.block-image-tools, .block-table-tools { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.block-table table { border-collapse: collapse; width: 100%; }
+.block-table th, .block-table td {
+  border: 1px solid var(--border);
+  padding: 5px 10px;
+  outline: none;
+}
+.block-table th { background: var(--bg-color); }
+.block-separator hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
+.block-raw-label { font-size: 0.75rem; margin-bottom: 4px; }
+.block-raw-preview {
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  opacity: 0.85;
+}
+
+/* Menu / et mini-barre de mise en forme : positionnement en position:fixed, memes
+   coordonnees ecran que le menu d'autocompletion [[ (chantier 2, .ac-box). */
+.inline-bar {
+  position: fixed;
+  z-index: 500;
+  transform: translate(-50%, -100%);
+  display: flex;
+  gap: 2px;
+  background: var(--card-bg);
+  border: 1px solid var(--primary-color);
+  border-radius: 8px;
+  padding: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.inline-bar button {
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  border-radius: 5px;
+  padding: 4px 8px;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+.inline-bar button:hover { background: var(--primary-color); color: #fff; }

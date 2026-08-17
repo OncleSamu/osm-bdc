@@ -69,6 +69,17 @@ function goTo(win, doc, titre) {
   }, 400));
 }
 
+// place le curseur en fin de texte d'un bloc de l'editeur (Entree/Retour arriere
+// de l'editeur par blocs, chantier 3, s'appuient sur une vraie selection)
+function placerCurseurFin(win, el) {
+  const range = win.document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(false);
+  const sel = win.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
 (async function main() {
   const srv = spawn('node', ['server.js'], {
     env: { ...process.env, OSM_DATA_DIR: DATA, OSM_ANNUAIRE_FILE: ANNUAIRE_FILE, PORT: String(PORT), SESSION_SECRET: 'test' },
@@ -116,6 +127,19 @@ function goTo(win, doc, titre) {
       contenu: '# Introduction\n\nVoir [[' + cible.ref + ']].\n\n## Restauration\n\nTexte unique : lexploitant.\n\n## Contrôles\n\nFin.\n\n### Detail\n\nx'
     })
   });
+  // Article HTML existant, non cree par l'editeur par blocs : sert a verifier que la
+  // bascule progressive (chantier 3) ne perd rien a l'ouverture d'un contenu ancien.
+  const contenuRiche = '<h2>Vue d’ensemble</h2>' +
+    '<p>Texte avec <strong>gras</strong> et <a href="https://ssi.gouv.fr">un lien</a>.</p>' +
+    '<ul><li>Premier point</li><li>Second point</li></ul>' +
+    '<table style="width:100%"><thead><tr><th>Colonne 1</th><th>Colonne 2</th></tr></thead>' +
+    '<tbody><tr><td>a</td><td>b</td></tr></tbody></table>' +
+    '<div style="border-left:3px solid #3b82f6;background-color:#0f172a;padding:8px 12px;border-radius:4px">' +
+    '<b style="color:#3b82f6">Information</b><br>À compléter.</div>';
+  await call('/api/articles', {
+    method: 'POST', headers: csrf,
+    body: JSON.stringify({ titre: 'Article existant riche', format: 'html', statut: 'publie', categoryId: cat.id, contenu: contenuRiche })
+  });
 
   const b64 = (s) => Buffer.from(s).toString('base64');
   await call('/api/documents', {
@@ -162,13 +186,13 @@ function goTo(win, doc, titre) {
 
   // --- onglet Sommaire -------------------------------------------------------
   check('sommaire : totaux affiches',
-    /2 article\(s\), 2 document\(s\)/.test(txt('#summary-totals')), txt('#summary-totals'));
+    /3 article\(s\), 2 document\(s\)/.test(txt('#summary-totals')), txt('#summary-totals'));
   check('sommaire : arborescence rendue',
     /Sécurité/.test(txt('#summary-tree')) && /PSSI/.test(txt('#summary-tree')));
   check('sommaire : article epingle mis en avant', /Guide de sauvegarde/.test(txt('#summary-pinned')));
   check('sommaire : mes articles (auteur courant)',
     /Article cible/.test(txt('#summary-mine')) && /Guide de sauvegarde/.test(txt('#summary-mine')));
-  check('sommaire : modifies recemment', doc.querySelectorAll('#summary-recent .sum-item').length === 2);
+  check('sommaire : modifies recemment', doc.querySelectorAll('#summary-recent .sum-item').length === 3);
 
   // --- navigation vers un article via le sommaire ---------------------------
   const lien = [...doc.querySelectorAll('#summary-tree [data-sart]')]
@@ -252,25 +276,61 @@ function goTo(win, doc, titre) {
   await wait(200);
   check('apercu masquable', $('#md-split').classList.contains('no-preview'));
 
-  // --- barre typographique ----------------------------------------------------
-  check('palette de couleurs construite', doc.querySelectorAll('#tb-palette .swatch').length === 7);
-  check('palette de surlignage construite', doc.querySelectorAll('#tb-palette-bg .swatch').length === 7);
-  check('selecteurs police et taille presents',
-    doc.querySelectorAll('#tb-font option').length === 8 && doc.querySelectorAll('#tb-size option').length === 7);
+  // --- editeur par blocs : bascule vers HTML, bloc initial -----------------------
+  $('#f-format').value = 'html';
+  $('#f-format').dispatchEvent(new win.Event('change', { bubbles: true }));
+  await wait(200);
+  check('editeur par blocs visible en format HTML', estVisible(win, $('#f-contenu')));
+  check('bloc initial unique, paragraphe vide',
+    doc.querySelectorAll('#f-contenu .block').length === 1 &&
+    doc.querySelector('#f-contenu .block').dataset.type === 'paragraphe');
 
-  // --- barre d'outils : menus deroulants -------------------------------------
-  const menus = [...doc.querySelectorAll('.tb-menu')];
-  check('barre d\'outils : menus deroulants presents', menus.length === 4, String(menus.length));
-  menus[0].querySelector('.tb-menu-btn').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
-  check('menu : ouverture au clic', menus[0].classList.contains('open'));
-  menus[3].querySelector('.tb-menu-btn').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
-  check('menu : un seul ouvert a la fois',
-    !menus[0].classList.contains('open') && menus[3].classList.contains('open'));
-  doc.body.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
-  check('menu : fermeture au clic exterieur', !doc.querySelector('.tb-menu.open'));
-  check('menu Inserer : tableau, encadres et liens',
-    /Tableau/.test(menus[3].textContent) && /Encadré d'information/.test(menus[3].textContent) &&
-    /Lien vers un article/.test(menus[3].textContent));
+  // --- menu / : insertion filtree par la frappe -----------------------------------
+  let contenuBloc = doc.querySelector('#f-contenu .block .block-content');
+  contenuBloc.textContent = '/titre';
+  contenuBloc.dispatchEvent(new win.Event('input', { bubbles: true }));
+  await wait(150);
+  const candidats = [...doc.querySelectorAll('.ac-box .ac-item')];
+  check('menu / : propositions filtrees par la frappe',
+    candidats.length >= 3 && candidats.some(it => it.dataset.slashType === 'titre1'), String(candidats.length));
+  candidats.find(it => it.dataset.slashType === 'titre1')
+    .dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  await wait(150);
+  check('menu / : bloc converti en titre', doc.querySelector('#f-contenu .block').dataset.type === 'titre1');
+
+  // --- Entree pour enchainer, Retour arriere pour fusionner -----------------------
+  contenuBloc = doc.querySelector('#f-contenu .block .block-content');
+  contenuBloc.textContent = 'Mon titre';
+  contenuBloc.dispatchEvent(new win.Event('input', { bubbles: true }));
+  placerCurseurFin(win, contenuBloc);
+  contenuBloc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  await wait(150);
+  check('Entree : nouveau bloc paragraphe cree apres le titre',
+    doc.querySelectorAll('#f-contenu .block').length === 2 &&
+    doc.querySelectorAll('#f-contenu .block')[1].dataset.type === 'paragraphe');
+  check('Entree : le titre garde son texte',
+    doc.querySelector('#f-contenu .block .block-content').textContent === 'Mon titre');
+  const second = doc.querySelectorAll('#f-contenu .block .block-content')[1];
+  check('Entree : le focus part sur le nouveau bloc', doc.activeElement === second);
+
+  second.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
+  await wait(150);
+  check('Retour arriere en debut de bloc vide : fusion, un seul bloc restant',
+    doc.querySelectorAll('#f-contenu .block').length === 1);
+  check('Retour arriere : texte du bloc precedent preserve',
+    doc.querySelector('#f-contenu .block .block-content').textContent === 'Mon titre');
+
+  // --- mise en forme en ligne (remplace document.execCommand) --------------------
+  const texteBloc = doc.querySelector('#f-contenu .block .block-content');
+  const rangeTout = doc.createRange();
+  rangeTout.selectNodeContents(texteBloc);
+  win.getSelection().removeAllRanges();
+  win.getSelection().addRange(rangeTout);
+  win.toggleMark('strong');
+  check('mise en forme en ligne : gras applique sans execCommand',
+    !!texteBloc.querySelector('strong'), texteBloc.innerHTML);
+  check('serialisation : le gras survit dans le HTML genere',
+    /<h2><strong>Mon titre<\/strong><\/h2>/.test(win.BlockEditor.getHtml()), win.BlockEditor.getHtml());
 
   // --- aide Markdown ----------------------------------------------------------
   check('barre Markdown presente', doc.querySelectorAll('#md-toolbar [data-md]').length >= 15,
@@ -442,47 +502,67 @@ function goTo(win, doc, titre) {
   check('document : enregistrement puis retour sur sa page',
     !estVisible(win, $('#doc-edit-panel')) && /Version approuvée/.test(txt('#article-view')));
 
-  // --- tableau et image dans l'editeur riche ------------------------------------
+  // --- bloc tableau dans l'editeur par blocs --------------------------------------
   $('#f-format').value = 'html';
   $('#f-format').dispatchEvent(new win.Event('change', { bubbles: true }));
   await wait(200);
-  const zoneRiche = $('#f-contenu');
-  zoneRiche.innerHTML = '<table><thead><tr><th>A</th><th>B</th></tr></thead>' +
-    '<tbody><tr><td id="c1">1</td><td>2</td></tr></tbody></table>';
-  // simule le curseur dans une cellule
-  const cellule = $('#c1');
-  const plage = doc.createRange();
-  plage.selectNodeContents(cellule);
-  win.getSelection().removeAllRanges();
-  win.getSelection().addRange(plage);
-  zoneRiche.dispatchEvent(new win.MouseEvent('mouseup', { bubbles: true }));
-  await wait(150);
-  check('tableau : barre contextuelle affichee', $('#tb-table').style.display !== 'none');
+  win.BlockEditor.mount('<table style="width:100%"><thead><tr><th>A</th><th>B</th></tr></thead>' +
+    '<tbody><tr><td>1</td><td>2</td></tr></tbody></table>');
+  await wait(100);
+  check('bascule progressive : tableau existant reconnu comme un bloc',
+    doc.querySelectorAll('#f-contenu .block').length === 1 &&
+    doc.querySelector('#f-contenu .block').dataset.type === 'tableau');
+  let table = doc.querySelector('#f-contenu .block-table table');
+  check('tableau : cellules rendues, editables individuellement',
+    table.rows.length === 2 && table.rows[0].cells[0].tagName === 'TH' &&
+    table.rows[0].cells[0].getAttribute('contenteditable') === 'true');
 
-  doc.querySelector('#tb-table [data-tab="rowdown"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
-  check('tableau : ligne ajoutee', zoneRiche.querySelectorAll('tbody tr').length === 2);
-  doc.querySelector('#tb-table [data-tab="colright"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  const blocTableau = table.closest('.block');
+  blocTableau.querySelector('[data-trow]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(100);
+  check('tableau : ligne ajoutee', doc.querySelector('#f-contenu .block-table table').rows.length === 3);
+  doc.querySelector('#f-contenu .block-table [data-tcol]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(100);
   check('tableau : colonne ajoutee sur toutes les lignes',
-    [...zoneRiche.querySelectorAll('tr')].every(tr => tr.children.length === 3));
-  doc.querySelector('#tb-table [data-tab="header"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+    [...doc.querySelector('#f-contenu .block-table table').rows].every(tr => tr.cells.length === 3));
+  doc.querySelector('#f-contenu .block-table [data-thead]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(100);
   check('tableau : bascule de la ligne d\'en-tete',
-    zoneRiche.querySelectorAll('th').length === 0);
+    doc.querySelector('#f-contenu .block-table table').querySelectorAll('th').length === 0);
 
-  // image : selection et placement
-  zoneRiche.innerHTML = '<p>Avant</p><p><img src="/api/attachments/x.png" alt="s"></p><p>Après</p>';
-  const imgEd = zoneRiche.querySelector('img');
-  imgEd.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
-  await wait(120);
-  check('image : barre contextuelle affichee', $('#tb-image').style.display !== 'none');
-  doc.querySelector('#tb-image [data-img="center"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
-  check('image : centrage applique',
-    imgEd.style.marginLeft === 'auto' && imgEd.style.marginRight === 'auto');
-  doc.querySelector('#tb-image [data-imgsize="50"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
-  check('image : redimensionnement a 50%', imgEd.style.width === '50%');
-  const avantDeplacement = zoneRiche.innerHTML.indexOf('<img');
-  doc.querySelector('#tb-image [data-imgmove="up"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
-  check('image : deplacement vers le haut',
-    zoneRiche.innerHTML.indexOf('<img') < avantDeplacement);
+  // --- bloc image dans l'editeur par blocs ----------------------------------------
+  win.BlockEditor.insertImageBlock('/api/attachments/x.png', 's');
+  await wait(100);
+  let blocImage = [...doc.querySelectorAll('#f-contenu .block')].find(b => b.dataset.type === 'image');
+  check('image : bloc insere avec la bonne source',
+    !!blocImage && /x\.png$/.test(blocImage.querySelector('img').getAttribute('src')));
+  blocImage.querySelector('[data-imgsize="50"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(100);
+  blocImage = [...doc.querySelectorAll('#f-contenu .block')].find(b => b.dataset.type === 'image');
+  check('image : redimensionnement a 50%',
+    /width:\s*50%/.test(blocImage.querySelector('img').getAttribute('style')));
+
+  const nbAvantSuppression = doc.querySelectorAll('#f-contenu .block').length;
+  blocImage.querySelector('.block-del').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(100);
+  check('bloc : suppression', doc.querySelectorAll('#f-contenu .block').length === nbAvantSuppression - 1);
+
+  // --- bascule progressive : un article HTML existant s'ouvre sans perte ---------
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+  goTo(win, doc, 'Article existant riche');
+  await wait(700);
+  $('#btn-edit-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  const typesOuverts = [...doc.querySelectorAll('#f-contenu .block')].map(b => b.dataset.type);
+  check('bascule progressive : article existant decoupe en blocs reconnus',
+    typesOuverts.join(',') === 'titre1,paragraphe,liste-puce,liste-puce,tableau,encadre-info',
+    typesOuverts.join(','));
+  check('bascule progressive : lien conserve dans le paragraphe',
+    /href="https:\/\/ssi\.gouv\.fr"/.test(doc.querySelectorAll('#f-contenu .block')[1].querySelector('.block-content').innerHTML));
+  check('bascule progressive : aller-retour sans perte (cellules du tableau)',
+    win.BlockEditor.getHtml().includes('<td>a</td>') && win.BlockEditor.getHtml().includes('<td>b</td>'),
+    win.BlockEditor.getHtml());
 
   // --- export PDF ---------------------------------------------------------------
   $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));

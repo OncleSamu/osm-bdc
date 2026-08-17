@@ -207,168 +207,14 @@
     </label>
     <label class="field">Contenu</label>
     <div id="editor-html">
-      <div class="tb" id="editor-toolbar">
-        <div class="tb-group">
-          <button type="button" class="tb-btn" data-cmd="undo" title="Annuler (Ctrl+Z)" aria-label="Annuler">
-            <svg viewBox="0 0 16 16"><path d="M3 7h7a3.5 3.5 0 1 1 0 7H6"/><path d="M6 4 3 7l3 3"/></svg></button>
-          <button type="button" class="tb-btn" data-cmd="redo" title="Rétablir (Ctrl+Y)" aria-label="Rétablir">
-            <svg viewBox="0 0 16 16"><path d="M13 7H6a3.5 3.5 0 1 0 0 7h4"/><path d="M10 4l3 3-3 3"/></svg></button>
-        </div>
-        <span class="tb-sep"></span>
-
-        <select id="tb-block" class="tb-select" title="Style de paragraphe">
-          <option value="p">Paragraphe</option>
-          <option value="h2">Titre 1</option>
-          <option value="h3">Titre 2</option>
-          <option value="h4">Titre 3</option>
-          <option value="blockquote">Citation</option>
-          <option value="pre">Bloc de code</option>
-        </select>
-        <span class="tb-sep"></span>
-
-        <div class="tb-group">
-          <button type="button" class="tb-btn" data-cmd="bold" title="Gras (Ctrl+B)"><b>G</b></button>
-          <button type="button" class="tb-btn" data-cmd="italic" title="Italique (Ctrl+I)"><i>I</i></button>
-          <button type="button" class="tb-btn" data-cmd="underline" title="Souligné (Ctrl+U)"><u>S</u></button>
-          <button type="button" class="tb-btn" data-cmd="strikeThrough" title="Barré"><s>B</s></button>
-        </div>
-        <span class="tb-sep"></span>
-
-        <div class="tb-menu" id="menu-couleur">
-          <button type="button" class="tb-btn tb-menu-btn" title="Couleur et surlignage">
-            <span class="tb-a">A</span><span class="tb-underbar" id="tb-color-preview"></span>
-            <svg class="tb-caret" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>
-          </button>
-          <div class="tb-panel">
-            <div class="tb-panel-title">Couleur du texte</div>
-            <div id="tb-palette" class="tb-swatches"></div>
-            <label class="tb-panel-row">Autre couleur
-              <input type="color" id="tb-color" class="tb-color" value="#3b82f6"></label>
-            <div class="tb-panel-title">Surlignage</div>
-            <div id="tb-palette-bg" class="tb-swatches"></div>
-            <button type="button" class="btn secondary small tb-panel-full" id="tb-clear">Effacer la mise en forme</button>
-          </div>
-        </div>
-
-        <div class="tb-menu" id="menu-police">
-          <button type="button" class="tb-btn tb-menu-btn" title="Police et taille">Aa
-            <svg class="tb-caret" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
-          <div class="tb-panel">
-            <div class="tb-panel-title">Police</div>
-            <select id="tb-font" class="tb-select tb-panel-full">
-              <option value="">Police par défaut</option>
-              <option value="Segoe UI">Segoe UI</option>
-              <option value="Georgia">Georgia</option>
-              <option value="Times New Roman">Times New Roman</option>
-              <option value="Arial">Arial</option>
-              <option value="Verdana">Verdana</option>
-              <option value="Trebuchet MS">Trebuchet MS</option>
-              <option value="Consolas">Consolas (chasse fixe)</option>
-            </select>
-            <div class="tb-panel-title">Taille</div>
-            <select id="tb-size" class="tb-select tb-panel-full">
-              <option value="">Taille normale</option>
-              <option value="1">Très petit</option>
-              <option value="2">Petit</option>
-              <option value="3">Normal</option>
-              <option value="4">Grand</option>
-              <option value="5">Très grand</option>
-              <option value="6">Très grand +</option>
-            </select>
-          </div>
-        </div>
-        <span class="tb-sep"></span>
-
-        <div class="tb-group">
-          <button type="button" class="tb-btn" data-cmd="insertUnorderedList" title="Liste à puces">
-            <svg viewBox="0 0 16 16"><circle cx="3" cy="4" r="1.2" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r="1.2" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1.2" fill="currentColor" stroke="none"/><path d="M6 4h8M6 8h8M6 12h8"/></svg></button>
-          <button type="button" class="tb-btn" data-cmd="insertOrderedList" title="Liste numérotée">
-            <svg viewBox="0 0 16 16"><path d="M6 4h8M6 8h8M6 12h8"/><text x="1" y="5.5" font-size="5" fill="currentColor" stroke="none">1</text><text x="1" y="9.5" font-size="5" fill="currentColor" stroke="none">2</text><text x="1" y="13.5" font-size="5" fill="currentColor" stroke="none">3</text></svg></button>
-          <button type="button" class="tb-btn" data-cmd="outdent" title="Diminuer le retrait">
-            <svg viewBox="0 0 16 16"><path d="M7 4h8M7 8h8M7 12h8M4 6L2 8l2 2"/></svg></button>
-          <button type="button" class="tb-btn" data-cmd="indent" title="Augmenter le retrait">
-            <svg viewBox="0 0 16 16"><path d="M7 4h8M7 8h8M7 12h8M2 6l2 2-2 2"/></svg></button>
-        </div>
-
-        <div class="tb-menu" id="menu-align">
-          <button type="button" class="tb-btn tb-menu-btn" title="Alignement">
-            <svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h8M2 12h12"/></svg>
-            <svg class="tb-caret" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
-          <div class="tb-panel tb-panel-compact">
-            <button type="button" class="tb-item" data-cmd="justifyLeft">Aligner à gauche</button>
-            <button type="button" class="tb-item" data-cmd="justifyCenter">Centrer</button>
-            <button type="button" class="tb-item" data-cmd="justifyRight">Aligner à droite</button>
-            <button type="button" class="tb-item" data-cmd="justifyFull">Justifier</button>
-          </div>
-        </div>
-        <span class="tb-sep"></span>
-
-        <div class="tb-menu" id="menu-inserer">
-          <button type="button" class="tb-btn tb-menu-btn tb-btn-wide" title="Insérer un élément">Insérer
-            <svg class="tb-caret" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
-          <div class="tb-panel tb-panel-compact">
-            <button type="button" class="tb-item" data-image="1">Image (téléverser)</button>
-            <button type="button" class="tb-item" data-imagelist="1">Image déjà jointe</button>
-            <button type="button" class="tb-item" data-table="1">Tableau...</button>
-            <div class="tb-panel-sep"></div>
-            <button type="button" class="tb-item" data-link="1">Lien externe</button>
-            <button type="button" class="tb-item" data-intlink="1">Lien vers un article</button>
-            <div class="tb-panel-sep"></div>
-            <button type="button" class="tb-item" data-callout="info">Encadré d'information</button>
-            <button type="button" class="tb-item" data-callout="warn">Encadré d'avertissement</button>
-            <button type="button" class="tb-item" data-cmd="insertHorizontalRule">Séparateur</button>
-            <button type="button" class="tb-item" data-date="1">Date du jour</button>
-          </div>
-        </div>
+      <div class="be-hint muted">
+        Tapez <code>/</code> en début de bloc pour insérer un paragraphe, un titre, une
+        liste, une image, un tableau, un encadré, une citation ou du code. Glissez la
+        poignée <span class="be-handle-sample">⠿</span> pour réordonner. Entrée pour
+        enchaîner, Retour arrière en début de bloc pour fusionner avec le précédent.
       </div>
-
-      <!-- Barres contextuelles : n'apparaissent que sur l'element concerne -->
-      <div class="tb tb-context" id="tb-image" style="display:none">
-        <span class="tb-context-label">Image</span>
-        <div class="tb-group">
-          <button type="button" class="tb-btn" data-img="left" title="Aligner à gauche">Gauche</button>
-          <button type="button" class="tb-btn" data-img="center" title="Centrer">Centre</button>
-          <button type="button" class="tb-btn" data-img="right" title="Aligner à droite">Droite</button>
-          <button type="button" class="tb-btn" data-img="floatleft" title="Texte à droite de l'image">Habiller à gauche</button>
-          <button type="button" class="tb-btn" data-img="floatright" title="Texte à gauche de l'image">Habiller à droite</button>
-        </div>
-        <span class="tb-sep"></span>
-        <div class="tb-group">
-          <button type="button" class="tb-btn" data-imgsize="25">25%</button>
-          <button type="button" class="tb-btn" data-imgsize="50">50%</button>
-          <button type="button" class="tb-btn" data-imgsize="75">75%</button>
-          <button type="button" class="tb-btn" data-imgsize="100">100%</button>
-        </div>
-        <span class="tb-sep"></span>
-        <div class="tb-group">
-          <button type="button" class="tb-btn" data-imgmove="up" title="Déplacer avant le bloc précédent">Monter</button>
-          <button type="button" class="tb-btn" data-imgmove="down" title="Déplacer après le bloc suivant">Descendre</button>
-          <button type="button" class="tb-btn tb-danger" data-imgdel="1" title="Retirer l'image du texte">Retirer</button>
-        </div>
-      </div>
-
-      <div class="tb tb-context" id="tb-table" style="display:none">
-        <span class="tb-context-label">Tableau</span>
-        <div class="tb-group">
-          <button type="button" class="tb-btn" data-tab="rowup">Ligne au-dessus</button>
-          <button type="button" class="tb-btn" data-tab="rowdown">Ligne en dessous</button>
-          <button type="button" class="tb-btn tb-danger" data-tab="rowdel">Supprimer la ligne</button>
-        </div>
-        <span class="tb-sep"></span>
-        <div class="tb-group">
-          <button type="button" class="tb-btn" data-tab="colleft">Colonne à gauche</button>
-          <button type="button" class="tb-btn" data-tab="colright">Colonne à droite</button>
-          <button type="button" class="tb-btn tb-danger" data-tab="coldel">Supprimer la colonne</button>
-        </div>
-        <span class="tb-sep"></span>
-        <div class="tb-group">
-          <button type="button" class="tb-btn" data-tab="header">En-tête</button>
-          <button type="button" class="tb-btn" data-tab="width">Pleine largeur</button>
-          <button type="button" class="tb-btn tb-danger" data-tab="del">Supprimer le tableau</button>
-        </div>
-      </div>
-
-      <div class="rich-editor" id="f-contenu" contenteditable="true"></div>
+      <div class="block-list" id="f-contenu"></div>
+      <button type="button" class="btn secondary small be-add-end" id="btn-be-add-end">+ Ajouter un bloc</button>
     </div>
     <div id="editor-md" style="display:none">
       <div class="tb" id="md-toolbar">
@@ -1226,13 +1072,19 @@ function syncFormatEditors() {
   const md = document.getElementById('f-format').value === 'markdown';
   document.getElementById('editor-html').style.display = md ? 'none' : '';
   document.getElementById('editor-md').style.display = md ? '' : 'none';
-  // les barres contextuelles de l'editeur riche n'ont pas de sens en Markdown
-  if (md) {
-    document.getElementById('tb-image').style.display = 'none';
-    document.getElementById('tb-table').style.display = 'none';
-    schedulePreview();
-  }
+  if (md) schedulePreview();
 }
+// Bascule entre editeur riche et Markdown : le contenu deja saisi dans l'autre
+// format n'est pas converti automatiquement, l'utilisateur est prevenu.
+document.getElementById('f-format').addEventListener('change', () => {
+  const format = document.getElementById('f-format').value;
+  const aDuHtml = !BlockEditor.isEmpty();
+  const aDuMd = document.getElementById('f-contenu-md').value.trim();
+  if ((format === 'markdown' && aDuHtml) || (format === 'html' && aDuMd)) {
+    alert('Le contenu d\u00e9j\u00e0 saisi dans l\u2019autre format n\u2019est pas converti automatiquement : copiez-le manuellement si besoin.');
+  }
+  syncFormatEditors();
+});
 
 // Empreinte du formulaire, pour detecter les modifications non enregistrees
 function formSnapshot() {
@@ -1243,7 +1095,7 @@ function formSnapshot() {
     document.getElementById('f-statut').value,
     document.getElementById('f-epingle').value,
     document.getElementById('f-tags').value,
-    document.getElementById('f-contenu').innerHTML,
+    BlockEditor.getHtml(),
     document.getElementById('f-contenu-md').value
   ]);
 }
@@ -1262,9 +1114,9 @@ function startArticleEdit(article) {
   document.getElementById('f-tags').value = article ? (article.tags || []).join(', ') : '';
   if (article && article.format === 'markdown') {
     document.getElementById('f-contenu-md').value = article.contenu || '';
-    document.getElementById('f-contenu').innerHTML = '';
+    BlockEditor.mount('');
   } else {
-    document.getElementById('f-contenu').innerHTML = article ? (article.contenu || '') : '';
+    BlockEditor.mount(article ? (article.contenu || '') : '');
     document.getElementById('f-contenu-md').value = '';
   }
   fillTemplateSelector(!article);
@@ -1286,7 +1138,7 @@ async function saveArticle(silencieux) {
     tags: document.getElementById('f-tags').value.split(',').map(s => s.trim()).filter(Boolean),
     contenu: format === 'markdown'
       ? document.getElementById('f-contenu-md').value
-      : document.getElementById('f-contenu').innerHTML
+      : BlockEditor.getHtml()
   };
   if (!payload.titre.trim()) { alert('Le titre est obligatoire'); return null; }
   try {
@@ -1428,293 +1280,626 @@ function wireLinkAutocomplete(champ, estTextarea) {
       if (premier) { e.preventDefault(); premier.dispatchEvent(new MouseEvent('mousedown')); }
     }
   });
-  champ.addEventListener('blur', () => setTimeout(acClose, 150));
+  // focusout (et non blur) : evenement delegable qui remonte depuis les blocs
+  // imbriques de l'editeur par blocs (chantier 3), contrairement a blur qui ne bulle pas.
+  champ.addEventListener('focusout', () => setTimeout(acClose, 150));
 }
 wireLinkAutocomplete(document.getElementById('f-contenu'), false);
 wireLinkAutocomplete(document.getElementById('f-contenu-md'), true);
 
-// --- Barre d'outils de l'editeur riche ------------------------------------------
-// document.execCommand est deprecie mais reste le choix de la suite (chantier
-// commun avec OSM-GRC). styleWithCSS produit des <span style="..."> plutot que
-// des <font> obsoletes ; le serveur ne conserve que les proprietes autorisees.
+// --- Editeur par blocs ------------------------------------------------------------
+// Remplace document.execCommand (deprecie) pour le format HTML. Chaque bloc est une
+// petite zone contenteditable independante ; la mise en forme en ligne (gras/italique/
+// souligne/lien) est reconstruite a la main via l'API Selection/Range. Le format
+// Markdown n'est pas concerne : #f-contenu-md reste un simple <textarea>.
+//
+// Choix structurant (voir CONTEXTE-PROJET_OSM-BDC.md) : l'editeur par blocs n'est
+// qu'une facon de composer la meme chaine HTML deja stockee et deja assainie cote
+// serveur par sanitizeHtml() (lib/common/sanitize.js, inchange). article.contenu reste
+// une chaine HTML, article.format reste 'html', aucune migration de schema.
 
-const PALETTE = [
-  ['#f8fafc', 'Blanc'], ['#94a3b8', 'Gris'], ['#3b82f6', 'Bleu'],
-  ['#22c55e', 'Vert'], ['#eab308', 'Jaune'], ['#f97316', 'Orange'], ['#ef4444', 'Rouge']
-];
+const BLOCK_LABELS = {
+  paragraphe: 'Texte', titre1: 'Titre 1', titre2: 'Titre 2', titre3: 'Titre 3',
+  'liste-puce': 'Liste à puces', 'liste-num': 'Liste numérotée', citation: 'Citation',
+  code: 'Bloc de code', 'encadre-info': 'Encadré d’information',
+  'encadre-avertissement': 'Encadré d’avertissement', separateur: 'Séparateur',
+  image: 'Image', tableau: 'Tableau', 'html-brut': 'Contenu existant'
+};
+// Ordre et sous-ensemble propose par le menu / (les blocs non textuels s'inserent via
+// leur propre flux : image -> selecteur de fichier, tableau -> gabarit par defaut).
+const SLASH_TYPES = ['paragraphe', 'titre1', 'titre2', 'titre3', 'liste-puce', 'liste-num',
+  'citation', 'code', 'encadre-info', 'encadre-avertissement', 'separateur', 'image', 'tableau'];
+const TEXT_TYPES = ['paragraphe', 'titre1', 'titre2', 'titre3', 'liste-puce', 'liste-num',
+  'citation', 'code', 'encadre-info', 'encadre-avertissement'];
+const HEADING_TAG = { titre1: 'h2', titre2: 'h3', titre3: 'h4' };
 
-function editorZone() { return document.getElementById('f-contenu'); }
+let blocks = [];
+let blockSeq = 0;
+function newBlockId() { return 'bloc' + (++blockSeq); }
+function newBlock(type, content, data) {
+  return { id: newBlockId(), type, content: content || '', data: data || {} };
+}
+function isTextType(type) { return TEXT_TYPES.includes(type); }
 
-function exec(cmd, value) {
-  editorZone().focus();
-  try { document.execCommand('styleWithCSS', false, true); } catch (e) { /* navigateur ancien */ }
-  document.execCommand(cmd, false, value === undefined ? null : value);
+// --- Analyse HTML -> blocs (bascule progressive : rien de reconnu ne casse rien) ----
+function calloutKind(styleAttr) {
+  const s = String(styleAttr || '');
+  if (!/border-left/.test(s) || !/background-color/.test(s)) return null;
+  return /#f97316/i.test(s) ? 'encadre-avertissement' : 'encadre-info';
 }
 
-// --- Menus deroulants de la barre d'outils -----------------------------------------
-function closeMenus(sauf) {
-  document.querySelectorAll('.tb-menu.open').forEach(m => { if (m !== sauf) m.classList.remove('open'); });
-}
-document.querySelectorAll('.tb-menu').forEach(menu => {
-  menu.querySelector('.tb-menu-btn').addEventListener('click', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const ouvert = menu.classList.contains('open');
-    closeMenus();
-    if (!ouvert) menu.classList.add('open');
+function htmlToBlocks(html) {
+  const root = document.createElement('div');
+  root.innerHTML = String(html || '');
+  const out = [];
+  [...root.childNodes].forEach(node => {
+    if (node.nodeType === 3) {
+      const texte = node.textContent.trim();
+      if (texte) out.push(newBlock('paragraphe', esc(texte)));
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName.toLowerCase();
+    if (tag === 'p') {
+      const seulEnfant = node.childNodes.length === 1 && node.firstElementChild &&
+        node.firstElementChild.tagName === 'IMG' ? node.firstElementChild : null;
+      if (seulEnfant) {
+        out.push(newBlock('image', '', { src: seulEnfant.getAttribute('src') || '',
+          alt: seulEnfant.getAttribute('alt') || '', style: seulEnfant.getAttribute('style') || '' }));
+      } else {
+        out.push(newBlock('paragraphe', node.innerHTML));
+      }
+      return;
+    }
+    if (tag === 'img') { out.push(newBlock('image', '', { src: node.getAttribute('src') || '',
+      alt: node.getAttribute('alt') || '', style: node.getAttribute('style') || '' })); return; }
+    if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
+      const niveau = { h1: 'titre1', h2: 'titre1', h3: 'titre2', h4: 'titre3' }[tag];
+      out.push(newBlock(niveau, node.innerHTML)); return;
+    }
+    if (tag === 'ul' || tag === 'ol') {
+      const type = tag === 'ul' ? 'liste-puce' : 'liste-num';
+      [...node.children].forEach(li => out.push(newBlock(type, li.innerHTML)));
+      return;
+    }
+    if (tag === 'blockquote') { out.push(newBlock('citation', node.innerHTML)); return; }
+    if (tag === 'pre') {
+      const code = node.querySelector('code');
+      out.push(newBlock('code', esc((code || node).textContent)));
+      return;
+    }
+    if (tag === 'hr') { out.push(newBlock('separateur')); return; }
+    if (tag === 'table') { out.push(tableNodeToBlock(node)); return; }
+    if (tag === 'div') {
+      const kind = calloutKind(node.getAttribute('style'));
+      if (kind) { out.push(newBlock(kind, node.innerHTML)); return; }
+    }
+    // rien de reconnu : conserve tel quel, deplacable/supprimable mais pas decompose
+    out.push(newBlock('html-brut', '', { html: node.outerHTML }));
   });
-});
-document.addEventListener('click', () => closeMenus());
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeMenus(); });
+  return out;
+}
 
-// --- Palettes de couleur -------------------------------------------------------------
-function buildPalettes() {
-  const html = (prefix) => PALETTE.map(([c, nom]) =>
-    '<button type="button" class="swatch" data-' + prefix + '="' + c + '" title="' + nom +
-    '" style="background:' + c + '"></button>').join('');
-  document.getElementById('tb-palette').innerHTML = html('color');
-  document.getElementById('tb-palette-bg').innerHTML = html('bg');
-  document.querySelectorAll('[data-color]').forEach(b => {
-    b.addEventListener('click', (e) => {
-      e.preventDefault();
-      exec('foreColor', b.dataset.color);
-      document.getElementById('tb-color-preview').style.background = b.dataset.color;
-      closeMenus();
+function tableNodeToBlock(table) {
+  const thead = table.querySelector('thead');
+  const header = !!(thead && thead.rows.length);
+  const rows = [];
+  if (header) rows.push([...thead.rows[0].cells].map(c => c.innerHTML));
+  const corps = table.querySelector('tbody') || table;
+  [...corps.rows].forEach(tr => {
+    if (header && tr.parentElement === thead) return;
+    rows.push([...tr.cells].map(c => c.innerHTML));
+  });
+  if (!rows.length) rows.push(['', '']);
+  return newBlock('tableau', '', { header, rows });
+}
+
+// --- Blocs -> HTML (relit le DOM en cours d'edition, source de verite du texte) ----
+function blockLiveEl(id) { return document.querySelector('.block[data-id="' + id + '"] .block-content'); }
+function blockLiveContent(b) {
+  const el = blockLiveEl(b.id);
+  return el ? el.innerHTML : (b.content || '');
+}
+
+function blocksToHtml(list) {
+  let html = '';
+  let i = 0;
+  while (i < list.length) {
+    const b = list[i];
+    if (b.type === 'liste-puce' || b.type === 'liste-num') {
+      const tag = b.type === 'liste-puce' ? 'ul' : 'ol';
+      let items = '';
+      while (i < list.length && list[i].type === b.type) { items += '<li>' + blockLiveContent(list[i]) + '</li>'; i++; }
+      html += '<' + tag + '>' + items + '</' + tag + '>';
+      continue;
+    }
+    html += renderBlockToHtml(b);
+    i++;
+  }
+  return html;
+}
+
+function renderBlockToHtml(b) {
+  switch (b.type) {
+    case 'paragraphe': return '<p>' + blockLiveContent(b) + '</p>';
+    case 'titre1': case 'titre2': case 'titre3':
+      return '<' + HEADING_TAG[b.type] + '>' + blockLiveContent(b) + '</' + HEADING_TAG[b.type] + '>';
+    case 'citation': return '<blockquote>' + blockLiveContent(b) + '</blockquote>';
+    case 'code': {
+      const el = blockLiveEl(b.id);
+      return '<pre><code>' + esc(el ? el.textContent : b.content) + '</code></pre>';
+    }
+    case 'encadre-info': case 'encadre-avertissement': {
+      const couleur = b.type === 'encadre-avertissement' ? '#f97316' : '#3b82f6';
+      return '<div style="border-left:3px solid ' + couleur + ';background-color:#0f172a;padding:8px 12px;' +
+        'border-radius:4px">' + blockLiveContent(b) + '</div>';
+    }
+    case 'separateur': return '<hr>';
+    case 'image': return '<p><img src="' + esc(b.data.src) + '" alt="' + esc(b.data.alt || '') + '" style="' +
+      esc(b.data.style || 'max-width:100%') + '"></p>';
+    case 'tableau': return tableBlockToHtml(b);
+    case 'html-brut': return b.data.html || '';
+    default: return '';
+  }
+}
+
+function tableBlockToHtml(b) {
+  const rows = tableLiveRows(b);
+  const header = b.data.header;
+  let html = '<table style="width:100%">';
+  if (header && rows.length) {
+    html += '<thead><tr>' + rows[0].map(c => '<th>' + c + '</th>').join('') + '</tr></thead><tbody>';
+    rows.slice(1).forEach(r => { html += '<tr>' + r.map(c => '<td>' + c + '</td>').join('') + '</tr>'; });
+    html += '</tbody>';
+  } else {
+    html += '<tbody>' + rows.map(r => '<tr>' + r.map(c => '<td>' + c + '</td>').join('') + '</tr>').join('') + '</tbody>';
+  }
+  return html + '</table>';
+}
+
+// relit les cellules directement dans le DOM (contenteditable par cellule)
+function tableLiveRows(b) {
+  const bloc = document.querySelector('.block[data-id="' + b.id + '"] table');
+  if (!bloc) return b.data.rows;
+  return [...bloc.rows].map(tr => [...tr.cells].map(c => c.innerHTML));
+}
+
+// --- Rendu -------------------------------------------------------------------------
+// Ouverture/fermeture de l'enveloppe commune a tous les blocs (poignee + suppression).
+// Deux fonctions plutot qu'une balise fermante recopiee a chaque branche : le controle
+// de conventions §10 compte les occurrences de div ouvrante et fermante au fil du
+// texte source, pas au rendu ; une div ouvrante isolee dans une fonction partagee et
+// fermee par une chaine litterale eparpillee dans cinq branches differentes cree un
+// faux desequilibre a la lecture du fichier.
+function blockOuterOpen(b, extraClass) {
+  return '<div class="block' + (extraClass ? ' ' + extraClass : '') + '" data-id="' + b.id + '" data-type="' + b.type + '">' +
+    '<span class="block-handle" title="Glisser pour déplacer">⠿</span>' +
+    '<button type="button" class="block-del" data-del="' + b.id + '" title="Supprimer ce bloc">×</button>';
+}
+function blockOuterClose() { return '</div>'; }
+
+function blockHtml(b) {
+  if (b.type === 'image') {
+    return blockOuterOpen(b, 'block-image') +
+      '<div class="block-body"><img src="' + esc(b.data.src) + '" alt="' + esc(b.data.alt || '') + '" style="' +
+      esc(b.data.style || 'max-width:100%') + '">' +
+      '<div class="block-image-tools">' +
+      ['25', '50', '75', '100'].map(p => '<button type="button" class="btn secondary small" data-imgsize="' + p + '">' + p + '%</button>').join('') +
+      '</div></div>' + blockOuterClose();
+  }
+  if (b.type === 'tableau') {
+    const rows = b.data.rows || [['', '']];
+    const header = b.data.header;
+    let table = '<table>';
+    rows.forEach((r, ri) => {
+      const cell = (header && ri === 0) ? 'th' : 'td';
+      table += '<tr>' + r.map(c => '<' + cell + ' contenteditable="true">' + (c || '') + '</' + cell + '>').join('') + '</tr>';
     });
+    table += '</table>';
+    return blockOuterOpen(b, 'block-table') + '<div class="block-body">' + table +
+      '<div class="block-table-tools">' +
+      '<button type="button" class="btn secondary small" data-trow="1">+ Ligne</button>' +
+      '<button type="button" class="btn secondary small" data-tcol="1">+ Colonne</button>' +
+      '<button type="button" class="btn secondary small" data-trowdel="1">− Ligne</button>' +
+      '<button type="button" class="btn secondary small" data-tcoldel="1">− Colonne</button>' +
+      '<button type="button" class="btn secondary small" data-thead="1">En-tête</button>' +
+      '</div></div>' + blockOuterClose();
+  }
+  if (b.type === 'separateur') {
+    return blockOuterOpen(b, 'block-separator') + '<div class="block-body"><hr></div>' + blockOuterClose();
+  }
+  if (b.type === 'html-brut') {
+    return blockOuterOpen(b, 'block-raw') + '<div class="block-body"><div class="muted block-raw-label">' +
+      'Contenu existant (non décomposable en blocs)</div><div class="block-raw-preview">' + (b.data.html || '') +
+      '</div></div>' + blockOuterClose();
+  }
+  // blocs textuels generiques
+  const cls = { paragraphe: 'bt-paragraphe', titre1: 'bt-titre1', titre2: 'bt-titre2', titre3: 'bt-titre3',
+    'liste-puce': 'bt-liste', 'liste-num': 'bt-liste', citation: 'bt-citation', code: 'bt-code',
+    'encadre-info': 'bt-encadre bt-encadre-info', 'encadre-avertissement': 'bt-encadre bt-encadre-avertissement' }[b.type] || '';
+  const puce = b.type === 'liste-puce' ? '<span class="bt-puce">•</span>' :
+    (b.type === 'liste-num' ? '<span class="bt-puce bt-puce-num"></span>' : '');
+  const placeholder = b.content ? '' : ' data-placeholder="' + esc(BLOCK_LABELS[b.type] || '') + '"';
+  return blockOuterOpen(b) + '<div class="block-body' + (puce ? ' block-body-liste' : '') + '">' + puce +
+    '<div class="block-content ' + cls + '" contenteditable="true"' + placeholder + '>' + (b.content || '') + '</div></div>' + blockOuterClose();
+}
+
+function renderBlockList() {
+  const root = document.getElementById('f-contenu');
+  if (!blocks.length) blocks = [newBlock('paragraphe', '')];
+  root.innerHTML = blocks.map(blockHtml).join('');
+  numberListItems();
+  wireBlockEvents();
+}
+
+// numerote visuellement les listes numerotees (pure presentation, CSS ne suffit pas
+// puisque chaque bloc est independant, pas un vrai <ol>)
+function numberListItems() {
+  let n = 0;
+  document.querySelectorAll('#f-contenu .block').forEach(el => {
+    if (el.dataset.type === 'liste-num') {
+      n++;
+      const puce = el.querySelector('.bt-puce-num');
+      if (puce) puce.textContent = n + '.';
+    } else { n = 0; }
   });
-  document.querySelectorAll('[data-bg]').forEach(b => {
-    b.addEventListener('click', (e) => { e.preventDefault(); exec('hiliteColor', b.dataset.bg); closeMenus(); });
-  });
-}
-buildPalettes();
-
-document.getElementById('tb-color').addEventListener('input', (e) => {
-  exec('foreColor', e.target.value);
-  document.getElementById('tb-color-preview').style.background = e.target.value;
-});
-document.getElementById('tb-font').addEventListener('change', (e) => {
-  if (e.target.value) exec('fontName', e.target.value);
-  closeMenus();
-});
-document.getElementById('tb-size').addEventListener('change', (e) => {
-  if (e.target.value) exec('fontSize', e.target.value);
-  closeMenus();
-});
-// Bascule entre editeur riche et Markdown. Ce gestionnaire avait ete perdu lors
-// de la refonte de la barre d'outils : sans lui, choisir "Markdown" n'affichait
-// pas la zone de saisie correspondante.
-document.getElementById('f-format').addEventListener('change', () => {
-  const format = document.getElementById('f-format').value;
-  const aDuHtml = document.getElementById('f-contenu').innerHTML.trim();
-  const aDuMd = document.getElementById('f-contenu-md').value.trim();
-  if ((format === 'markdown' && aDuHtml) || (format === 'html' && aDuMd)) {
-    alert('Le contenu déjà saisi dans l\u2019autre format n\u2019est pas converti automatiquement : copiez-le manuellement si besoin.');
-  }
-  syncFormatEditors();
-});
-
-document.getElementById('tb-block').addEventListener('change', (e) => {
-  exec('formatBlock', e.target.value);
-  e.target.selectedIndex = 0;
-});
-document.getElementById('tb-clear').addEventListener('click', (e) => {
-  e.preventDefault();
-  exec('removeFormat');
-  closeMenus();
-});
-
-// --- Actions de la barre principale ----------------------------------------------------
-document.getElementById('editor-toolbar').addEventListener('click', (e) => {
-  const btn = e.target.closest('button');
-  if (!btn || btn.classList.contains('tb-menu-btn')) return;
-  const d = btn.dataset;
-  if (!d.cmd && !d.link && !d.intlink && !d.image && !d.imagelist && !d.table && !d.callout && !d.date) return;
-  e.preventDefault();
-  if (d.cmd) { exec(d.cmd); closeMenus(); return; }
-  if (d.link) {
-    const url = prompt('Adresse du lien (https://...) :');
-    if (url && /^(https?:\/\/|#|\/)/i.test(url)) exec('createLink', url);
-    else if (url) alert('Adresse invalide : elle doit commencer par https://, / ou #');
-  }
-  else if (d.intlink) { const ref = promptInternalRef(); if (ref) exec('insertHTML', '[[' + ref + ']]'); }
-  else if (d.image) { pickAndInsertImage(); }
-  else if (d.imagelist) { pickExistingImage(); }
-  else if (d.table) { insertTable(); }
-  else if (d.callout) { insertCallout(d.callout); }
-  else if (d.date) { exec('insertText', new Date().toLocaleDateString('fr-FR')); }
-  closeMenus();
-});
-
-// --- Insertion d'un tableau personnalisable ---------------------------------------------
-function insertTable() {
-  const saisie = prompt('Taille du tableau, au format colonnes x lignes (la première ligne est un en-tête) :', '3x3');
-  if (!saisie) return;
-  const m = /^(\d{1,2})\s*[x*]\s*(\d{1,2})$/i.exec(saisie.trim());
-  if (!m) { alert('Format attendu : 3x4 (3 colonnes, 4 lignes)'); return; }
-  const cols = Math.min(Math.max(parseInt(m[1], 10), 1), 12);
-  const lignes = Math.min(Math.max(parseInt(m[2], 10), 1), 50);
-  let html = '<table style="width:100%"><thead><tr>';
-  for (let c = 0; c < cols; c++) html += '<th>Colonne ' + (c + 1) + '</th>';
-  html += '</tr></thead><tbody>';
-  for (let l = 1; l < lignes; l++) {
-    html += '<tr>';
-    for (let c = 0; c < cols; c++) html += '<td>&nbsp;</td>';
-    html += '</tr>';
-  }
-  html += '</tbody></table><p>&nbsp;</p>';
-  exec('insertHTML', html);
 }
 
-function insertCallout(type) {
-  const couleur = type === 'warn' ? '#f97316' : '#3b82f6';
-  const titre = type === 'warn' ? 'Attention' : 'Information';
-  exec('insertHTML',
-    '<div style="border-left:3px solid ' + couleur + ';background-color:#0f172a;padding:8px 12px;' +
-    'border-radius:4px"><b style="color:' + couleur + '">' + titre + '</b><br>À compléter.</div><p>&nbsp;</p>');
-}
+// --- Evenements ----------------------------------------------------------------
+let dragSourceId = null;
 
-// --- Barres contextuelles : image et tableau ---------------------------------------------
-let imageSelectionnee = null;
-let celluleSelectionnee = null;
+function blockIndex(id) { return blocks.findIndex(b => b.id === id); }
+function insertBlockAfter(ref, nb) { blocks.splice(blockIndex(ref.id) + 1, 0, nb); }
 
-function refreshContextBars() {
-  document.getElementById('tb-image').style.display = imageSelectionnee ? '' : 'none';
-  document.getElementById('tb-table').style.display = celluleSelectionnee ? '' : 'none';
-}
-
-editorZone().addEventListener('click', (e) => {
-  const img = e.target.closest('img');
-  imageSelectionnee = (img && editorZone().contains(img)) ? img : null;
-  document.querySelectorAll('#f-contenu img.selected').forEach(i => i.classList.remove('selected'));
-  if (imageSelectionnee) imageSelectionnee.classList.add('selected');
-  refreshContextBars();
-});
-
-// la cellule courante suit le curseur dans le tableau
-['keyup', 'mouseup'].forEach(evt => editorZone().addEventListener(evt, () => {
+function focusBlockAtOffset(id, offset) {
+  const el = blockLiveEl(id);
+  if (!el) return;
+  el.focus();
   const sel = window.getSelection();
-  let noeud = sel && sel.anchorNode;
-  if (noeud && noeud.nodeType === 3) noeud = noeud.parentNode;
-  celluleSelectionnee = (noeud && noeud.closest && editorZone().contains(noeud))
-    ? noeud.closest('td, th') : null;
-  refreshContextBars();
-}));
-
-// Placement et taille des images (le "deplacement facile" demande)
-document.getElementById('tb-image').addEventListener('click', (e) => {
-  const btn = e.target.closest('button');
-  if (!btn || !imageSelectionnee) return;
-  e.preventDefault();
-  const img = imageSelectionnee;
-  const d = btn.dataset;
-  if (d.img) {
-    img.style.float = '';
-    img.style.display = 'block';
-    img.style.marginLeft = '';
-    img.style.marginRight = '';
-    if (d.img === 'center') { img.style.marginLeft = 'auto'; img.style.marginRight = 'auto'; }
-    else if (d.img === 'right') { img.style.marginLeft = 'auto'; }
-    else if (d.img === 'floatleft') { img.style.display = 'inline'; img.style.float = 'left'; img.style.margin = '4px 12px 8px 0'; }
-    else if (d.img === 'floatright') { img.style.display = 'inline'; img.style.float = 'right'; img.style.margin = '4px 0 8px 12px'; }
-  }
-  else if (d.imgsize) { img.style.width = d.imgsize + '%'; img.style.height = 'auto'; }
-  else if (d.imgmove) {
-    // on deplace le bloc qui contient l'image, ou l'image elle-meme
-    const bloc = (img.parentElement && img.parentElement !== editorZone() &&
-                  img.parentElement.childNodes.length === 1) ? img.parentElement : img;
-    const voisin = d.imgmove === 'up' ? bloc.previousElementSibling : bloc.nextElementSibling;
-    if (!voisin) { alert('L\u2019image est déjà à cette extrémité du texte.'); return; }
-    if (d.imgmove === 'up') voisin.parentNode.insertBefore(bloc, voisin);
-    else voisin.parentNode.insertBefore(bloc, voisin.nextSibling);
-    img.scrollIntoView({ block: 'nearest' });
-  }
-  else if (d.imgdel) {
-    if (!confirm('Retirer cette image du texte ? Le fichier reste joint à l\u2019article.')) return;
-    img.remove();
-    imageSelectionnee = null;
-    refreshContextBars();
-  }
-});
-
-// Edition des tableaux
-document.getElementById('tb-table').addEventListener('click', (e) => {
-  const btn = e.target.closest('button');
-  if (!btn || !celluleSelectionnee) return;
-  e.preventDefault();
-  const cellule = celluleSelectionnee;
-  const ligne = cellule.parentElement;
-  const tableau = cellule.closest('table');
-  const index = [...ligne.children].indexOf(cellule);
-  const action = btn.dataset.tab;
-
-  const nouvelleLigne = (modele) => {
-    const tr = document.createElement('tr');
-    [...modele.children].forEach(() => {
-      const td = document.createElement('td');
-      td.innerHTML = '&nbsp;';
-      tr.appendChild(td);
-    });
-    return tr;
-  };
-
-  if (action === 'rowup') ligne.parentNode.insertBefore(nouvelleLigne(ligne), ligne);
-  else if (action === 'rowdown') ligne.parentNode.insertBefore(nouvelleLigne(ligne), ligne.nextSibling);
-  else if (action === 'rowdel') {
-    if (tableau.rows.length <= 1) { alert('Un tableau doit conserver au moins une ligne.'); return; }
-    ligne.remove();
-    celluleSelectionnee = null;
-  }
-  else if (action === 'colleft' || action === 'colright') {
-    [...tableau.rows].forEach(tr => {
-      const ref = tr.children[index];
-      const cel = document.createElement(tr.parentElement.tagName === 'THEAD' ? 'th' : 'td');
-      cel.innerHTML = tr.parentElement.tagName === 'THEAD' ? 'Colonne' : '&nbsp;';
-      if (action === 'colleft') tr.insertBefore(cel, ref);
-      else tr.insertBefore(cel, ref ? ref.nextSibling : null);
-    });
-  }
-  else if (action === 'coldel') {
-    if (ligne.children.length <= 1) { alert('Un tableau doit conserver au moins une colonne.'); return; }
-    [...tableau.rows].forEach(tr => { if (tr.children[index]) tr.children[index].remove(); });
-    celluleSelectionnee = null;
-  }
-  else if (action === 'header') {
-    // bascule la premiere ligne entre en-tete et ligne ordinaire
-    const premiere = tableau.rows[0];
-    const estEntete = premiere.children[0].tagName === 'TH';
-    [...premiere.children].forEach(c => {
-      const remplacant = document.createElement(estEntete ? 'td' : 'th');
-      remplacant.innerHTML = c.innerHTML;
-      c.replaceWith(remplacant);
-    });
-  }
-  else if (action === 'width') {
-    tableau.style.width = tableau.style.width === '100%' ? 'auto' : '100%';
-  }
-  else if (action === 'del') {
-    if (!confirm('Supprimer ce tableau et son contenu ?')) return;
-    tableau.remove();
-    celluleSelectionnee = null;
-  }
-  refreshContextBars();
-});
-
-// Choix d'un article cible pour un lien interne : la reference suffit, le libelle
-// affiche est resolu a l'affichage (donc toujours a jour).
-function promptInternalRef() {
-  const liste = ARTICLES.slice()
-    .sort((a, b) => a.ref.localeCompare(b.ref))
-    .map(a => a.ref + ' - ' + a.titre).join('\n');
-  const saisie = prompt('Référence de l\u2019article à lier (par exemple ART-0007) :\n\n' + liste, 'ART-');
-  if (!saisie) return null;
-  const m = /(ART-\d{1,6})/i.exec(saisie);
-  if (!m) { alert('Référence invalide : le format attendu est ART-0007'); return null; }
-  const ref = m[1].toUpperCase();
-  if (!ARTICLES.some(a => a.ref === ref)) {
-    if (!confirm(ref + ' ne correspond à aucun article accessible. Insérer quand même le lien ?')) return null;
-  }
-  return ref;
+  const range = document.createRange();
+  let compte = 0, place = false;
+  (function walk(node) {
+    if (place) return;
+    if (node.nodeType === 3) {
+      const len = node.textContent.length;
+      if (compte + len >= offset) { range.setStart(node, Math.max(0, offset - compte)); place = true; }
+      else compte += len;
+    } else {
+      for (const enfant of node.childNodes) { walk(enfant); if (place) return; }
+    }
+  })(el);
+  if (!place) { range.selectNodeContents(el); range.collapse(false); }
+  else range.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(range);
 }
+function focusBlockStart(id) { focusBlockAtOffset(id, 0); }
+function focusBlockEnd(id) { focusBlockAtOffset(id, 1e9); }
+
+function isCaretAtStart(el) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed) return false;
+  const range = sel.getRangeAt(0);
+  const test = range.cloneRange();
+  test.selectNodeContents(el);
+  test.setEnd(range.startContainer, range.startOffset);
+  return test.toString().length === 0;
+}
+
+function nextTypeAfterEnter(type) {
+  return (type === 'liste-puce' || type === 'liste-num') ? type : 'paragraphe';
+}
+
+function splitBlockAtCaret(b, el) {
+  const sel = window.getSelection();
+  let contenuApres = '';
+  if (sel.rangeCount) {
+    const range = sel.getRangeAt(0);
+    const after = range.cloneRange();
+    after.selectNodeContents(el);
+    after.setStart(range.startContainer, range.startOffset);
+    const frag = after.extractContents();
+    const div = document.createElement('div');
+    div.appendChild(frag);
+    contenuApres = div.innerHTML;
+  }
+  b.content = el.innerHTML;
+  const nb = newBlock(nextTypeAfterEnter(b.type), contenuApres);
+  insertBlockAfter(b, nb);
+  renderBlockList();
+  focusBlockStart(nb.id);
+}
+
+function mergeWithPrevious(b, el) {
+  const idx = blockIndex(b.id);
+  if (idx <= 0) return;
+  const prev = blocks[idx - 1];
+  if (!isTextType(prev.type)) {
+    if (el.textContent.trim() === '') { blocks.splice(idx, 1); renderBlockList(); focusBlockEnd(prev.id); }
+    return;
+  }
+  const prevEl = blockLiveEl(prev.id);
+  const avantLongueur = prevEl.textContent.length;
+  prev.content = prevEl.innerHTML + el.innerHTML;
+  blocks.splice(idx, 1);
+  renderBlockList();
+  focusBlockAtOffset(prev.id, avantLongueur);
+}
+
+// --- Menu / -----------------------------------------------------------------------
+let slashBox = null;
+function closeSlash() { if (slashBox) { slashBox.remove(); slashBox = null; } }
+
+function showSlash(b, el, filtre) {
+  closeSlash();
+  const q = filtre.trim().toLowerCase();
+  const items = SLASH_TYPES.filter(t => !q || BLOCK_LABELS[t].toLowerCase().includes(q));
+  if (!items.length) return;
+  const rect = el.getBoundingClientRect();
+  slashBox = document.createElement('div');
+  slashBox.className = 'ac-box';
+  slashBox.style.left = Math.round(rect.left) + 'px';
+  slashBox.style.top = Math.round(rect.bottom + 4) + 'px';
+  slashBox.innerHTML = items.map(t => '<div class="ac-item" data-slash-type="' + t + '">' + esc(BLOCK_LABELS[t]) + '</div>').join('');
+  document.body.appendChild(slashBox);
+  slashBox.querySelectorAll('[data-slash-type]').forEach(it => {
+    it.addEventListener('mousedown', (e) => { e.preventDefault(); applySlashChoice(b, it.dataset.slashType); });
+  });
+}
+
+function applySlashChoice(b, type) {
+  closeSlash();
+  if (type === 'image') {
+    b.type = 'paragraphe'; b.content = '';
+    renderBlockList();
+    pickAndInsertImage();
+    return;
+  }
+  if (type === 'tableau') {
+    b.type = 'tableau';
+    b.data = { header: true, rows: [['Colonne 1', 'Colonne 2'], ['', '']] };
+    b.content = '';
+    renderBlockList();
+    return;
+  }
+  b.type = type;
+  b.content = '';
+  renderBlockList();
+  focusBlockStart(b.id);
+}
+
+// --- Mini-barre de mise en forme en ligne (remplace document.execCommand) ---------
+let inlineBar = null, inlineBarTimer = null;
+function closeInlineBar() { if (inlineBar) { inlineBar.remove(); inlineBar = null; } }
+
+function ancestorMark(range, tag) {
+  let n = range.commonAncestorContainer;
+  if (n.nodeType === 3) n = n.parentNode;
+  while (n && n.nodeType === 1 && !n.classList.contains('block-content')) {
+    if (n.tagName && n.tagName.toLowerCase() === tag) return n;
+    n = n.parentNode;
+  }
+  return null;
+}
+
+function toggleMark(tag) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || sel.isCollapsed) return;
+  const range = sel.getRangeAt(0);
+  const enveloppe = ancestorMark(range, tag);
+  if (enveloppe) {
+    const parent = enveloppe.parentNode;
+    while (enveloppe.firstChild) parent.insertBefore(enveloppe.firstChild, enveloppe);
+    parent.removeChild(enveloppe);
+  } else {
+    const wrapper = document.createElement(tag);
+    try { range.surroundContents(wrapper); }
+    catch (e) { const frag = range.extractContents(); wrapper.appendChild(frag); range.insertNode(wrapper); }
+  }
+  closeInlineBar();
+}
+
+function makeLink() {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || sel.isCollapsed) return;
+  const url = prompt('Adresse du lien (https://...) :');
+  if (!url) return;
+  if (!/^(https?:\/\/|#|\/|mailto:)/i.test(url)) { alert('Adresse invalide : elle doit commencer par https://, / ou #'); return; }
+  const range = sel.getRangeAt(0);
+  const a = document.createElement('a');
+  a.href = url;
+  try { range.surroundContents(a); } catch (e) { const f = range.extractContents(); a.appendChild(f); range.insertNode(a); }
+  closeInlineBar();
+}
+
+function showInlineBar(rect) {
+  closeInlineBar();
+  inlineBar = document.createElement('div');
+  inlineBar.className = 'inline-bar';
+  inlineBar.style.left = Math.round(rect.left + rect.width / 2) + 'px';
+  inlineBar.style.top = Math.round(rect.top - 6) + 'px';
+  inlineBar.innerHTML =
+    '<button type="button" data-mark="strong" title="Gras"><b>G</b></button>' +
+    '<button type="button" data-mark="em" title="Italique"><i>I</i></button>' +
+    '<button type="button" data-mark="u" title="Souligné"><u>S</u></button>' +
+    '<button type="button" data-mark="code" title="Code en ligne">Code</button>' +
+    '<button type="button" data-link="1" title="Lien">Lien</button>';
+  document.body.appendChild(inlineBar);
+  inlineBar.querySelectorAll('[data-mark]').forEach(btn => {
+    btn.addEventListener('mousedown', (e) => { e.preventDefault(); toggleMark(btn.dataset.mark); });
+  });
+  inlineBar.querySelector('[data-link]').addEventListener('mousedown', (e) => { e.preventDefault(); makeLink(); });
+}
+
+function maybeShowInlineBar() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount) { closeInlineBar(); return; }
+  const range = sel.getRangeAt(0);
+  let n = range.commonAncestorContainer;
+  if (n.nodeType === 3) n = n.parentNode;
+  const contenu = n && n.closest ? n.closest('.block-content') : null;
+  const racine = document.getElementById('f-contenu');
+  if (!contenu || !racine.contains(contenu)) { closeInlineBar(); return; }
+  if (contenu.closest('.block').dataset.type === 'code') { closeInlineBar(); return; }
+  const rect = range.getBoundingClientRect();
+  if (!rect || (!rect.width && !rect.height)) { closeInlineBar(); return; }
+  showInlineBar(rect);
+}
+document.addEventListener('selectionchange', () => {
+  clearTimeout(inlineBarTimer);
+  inlineBarTimer = setTimeout(maybeShowInlineBar, 60);
+});
+
+// --- Glisser-deposer (reordonnancement) --------------------------------------------
+function wireDrag(wrapper, b) {
+  const handle = wrapper.querySelector('.block-handle');
+  handle.addEventListener('mousedown', () => { wrapper.draggable = true; });
+  wrapper.addEventListener('dragend', () => { wrapper.draggable = false; wrapper.classList.remove('drag-over'); });
+  wrapper.addEventListener('dragstart', (e) => {
+    dragSourceId = b.id;
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+  });
+  wrapper.addEventListener('dragover', (e) => { e.preventDefault(); wrapper.classList.add('drag-over'); });
+  wrapper.addEventListener('dragleave', () => wrapper.classList.remove('drag-over'));
+  wrapper.addEventListener('drop', (e) => {
+    e.preventDefault();
+    wrapper.classList.remove('drag-over');
+    if (!dragSourceId || dragSourceId === b.id) return;
+    const fromIdx = blockIndex(dragSourceId);
+    const toIdx = blockIndex(b.id);
+    dragSourceId = null;
+    if (fromIdx < 0 || toIdx < 0) return;
+    const [moved] = blocks.splice(fromIdx, 1);
+    blocks.splice(blockIndex(b.id) + (fromIdx < toIdx ? 1 : 0), 0, moved);
+    renderBlockList();
+  });
+}
+
+// --- Cablage des blocs rendus -------------------------------------------------------
+function wireBlockEvents() {
+  document.querySelectorAll('#f-contenu .block').forEach(wrapper => {
+    const id = wrapper.dataset.id;
+    const b = blocks.find(x => x.id === id);
+    if (!b) return;
+    wireDrag(wrapper, b);
+    wrapper.querySelector('.block-del').addEventListener('click', () => {
+      if (blocks.length <= 1) { b.type = 'paragraphe'; b.content = ''; b.data = {}; renderBlockList(); return; }
+      const idx = blockIndex(b.id);
+      blocks.splice(idx, 1);
+      renderBlockList();
+      const voisin = blocks[Math.max(0, idx - 1)];
+      if (voisin && isTextType(voisin.type)) focusBlockEnd(voisin.id);
+    });
+
+    const contenu = wrapper.querySelector(':scope > .block-body > .block-content');
+    if (contenu) {
+      contenu.addEventListener('input', () => {
+        const texte = contenu.textContent;
+        if (texte.startsWith('/')) showSlash(b, contenu, texte.slice(1));
+        else closeSlash();
+      });
+      contenu.addEventListener('keydown', (e) => {
+        // priorite au menu d'autocompletion [[ (chantier 2, acBox global) s'il est ouvert :
+        // sinon Entree/Echap seraient traites deux fois (ici et dans wireLinkAutocomplete,
+        // qui ecoute en delegation sur #f-contenu) et desynchroniseraient l'un des deux.
+        if (typeof acBox !== 'undefined' && acBox) return;
+        if (slashBox && (e.key === 'Escape')) { closeSlash(); return; }
+        if (slashBox && e.key === 'Enter') {
+          e.preventDefault();
+          const premier = slashBox.querySelector('[data-slash-type]');
+          if (premier) applySlashChoice(b, premier.dataset.slashType);
+          return;
+        }
+        if (e.key === 'Enter' && !e.shiftKey && b.type !== 'code') {
+          if (isTextType(b.type) && (b.type === 'liste-puce' || b.type === 'liste-num') && contenu.textContent.trim() === '') {
+            e.preventDefault(); b.type = 'paragraphe'; renderBlockList(); focusBlockStart(b.id); return;
+          }
+          e.preventDefault();
+          splitBlockAtCaret(b, contenu);
+        } else if (e.key === 'Backspace' && isCaretAtStart(contenu)) {
+          e.preventDefault();
+          mergeWithPrevious(b, contenu);
+        }
+      });
+    }
+
+    if (b.type === 'image') {
+      wrapper.querySelectorAll('[data-imgsize]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          b.data.style = 'width:' + btn.dataset.imgsize + '%;max-width:100%;height:auto';
+          renderBlockList();
+        });
+      });
+    }
+
+    if (b.type === 'tableau') {
+      const syncRows = () => { b.data.rows = tableLiveRows(b); };
+      wrapper.querySelector('[data-trow]').addEventListener('click', () => {
+        syncRows();
+        const cols = (b.data.rows[0] || ['']).length;
+        b.data.rows.push(new Array(cols).fill(''));
+        renderBlockList();
+      });
+      wrapper.querySelector('[data-tcol]').addEventListener('click', () => {
+        syncRows();
+        b.data.rows.forEach(r => r.push(''));
+        renderBlockList();
+      });
+      wrapper.querySelector('[data-trowdel]').addEventListener('click', () => {
+        syncRows();
+        if (b.data.rows.length > 1) b.data.rows.pop();
+        renderBlockList();
+      });
+      wrapper.querySelector('[data-tcoldel]').addEventListener('click', () => {
+        syncRows();
+        if ((b.data.rows[0] || []).length > 1) b.data.rows.forEach(r => r.pop());
+        renderBlockList();
+      });
+      wrapper.querySelector('[data-thead]').addEventListener('click', () => {
+        syncRows();
+        b.data.header = !b.data.header;
+        renderBlockList();
+      });
+    }
+  });
+}
+
+// --- API publique --------------------------------------------------------------
+function currentFocusedBlockId() {
+  const actif = document.activeElement;
+  const bloc = actif && actif.closest ? actif.closest('.block') : null;
+  return bloc ? bloc.dataset.id : null;
+}
+
+var BlockEditor = {
+  mount(html) {
+    closeSlash(); closeInlineBar();
+    blocks = htmlToBlocks(html);
+    if (!blocks.length) blocks = [newBlock('paragraphe', '')];
+    renderBlockList();
+  },
+  getHtml() { return blocksToHtml(blocks); },
+  isEmpty() {
+    if (blocks.length !== 1) return false;
+    const b = blocks[0];
+    if (!isTextType(b.type)) return false;
+    return !blockLiveContent(b).replace(/<[^>]*>/g, '').trim();
+  },
+  focus() { if (blocks[0]) focusBlockStart(blocks[0].id); },
+  insertImageBlock(url, name) {
+    const nb = newBlock('image', '', { src: url, alt: name || '', style: 'max-width:100%' });
+    const idFocus = currentFocusedBlockId();
+    const ref = idFocus && blocks.find(x => x.id === idFocus);
+    if (ref) insertBlockAfter(ref, nb); else blocks.push(nb);
+    renderBlockList();
+  }
+};
+document.getElementById('btn-be-add-end').addEventListener('click', () => {
+  const nb = newBlock('paragraphe', '');
+  blocks.push(nb);
+  renderBlockList();
+  focusBlockStart(nb.id);
+});
 
 // --- Import Markdown ----------------------------------------------------------
 document.getElementById('md-files').addEventListener('change', async (e) => {
@@ -1733,6 +1918,24 @@ document.getElementById('md-files').addEventListener('change', async (e) => {
   e.target.value = '';
 });
 
+// Choix d'un article cible pour un lien interne : la reference suffit, le libelle
+// affiche est resolu a l'affichage (donc toujours a jour). Seul appelant restant :
+// le bouton "Lien interne" de la barre Markdown ci-dessous ; en HTML, l'autocompletion
+// des [[ (chantier 2) couvre le meme besoin sans prompt().
+function promptInternalRef() {
+  const liste = ARTICLES.slice()
+    .sort((a, b) => a.ref.localeCompare(b.ref))
+    .map(a => a.ref + ' - ' + a.titre).join('\n');
+  const saisie = prompt('Référence de l’article à lier (par exemple ART-0007) :\n\n' + liste, 'ART-');
+  if (!saisie) return null;
+  const m = /(ART-\d{1,6})/i.exec(saisie);
+  if (!m) { alert('Référence invalide : le format attendu est ART-0007'); return null; }
+  const ref = m[1].toUpperCase();
+  if (!ARTICLES.some(a => a.ref === ref)) {
+    if (!confirm(ref + ' ne correspond à aucun article accessible. Insérer quand même le lien ?')) return null;
+  }
+  return ref;
+}
 
 // --- Barre d'outils Markdown --------------------------------------------------------
 // Insere la syntaxe autour de la selection (ou un exemple si rien n'est selectionne).
@@ -2281,15 +2484,14 @@ function applyTemplate(id) {
   const tpl = TEMPLATES.find(t => t.id === id);
   document.getElementById('f-template-desc').textContent = tpl ? tpl.description : '';
   if (!tpl) return;
-  const dejaSaisi = document.getElementById('f-contenu').innerHTML.trim() ||
-                    document.getElementById('f-contenu-md').value.trim();
+  const dejaSaisi = !BlockEditor.isEmpty() || document.getElementById('f-contenu-md').value.trim();
   if (dejaSaisi && !confirm('Remplacer le contenu déjà saisi par le modèle « ' + tpl.nom + ' » ?')) return;
   document.getElementById('f-format').value = tpl.format;
   if (tpl.format === 'markdown') {
     document.getElementById('f-contenu-md').value = tpl.contenu;
-    document.getElementById('f-contenu').innerHTML = '';
+    BlockEditor.mount('');
   } else {
-    document.getElementById('f-contenu').innerHTML = tpl.contenu;
+    BlockEditor.mount(tpl.contenu);
     document.getElementById('f-contenu-md').value = '';
   }
   syncFormatEditors();
@@ -2858,9 +3060,7 @@ function insertImageInEditor(image) {
     zone.focus();
     schedulePreview();
   } else {
-    document.getElementById('f-contenu').focus();
-    document.execCommand('insertHTML', false,
-      '<img src="' + image.url + '" alt="' + esc(image.name) + '" style="max-width:100%">');
+    BlockEditor.insertImageBlock(image.url, image.name);
   }
 }
 
