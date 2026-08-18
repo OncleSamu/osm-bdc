@@ -716,7 +716,7 @@ function placerCurseurFin(win, el) {
   check('entretien : onglet accessible et indicateurs affiches',
     estVisible(win, $('#tab-entretien')) && doc.querySelectorAll('#maint-summary .maint-kpi').length === 3);
   check('entretien : sections du rapport rendues',
-    doc.querySelectorAll('#maint-sections .maint-section').length === 9,
+    doc.querySelectorAll('#maint-sections .maint-section').length === 10,
     String(doc.querySelectorAll('#maint-sections .maint-section').length));
   check('entretien : liens morts et articles a relire presents',
     /Liens internes morts/.test(txt('#maint-sections')) && /Articles publiés à relire/.test(txt('#maint-sections')));

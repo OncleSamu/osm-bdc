@@ -206,6 +206,9 @@
     <label class="field">Tags (séparés par des virgules)
       <input type="text" id="f-tags">
     </label>
+    <label class="field">Date de revue (optionnel — rappel de relecture)
+      <input type="date" id="f-date-revue">
+    </label>
     <label class="field">Contenu</label>
     <div id="editor-html">
       <div class="tb" id="be-toolbar">
@@ -641,6 +644,23 @@ function fmtDate(iso) {
   return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
+function fmtDateOnly(isoDate) {
+  if (!isoDate) return '';
+  return new Date(isoDate + 'T00:00:00').toLocaleDateString('fr-FR');
+}
+
+// Pastille de date de revue (indicateur de contenu perime), sur le modele des
+// pastilles d'echeance d'OSM-INCIDENT : rappel explicite pose par l'auteur, distinct
+// de la detection automatique par inactivite du rapport d'entretien (aRevoir).
+function revueBadge(dateRevue) {
+  if (!dateRevue) return '';
+  const jours = Math.ceil((new Date(dateRevue + 'T00:00:00').getTime() - Date.now()) / 86400000);
+  const quand = fmtDateOnly(dateRevue);
+  if (jours < 0) return '<span class="badge revue-depassee" title="Revue prévue le ' + esc(quand) + '">À revoir</span>';
+  if (jours <= 30) return '<span class="badge revue-proche" title="Revue prévue le ' + esc(quand) + '">À revoir bientôt</span>';
+  return '<span class="badge revue-planifiee">Revue prévue le ' + esc(quand) + '</span>';
+}
+
 function fmtSize(size) {
   if (size > 1024 * 1024) return (size / (1024 * 1024)).toFixed(1) + ' Mo';
   return Math.max(1, Math.round(size / 1024)) + ' Ko';
@@ -952,7 +972,8 @@ function articleRow(a) {
     (canWrite() ? ' draggable="true"' : '') + '>' +
     '<div class="title">' + esc(a.titre) +
       '<span class="badge ' + esc(a.statut) + '">' + esc(STATUS_LABELS[a.statut] || a.statut) + '</span>' +
-      (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') + '</div>' +
+      (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') +
+      revueBadge(a.dateRevue) + '</div>' +
     '<div class="meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') +
       ' - modifié le ' + fmtDate(a.updatedAt) + ' par ' + esc(a.updatedBy) + '</div>' +
     ((a.tags || []).length ? '<div>' + a.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
@@ -1051,7 +1072,8 @@ function renderView(article) {
       '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">' +
         '<h1 style="flex:1">' + esc(article.titre) +
           '<span class="badge ' + esc(article.statut) + '">' + esc(STATUS_LABELS[article.statut] || article.statut) + '</span>' +
-          (article.format === 'markdown' ? '<span class="badge format">MD</span>' : '') + '</h1>' +
+          (article.format === 'markdown' ? '<span class="badge format">MD</span>' : '') +
+          revueBadge(article.dateRevue) + '</h1>' +
         '<div>' + actions + '</div>' +
       '</div>' +
       '<div class="breadcrumb">' + breadcrumb(article.categoryId) + '</div>' +
@@ -1203,6 +1225,7 @@ function formSnapshot() {
     document.getElementById('f-statut').value,
     document.getElementById('f-epingle').value,
     document.getElementById('f-tags').value,
+    document.getElementById('f-date-revue').value,
     BlockEditor.getHtml(),
     document.getElementById('f-contenu-md').value
   ]);
@@ -1243,6 +1266,7 @@ function startArticleEdit(article) {
   document.getElementById('f-statut').value = article ? article.statut : 'brouillon';
   document.getElementById('f-epingle').value = article && article.epingle ? '1' : '';
   document.getElementById('f-tags').value = article ? (article.tags || []).join(', ') : '';
+  document.getElementById('f-date-revue').value = article && article.dateRevue ? article.dateRevue : '';
   if (article && article.format === 'markdown') {
     document.getElementById('f-contenu-md').value = article.contenu || '';
     BlockEditor.mount('');
@@ -1260,13 +1284,14 @@ function startArticleEdit(article) {
   if (brouillon && brouillon.snapshot !== formInitial) {
     const quand = new Date(brouillon.at).toLocaleString('fr-FR');
     if (confirm('Un brouillon non enregistré du ' + quand + ' a été trouvé pour cet article. Le restaurer ?')) {
-      const [titre, categorieId, format, statut, epingle, tags, contenuHtml, contenuMd] = JSON.parse(brouillon.snapshot);
+      const [titre, categorieId, format, statut, epingle, tags, dateRevue, contenuHtml, contenuMd] = JSON.parse(brouillon.snapshot);
       document.getElementById('f-titre').value = titre;
       document.getElementById('f-categorie').value = categorieId;
       document.getElementById('f-format').value = format;
       document.getElementById('f-statut').value = statut;
       document.getElementById('f-epingle').value = epingle;
       document.getElementById('f-tags').value = tags;
+      document.getElementById('f-date-revue').value = dateRevue;
       BlockEditor.mount(contenuHtml);
       document.getElementById('f-contenu-md').value = contenuMd;
       syncFormatEditors();
@@ -1289,6 +1314,7 @@ async function saveArticle(silencieux) {
     statut: document.getElementById('f-statut').value,
     epingle: document.getElementById('f-epingle').value === '1',
     tags: document.getElementById('f-tags').value.split(',').map(s => s.trim()).filter(Boolean),
+    dateRevue: document.getElementById('f-date-revue').value || null,
     contenu: format === 'markdown'
       ? document.getElementById('f-contenu-md').value
       : BlockEditor.getHtml()
@@ -3545,6 +3571,9 @@ async function loadMaintenance() {
     { cle: 'liensMorts', titre: 'Liens internes morts', gravite: 'alerte',
       aide: 'Ces articles citent une référence qui n\u2019existe plus ou n\u2019est pas accessible.',
       rendu: () => lignesArticles(d.liensMorts, a => 'cible : ' + a.cibles.join(', ')) },
+    { cle: 'revueDepassee', titre: 'Date de revue dépassée', gravite: 'alerte',
+      aide: 'Rappel de relecture posé explicitement par l’auteur (champ « Date de revue »), désormais dépassé — distinct de la détection par inactivité ci-dessous.',
+      rendu: () => lignesArticles(d.revueDepassee, a => 'revue prévue le ' + fmtDateOnly(a.dateRevue)) },
     { cle: 'aRevoir', titre: 'Articles publiés à relire', gravite: 'attention',
       aide: 'Publiés et non modifiés depuis la période choisie : leur contenu peut être périmé.',
       rendu: () => lignesArticles(d.aRevoir, a => 'modifié le ' + fmtDate(a.updatedAt)) },

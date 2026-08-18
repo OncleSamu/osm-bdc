@@ -441,6 +441,17 @@ print('ok' if any(t['nom']=='exploitation' for t in f['tags']) and f['auteurs'] 
 check "facettes : filtrees par acces" ok "$(curl -s -b $JT $B/api/facets | python3 -c "
 import sys,json;f=json.load(sys.stdin);print('ok' if all(t['nom']!='pssi' for t in f['tags']) else 'ko')")"
 
+# --- Date de revue (rappel de relecture pose par l'auteur) ---------------------------
+REVART=$(A -X POST $B/api/articles -d '{"titre":"Article a revoir","format":"html","statut":"publie","contenu":"<p>x</p>","dateRevue":"2020-01-01"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+FUTART=$(A -X POST $B/api/articles -d '{"titre":"Article revu plus tard","format":"html","statut":"publie","contenu":"<p>x</p>","dateRevue":"2099-01-01"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+check "date de revue conservee telle quelle" 2020-01-01 "$(A $B/api/articles/$REVART | python3 -c "import sys,json;print(json.load(sys.stdin)['dateRevue'])")"
+check "date de revue invalide -> null" ok "$(A -X POST $B/api/articles -d '{"titre":"Date invalide","format":"html","contenu":"x","dateRevue":"pas une date"}' | python3 -c "import sys,json;print('ok' if json.load(sys.stdin)['dateRevue'] is None else 'ko')")"
+check "PUT sans dateRevue : valeur existante conservee" 2020-01-01 "$(A -X PUT $B/api/articles/$REVART -d '{"titre":"Article a revoir","format":"html","statut":"publie","contenu":"<p>x</p>"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['dateRevue'])")"
+check "entretien : revue depassee detectee, echeance lointaine absente" ok "$(A "$B/api/maintenance" | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+rd=d['revueDepassee']
+print('ok' if any(x['id']==$REVART for x in rd) and not any(x['id']==$FUTART for x in rd) else 'ko')")"
+
 # --- Rapport d'entretien ---------------------------------------------------------------
 A -X POST $B/api/articles -d '{"titre":"Article avec lien mort","format":"markdown","statut":"publie","contenu":"Voir [[ART-9999]] pour la suite."}' > /dev/null
 A -X POST $B/api/articles -d '{"titre":"Coquille","format":"markdown","statut":"publie","contenu":"vide"}' > /dev/null

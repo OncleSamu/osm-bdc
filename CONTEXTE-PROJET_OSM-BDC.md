@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.11.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.12.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -91,7 +91,16 @@
 > liste. Action d'écriture (`draggable` posé uniquement si `canWrite()`), catégorie
 > cible mise à jour par un appel `PUT` minimal construit à partir de l'article déjà
 > chargé côté client, sans passer par le formulaire d'édition. Voir « Navigation »
-> plus bas pour le détail.
+> plus bas pour le détail. **v8.12 date de revue par article** : dernier point de la
+> liste « Confort restant » (§7 point 8), désormais soldée. Champ optionnel
+> `dateRevue` (`YYYY-MM-DD`), posé par l'auteur — sur le modèle des pastilles
+> d'échéance d'OSM-INCIDENT, mais en bien plus simple : un seul indicateur passif par
+> article, pas de moteur de délais réglementaires ni de notification active (cloche,
+> son). Distinct du `aRevoir` déjà existant dans le rapport d'entretien (qui détecte
+> l'inactivité par `updatedAt`, sans intention déclarée) : une nouvelle section
+> « Date de revue dépassée » s'y ajoute, sans toucher à l'existant. Pastille colorée
+> (dépassée / à revoir sous 30 jours / planifiée) sur la ligne de liste et la fiche
+> article. Voir « Rapport d'entretien » plus bas pour le détail.
 
 ## 1. Position dans la suite et conformité
 
@@ -315,6 +324,37 @@ sans tag, images jointes jamais insérées dans le contenu, catégories vides. L
 présente ces points en sections colorées par gravité, avec un compteur global ; chaque
 ligne ouvre le contenu concerné. Inspiré des rapports d'entretien de DokuWiki : c'est
 ce qui empêche une base de se dégrader silencieusement.
+
+**v8.12 — date de revue par article.** Champ optionnel `dateRevue` (`YYYY-MM-DD`,
+validé par expression régulière côté serveur, `null` sinon — `applyArticleFields()`),
+posé par l'auteur dans le formulaire d'édition (`<input type="date">`), pour un rappel
+de relecture **explicite**, à la différence du `aRevoir` déjà existant ci-dessus qui
+détecte l'inactivité par `updatedAt` sans intention déclarée d'aucune sorte. Sur le
+modèle des pastilles d'échéance d'OSM-INCIDENT, mais volontairement plus simple : un
+seul indicateur passif par article (pas de moteur de délais multiples, pas de
+notification active — cloche, bip sonore — OSM-BDC n'a pas ce genre de mécanisme et
+n'en avait pas besoin ici, un badge visible suffit à l'usage demandé).
+
+Nouvelle section « Date de revue dépassée » dans `/api/maintenance` (`revueDepassee`,
+gravité `alerte` comme les liens morts — un rappel explicite désormais dépassé est
+plus actionnable que la détection générique par inactivité), sans toucher aux
+sections existantes. Pastille colorée (`revueBadge()`, `public/index.html`) sur la
+ligne de liste et le titre de la fiche article : rouge si la date est dépassée,
+orange si elle est dans les 30 prochains jours, grise/neutre sinon (juste
+informative). `formSnapshot()`/l'autosauvegarde du brouillon (v8.9) et le
+glisser-déposer entre catégories (v8.11, `moveArticleToCategory()`) ont été relus :
+le premier inclut désormais le champ dans son empreinte de modifications non
+enregistrées, le second n'a pas besoin d'y toucher — omettre `dateRevue` d'un `PUT`
+laisse la valeur existante intacte (même garde `if (body.dateRevue !== undefined)`
+que pour `categoryId`), donc rien à changer côté déplacement entre catégories.
+
+Vérifié en navigateur (pastille dépassée affichée en liste et en fiche, section
+dédiée du rapport d'entretien peuplée et son lien ouvrant le bon article) et par
+5 nouveaux cas dans `tests/test-api.sh` (persistance, rejet d'une date malformée,
+préservation par un `PUT` qui omet le champ, détection dans le rapport d'entretien
+avec une échéance lointaine bien exclue). Un cas existant du front (nombre exact de
+sections du rapport) mis à jour en conséquence. Suites revérifiées : conventions
+(143/143), API (135/135), front (118/118).
 
 ### Recherche plein texte (v4)
 `GET /api/search?q=` parcourt titre, référence, tags et **contenu textuel**
@@ -1448,9 +1488,8 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
    les CONTEXTE-PROJET des autres outils). L'étape d'après — API de lecture à jeton
    pour afficher des procédures liées depuis OSM-INCIDENT ou OSM-GRC — se décidera
    à ce moment-là ; ne rien implémenter d'ici là.
-8. Confort restant : date de revue par article (indicateur de contenu périmé, sur le
-   modèle des pastilles d'échéance d'OSM-INCIDENT) — dernier point non traité de
-   cette liste.
+8. **Confort restant : liste soldée** (v8.12 — date de revue par article, dernier
+   point restant). Historique de la liste, pour mémoire :
    **Faits depuis la rédaction de cette liste** : page des tags (v8.4, `browseTag()`
    via la recherche avancée) ; remplacement de `document.execCommand` pour le format
    HTML (v8.5, éditeur par blocs — reste vrai pour OSM-GRC, à vérifier séparément) ;
@@ -1459,7 +1498,9 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
    était déjà fait depuis la v6, la formulation d'origine de ce point était ambiguë
    sur ce qui restait réellement à faire) ; glisser-déposer des articles entre
    catégories (v8.11, différent du glisser-déposer entre blocs d'un même article,
-   fait en v8.5).
+   fait en v8.5) ; date de revue par article (v8.12, indicateur de contenu périmé
+   posé explicitement par l'auteur, sur le modèle simplifié des pastilles
+   d'échéance d'OSM-INCIDENT).
 
 ---
 

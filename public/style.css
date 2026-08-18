@@ -98,6 +98,9 @@ main { padding: 20px; }
 .badge.archive { background: var(--orange); }
 .badge.role { background: var(--primary-color); }
 .badge.format { background: var(--gray); border: 1px solid var(--border); }
+.badge.revue-depassee { background: var(--red); }
+.badge.revue-proche { background: var(--orange); }
+.badge.revue-planifiee { background: var(--gray); border: 1px solid var(--border); }
 
 .lock-mark { color: var(--orange); font-size: 0.72rem; font-weight: 600; }
 

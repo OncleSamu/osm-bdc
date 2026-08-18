@@ -1226,6 +1226,13 @@ function applyArticleFields(req, article, body, isNew) {
     if (cid === null || canSeeCategory(req.session.user, cid)) article.categoryId = cid;
   }
   if (isNew && article.categoryId === undefined) article.categoryId = null;
+  // Date de revue [optionnel] : rappel pose par l'auteur, distinct de la detection
+  // automatique par inactivite (aRevoir de /api/maintenance, fondee sur updatedAt).
+  if (body.dateRevue !== undefined) {
+    const dr = String(body.dateRevue || '').trim();
+    article.dateRevue = /^\d{4}-\d{2}-\d{2}$/.test(dr) ? dr : null;
+  }
+  if (isNew && article.dateRevue === undefined) article.dateRevue = null;
 }
 
 app.post('/api/articles', requireWrite, (req, res) => {
@@ -1802,7 +1809,8 @@ app.get('/api/maintenance', requireWrite, (req, res) => {
   const documents = state.documents.filter(d => !d.deleted && canSeeCategory(user, d.categoryId));
   const refsExistantes = new Set(articles.map(a => a.ref));
   const fiche = (a) => ({ id: a.id, ref: a.ref, titre: a.titre, categoryId: a.categoryId,
-                          statut: a.statut, updatedAt: a.updatedAt, updatedBy: a.updatedBy });
+                          statut: a.statut, updatedAt: a.updatedAt, updatedBy: a.updatedBy,
+                          dateRevue: a.dateRevue || null });
 
   // liens internes pointant vers une reference inexistante ou inaccessible
   const liensMorts = [];
@@ -1835,6 +1843,9 @@ app.get('/api/maintenance', requireWrite, (req, res) => {
     jours,
     totaux: { articles: articles.length, documents: documents.length },
     liensMorts,
+    // Date de revue explicite (posee par l'auteur) depassee - distinct de "aRevoir"
+    // plus bas, qui detecte l'inactivite par updatedAt, sans intention declaree.
+    revueDepassee: articles.filter(a => a.dateRevue && new Date(a.dateRevue).getTime() < Date.now()).map(fiche),
     orphelins: articles.filter(a => a.statut === 'publie' && !a.epingle && !cites.has(a.ref)).map(fiche),
     aRevoir: articles.filter(a => a.statut === 'publie' && new Date(a.updatedAt).getTime() < seuilRevue).map(fiche),
     brouillonsAnciens: articles.filter(a => a.statut === 'brouillon' &&
