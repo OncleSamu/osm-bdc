@@ -207,11 +207,77 @@
     </label>
     <label class="field">Contenu</label>
     <div id="editor-html">
+      <div class="tb" id="be-toolbar">
+        <div class="tb-group">
+          <select class="tb-select" id="be-type" title="Type de bloc">
+            <option value="paragraphe">Texte</option>
+            <option value="titre1">Titre 1</option>
+            <option value="titre2">Titre 2</option>
+            <option value="titre3">Titre 3</option>
+            <option value="liste-puce">Liste à puces</option>
+            <option value="liste-num">Liste numérotée</option>
+            <option value="citation">Citation</option>
+            <option value="code">Bloc de code</option>
+            <option value="encadre-info">Encadré d’information</option>
+            <option value="encadre-avertissement">Encadré d’avertissement</option>
+          </select>
+        </div>
+        <span class="tb-sep"></span>
+        <div class="tb-group">
+          <button type="button" class="tb-btn" id="be-bold" title="Gras"><b>G</b></button>
+          <button type="button" class="tb-btn" id="be-italic" title="Italique"><i>I</i></button>
+          <button type="button" class="tb-btn" id="be-underline" title="Souligné"><u>S</u></button>
+          <button type="button" class="tb-btn" id="be-code" title="Code en ligne">Code</button>
+          <button type="button" class="tb-btn" id="be-link" title="Lien">Lien</button>
+          <button type="button" class="tb-btn" id="be-clear" title="Effacer la mise en forme">Effacer</button>
+        </div>
+        <span class="tb-sep"></span>
+        <div class="tb-group">
+          <select class="tb-select" id="be-font" title="Police">
+            <option value="">Police</option>
+            <option value="Arial, Helvetica, sans-serif">Arial</option>
+            <option value="Georgia, 'Times New Roman', serif">Georgia</option>
+            <option value="'Times New Roman', Times, serif">Times New Roman</option>
+            <option value="'Courier New', Courier, monospace">Courier New</option>
+            <option value="Verdana, Geneva, sans-serif">Verdana</option>
+            <option value="'Trebuchet MS', sans-serif">Trebuchet MS</option>
+          </select>
+          <select class="tb-select" id="be-size" title="Taille">
+            <option value="">Taille</option>
+            <option value="8pt">8</option>
+            <option value="9pt">9</option>
+            <option value="10pt">10</option>
+            <option value="11pt">11</option>
+            <option value="12pt">12</option>
+            <option value="14pt">14</option>
+            <option value="16pt">16</option>
+            <option value="18pt">18</option>
+            <option value="20pt">20</option>
+            <option value="24pt">24</option>
+            <option value="28pt">28</option>
+            <option value="32pt">32</option>
+            <option value="36pt">36</option>
+            <option value="48pt">48</option>
+          </select>
+        </div>
+        <span class="tb-sep"></span>
+        <div class="tb-group">
+          <input type="color" class="tb-color" id="be-color" title="Couleur du texte" value="#f8fafc">
+          <input type="color" class="tb-color" id="be-highlight" title="Couleur de surlignage" value="#3b82f6">
+        </div>
+        <span class="tb-sep"></span>
+        <div class="tb-group">
+          <button type="button" class="tb-btn" id="be-insert-image" title="Insérer une image">Image</button>
+          <button type="button" class="tb-btn" id="be-insert-table" title="Insérer un tableau">Tableau</button>
+          <button type="button" class="tb-btn" id="be-insert-sep" title="Insérer un séparateur">Séparateur</button>
+        </div>
+      </div>
       <div class="be-hint muted">
-        Tapez <code>/</code> en début de bloc pour insérer un paragraphe, un titre, une
-        liste, une image, un tableau, un encadré, une citation ou du code. Glissez la
-        poignée <span class="be-handle-sample">⠿</span> pour réordonner. Entrée pour
-        enchaîner, Retour arrière en début de bloc pour fusionner avec le précédent.
+        Utilisez la barre d’outils ci-dessus pour changer le type de bloc ou insérer
+        une image/un tableau/un séparateur — ou tapez <code>/</code> en début de bloc
+        (raccourci). Glissez la poignée <span class="be-handle-sample">⠿</span> pour
+        réordonner. Entrée pour enchaîner, Retour arrière en début de bloc pour
+        fusionner avec le précédent.
       </div>
       <div class="block-list" id="f-contenu"></div>
       <button type="button" class="btn secondary small be-add-end" id="btn-be-add-end">+ Ajouter un bloc</button>
@@ -1701,6 +1767,17 @@ function applySlashChoice(b, type) {
 
 // --- Mini-barre de mise en forme en ligne (remplace document.execCommand) ---------
 let inlineBar = null, inlineBarTimer = null;
+// Barre d'outils permanente (#be-toolbar) : les <select>/<input type=color> ne
+// peuvent pas garder le focus dans le bloc (contrairement aux boutons, geres par
+// mousedown+preventDefault comme le reste de l'editeur) — on retient donc le dernier
+// bloc et la derniere selection de texte pour pouvoir agir apres coup, une fois le
+// focus revenu du controle natif.
+let lastFocusedBlockId = null;
+let lastSelectionRange = null;
+function resolveTargetBlock(preferredId) {
+  const b = preferredId && blocks.find(x => x.id === preferredId);
+  return b || blocks[blocks.length - 1];
+}
 function closeInlineBar() { if (inlineBar) { inlineBar.remove(); inlineBar = null; } }
 
 function ancestorMark(range, tag) {
@@ -1743,6 +1820,36 @@ function makeLink() {
   closeInlineBar();
 }
 
+// Police/taille/couleurs (barre permanente) : meme patron que toggleMark, mais sur
+// une selection qui peut avoir ete perdue par le passage du focus vers un <select>
+// ou un <input type=color> — restauree depuis lastSelectionRange avant d'agir.
+function applyInlineStyle(cssProp, value) {
+  if (!lastSelectionRange) return;
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(lastSelectionRange.cloneRange());
+  if (sel.isCollapsed) return;
+  const range = sel.getRangeAt(0);
+  const wrapper = document.createElement('span');
+  wrapper.style[cssProp] = value;
+  try { range.surroundContents(wrapper); }
+  catch (e) { const frag = range.extractContents(); wrapper.appendChild(frag); range.insertNode(wrapper); }
+  closeInlineBar();
+}
+
+function clearFormatting() {
+  if (!lastSelectionRange) return;
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(lastSelectionRange.cloneRange());
+  if (sel.isCollapsed) return;
+  const range = sel.getRangeAt(0);
+  const texte = range.toString();
+  range.deleteContents();
+  range.insertNode(document.createTextNode(texte));
+  closeInlineBar();
+}
+
 function showInlineBar(rect) {
   closeInlineBar();
   inlineBar = document.createElement('div');
@@ -1774,11 +1881,18 @@ function maybeShowInlineBar() {
   if (contenu.closest('.block').dataset.type === 'code') { closeInlineBar(); return; }
   const rect = range.getBoundingClientRect();
   if (!rect || (!rect.width && !rect.height)) { closeInlineBar(); return; }
+  // Selection valide, dans un bloc de texte : retenue pour la barre permanente
+  // (police/taille/couleurs), utilisable meme apres que le focus l'ait quittee.
+  lastSelectionRange = range.cloneRange();
   showInlineBar(rect);
 }
 document.addEventListener('selectionchange', () => {
   clearTimeout(inlineBarTimer);
   inlineBarTimer = setTimeout(maybeShowInlineBar, 60);
+});
+document.getElementById('f-contenu').addEventListener('focusin', (e) => {
+  const bloc = e.target.closest ? e.target.closest('.block') : null;
+  if (bloc) lastFocusedBlockId = bloc.dataset.id;
 });
 
 // --- Glisser-deposer (reordonnancement) --------------------------------------------
@@ -1946,6 +2060,46 @@ document.getElementById('btn-be-add-end').addEventListener('click', () => {
   renderBlockList();
   focusBlockStart(nb.id);
 });
+
+// --- Barre d'outils permanente de l'editeur HTML (#be-toolbar) ----------------
+// Boutons simples : mousedown + preventDefault, comme le menu / et la mini-barre
+// flottante, pour que le focus ne quitte jamais le bloc en cours d'edition.
+document.getElementById('be-bold').addEventListener('mousedown', (e) => { e.preventDefault(); toggleMark('strong'); });
+document.getElementById('be-italic').addEventListener('mousedown', (e) => { e.preventDefault(); toggleMark('em'); });
+document.getElementById('be-underline').addEventListener('mousedown', (e) => { e.preventDefault(); toggleMark('u'); });
+document.getElementById('be-code').addEventListener('mousedown', (e) => { e.preventDefault(); toggleMark('code'); });
+document.getElementById('be-link').addEventListener('mousedown', (e) => { e.preventDefault(); makeLink(); });
+document.getElementById('be-clear').addEventListener('mousedown', (e) => { e.preventDefault(); clearFormatting(); });
+document.getElementById('be-insert-image').addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  applySlashChoice(resolveTargetBlock(currentFocusedBlockId()), 'image');
+});
+document.getElementById('be-insert-table').addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  applySlashChoice(resolveTargetBlock(currentFocusedBlockId()), 'tableau');
+});
+document.getElementById('be-insert-sep').addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  applySlashChoice(resolveTargetBlock(currentFocusedBlockId()), 'separateur');
+});
+
+// <select>/<input type=color> : le focus quitte forcement le bloc pour ces controles
+// natifs (impossible d'y faire preventDefault sur mousedown sans casser leur propre
+// ouverture) — on agit au 'change', en s'appuyant sur lastFocusedBlockId /
+// lastSelectionRange retenus plus haut.
+document.getElementById('be-type').addEventListener('change', function () {
+  applySlashChoice(resolveTargetBlock(lastFocusedBlockId), this.value);
+});
+document.getElementById('be-font').addEventListener('change', function () {
+  if (this.value) applyInlineStyle('fontFamily', this.value);
+  this.value = '';
+});
+document.getElementById('be-size').addEventListener('change', function () {
+  if (this.value) applyInlineStyle('fontSize', this.value);
+  this.value = '';
+});
+document.getElementById('be-color').addEventListener('change', function () { applyInlineStyle('color', this.value); });
+document.getElementById('be-highlight').addEventListener('change', function () { applyInlineStyle('backgroundColor', this.value); });
 
 // --- Import Markdown ----------------------------------------------------------
 document.getElementById('md-files').addEventListener('change', async (e) => {

@@ -539,6 +539,29 @@ mark {
 .tb-btn:active { background: var(--primary-color); color: #fff; }
 .tb-btn.tb-danger:hover { border-color: var(--red); color: var(--red); }
 
+/* Barre permanente de l'editeur par blocs (#be-toolbar) : selects et pastilles de
+   couleur alignes sur la hauteur des .tb-btn */
+.tb-select {
+  height: 28px;
+  padding: 0 5px;
+  background: transparent;
+  color: var(--text-color);
+  border: 1px solid transparent;
+  border-radius: 5px;
+  font-size: 0.78rem;
+  font-family: inherit;
+  cursor: pointer;
+}
+.tb-select:hover { background: var(--card-bg); border-color: var(--border); }
+.tb-color {
+  width: 28px;
+  height: 28px;
+  padding: 2px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
 
 /* La zone de saisie Markdown prolonge sa barre d'outils */
 #editor-md .md-split textarea { border-radius: 0 0 6px 6px; }

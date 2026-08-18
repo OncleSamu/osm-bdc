@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.7.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.8.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -54,7 +54,16 @@
 > (`OIDC_ISSUER` non défini), aucun changement de comportement tant qu'il ne l'est pas.
 > Le rôle ne voyage jamais dans le jeton, résolu localement exactement comme avant ce
 > chantier ; voir la section dédiée plus bas pour le détail, les décisions et un vrai
-> effet de bord trouvé côté OSM-ANNUAIRE en écrivant le flux.
+> effet de bord trouvé côté OSM-ANNUAIRE en écrivant le flux. **v8.8 barre d'outils
+> permanente de l'éditeur par blocs** : le changement de type de bloc n'exige plus de
+> taper `/` (devient un raccourci optionnel), et la typographie riche
+> (police/taille/couleur de texte/surlignage/effacer la mise en forme), retirée
+> délibérément à la v8.5 en abandonnant `document.execCommand`, est réintroduite sans
+> jamais y revenir — même API Selection/Range que la mini-barre flottante existante.
+> Aucun changement serveur (`sanitizeHtml()`/`ALLOWED_STYLES` couvraient déjà ces
+> styles). Vérifié en navigateur (voir la section « Éditeur par blocs » plus bas) :
+> tous les nouveaux contrôles fonctionnent, `/` reste opérationnel sans régression,
+> mise en forme confirmée persistée après enregistrement et rechargement.
 
 ## 1. Position dans la suite et conformité
 
@@ -432,12 +441,15 @@ cause l'architecture :
   flottante apparaissant à la sélection, reconstruits à la main via l'API Selection/
   Range (`toggleMark()` : enveloppe ou désenveloppe la sélection dans la balise
   correspondante, fusion des balises adjacentes non traitée en v1).
-- **Différé, non implémenté** : couleurs de texte/surlignage, police/taille,
-  indentation libre, alignement, annuler/rétablir personnalisé (repli sur l'annulation
-  native du navigateur, disponible **par bloc** puisque chaque bloc est sa propre
-  petite zone `contenteditable` — moins puissant que l'ancien Ctrl+Z document entier,
-  limite assumée). Changer le type d'un bloc déjà rempli n'est pas possible directement
-  (il faut le vider puis retaper `/`) : pas de menu de conversion a posteriori en v1.
+- **Différé, non implémenté** : couleurs de texte/surlignage, police/taille
+  **(réintroduites en v8.8, voir plus bas — barre d'outils permanente)**, indentation
+  libre, alignement, annuler/rétablir personnalisé (repli sur l'annulation native du
+  navigateur, disponible **par bloc** puisque chaque bloc est sa propre petite zone
+  `contenteditable` — moins puissant que l'ancien Ctrl+Z document entier, limite
+  assumée). Changer le type d'un bloc déjà rempli n'est pas possible directement (il
+  faut le vider puis retaper `/`) : pas de menu de conversion a posteriori en v1,
+  **toujours vrai en v8.8** malgré le nouveau sélecteur de type dans la barre d'outils
+  (même fonction `applySlashChoice()`, même comportement).
 - **Mise en forme dans les cellules de tableau** : les cellules sont directement
   `contenteditable`, pas des blocs — texte brut, pas de mini-barre flottante dedans
   (elle ne se déclenche que dans `.block-content`). Écart mineur non documenté au
@@ -490,6 +502,71 @@ cause l'architecture :
 - **Chantier 3, donc le plan de refonte visuelle d'OSM-BDC, est maintenant soldé sur
   son périmètre v1** — reste ouvert : vérification visuelle des trois chantiers,
   fonctionnalités différées ci-dessus si le besoin se confirme.
+
+**v8.8 — barre d'outils permanente, typographie riche réintroduite sans
+`document.execCommand`.** Répond à deux demandes du propriétaire : ne plus imposer `/`
+pour changer le type de bloc, et retrouver la richesse typographique de l'ancienne
+barre (polices, tailles, couleur de texte, surlignage) — deux des points explicitement
+« différés » à la v8.5 ci-dessus (voir la liste plus haut). **Décision d'architecture
+actée avant tout code** : deux options ont été présentées au propriétaire (repartir sur
+un éditeur classique à une seule zone, ou garder les blocs et leur ajouter une barre
+permanente) ; après lui avoir signalé que la première réintroduirait, sans
+`execCommand`, tout ce que l'isolement par bloc gère aujourd'hui par construction
+(Entrée qui coupe un bloc, Retour arrière qui fusionne), il a confirmé garder
+l'architecture par blocs.
+
+Barre `.tb`/`.tb-group`/`.tb-btn`/`.tb-sep` (mêmes classes que la barre Markdown
+existante, `#md-toolbar`) insérée au-dessus de la liste de blocs :
+- **Type de bloc** — `<select>` listant `TEXT_TYPES`, appelle `applySlashChoice()`
+  **inchangée** (même fonction que le menu `/`) : la limite déjà actée à la v8.5 reste
+  vraie, changer le type d'un bloc déjà rempli vide toujours son contenu (pas de
+  conversion a posteriori) — la barre ne fait que dispenser de taper `/`, elle ne
+  change pas ce comportement.
+- **Gras/Italique/Souligné/Code/Lien/Effacer** — les cinq premiers appellent
+  `toggleMark()`/`makeLink()` **inchangées** (les mêmes que la mini-barre flottante,
+  conservée telle quelle en plus). Effacer la mise en forme est nouveau
+  (`clearFormatting()`) : remplace la sélection par un nœud texte brut, retire tout
+  marquage sans dépliage DOM plus fin.
+- **Police/Taille/Couleur/Surlignage** — nouveaux, via `applyInlineStyle(cssProp,
+  value)`, même patron que `toggleMark()` (`Range.surroundContents`, repli
+  `extractContents`+`insertNode`). Polices système uniquement (Arial, Georgia, Times
+  New Roman, Courier New, Verdana, Trebuchet MS — aucune ressource externe, S19),
+  tailles en `pt`. **Aucun changement serveur** : `ALLOWED_STYLES`
+  (`lib/common/sanitize.js`) autorisait déjà `color`/`background-color`/`font-size`/
+  `font-family` dans l'attribut `style`, hérité de l'ancienne barre pré-v8.5 et jamais
+  retiré.
+- **Image/Tableau/Séparateur** — appellent `applySlashChoice()`/`pickAndInsertImage()`
+  **inchangées**, mêmes fonctions que le menu `/`.
+
+**Piège technique** : `currentFocusedBlockId()` lit `document.activeElement`, qui
+quitte le bloc dès qu'un contrôle de la barre reçoit le focus. Les boutons simples
+utilisent `mousedown`+`preventDefault()` (même pattern que le menu `/` et la mini-barre
+flottante) pour ne jamais laisser le focus quitter le bloc — sans changement de
+comportement par rapport à l'existant. Les `<select>`/`<input type=color>` ne
+peuvent **pas** faire ça sans empêcher leur propre ouverture : deux variables de suivi
+ajoutées (`lastFocusedBlockId`, mis à jour par un `focusin` sur `#f-contenu` ;
+`lastSelectionRange`, mis à jour dans `maybeShowInlineBar()` — chemin déjà emprunté à
+chaque changement de sélection valide) permettent d'agir après coup, une fois le focus
+revenu du contrôle natif.
+
+**Différé, toujours pas implémenté** (inchangé depuis la v8.5) : indentation libre,
+alignement, annuler/rétablir personnalisé, conversion de type sans perte de contenu,
+mise en forme dans les cellules de tableau (toujours du texte brut).
+
+**Vérifié en navigateur le 18/08/2026** (conteneur Docker reconstruit) : sélecteur de
+type de bloc fonctionnel sans taper `/`, `/` toujours opérationnel en parallèle (non-
+régression confirmée avec `/citation`), gras appliqué et visible depuis le nouveau
+bouton, **Effacer la mise en forme** confirmé retirer correctement le marquage sur une
+vraie sélection utilisateur (un premier test avec une sélection construite par script
+donnait un faux négatif — `Range.selectNodeContents()` sur l'élément produit des bornes
+différentes d'une sélection réelle par double-clic, à ne pas reproduire pour ce genre de
+vérification), police et couleur appliqués et confirmés dans le DOM
+(`span[style]`), Tableau et Séparateur insérés depuis la barre, article enregistré puis
+rechargé avec une couleur de texte appliquée : confirmée présente dans la réponse de
+`GET /api/articles/:id` après passage par `sanitizeHtml()`.
+
+Suites revérifiées sans modification : conventions (143/143, 1 avertissement
+préexistant sans lien), API (124/124), front (118/118).
 
 ### Images dans les articles (v5)
 Une image est une **pièce jointe de l'article** insérée dans le contenu par une balise
