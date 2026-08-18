@@ -27,6 +27,7 @@ const { buildSanitizer } = require('./lib/common/sanitize');
 const { buildBackupManager } = require('./lib/common/backup');
 const { exportHeaders } = require('./lib/common/exchange');
 const { buildSsoResolver } = require('./lib/common/sso');
+const { buildOidcClient } = require('./lib/common/oidc');
 
 const PORT = parseInt(process.env.PORT || '3005', 10);
 const DATA_DIR = path.resolve(process.env.OSM_DATA_DIR || path.join(__dirname, 'data'));
@@ -43,6 +44,21 @@ const SECURE_COOKIE = process.env.COOKIE_SECURE === '1' || TRUST_PROXY;
 const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN || '';
 const SSO_SESSIONS_DIR = process.env.OSM_SESSIONS_DIR
   ? path.resolve(process.env.OSM_SESSIONS_DIR)
+  : null;
+
+// Chantier 4 option C (OIDC, PLAN-SOCLE-SUITE-OSM.md) : desactive par defaut,
+// comme COOKIE_DOMAIN ci-dessus. OSM-BDC est le seul outil pilote de ce
+// chantier ; OIDC_ISSUER absent => authentification locale par mot de passe
+// contre l'annuaire, inchangee. OIDC_ISSUER defini => OSM-ANNUAIRE devient le
+// seul point de verification du mot de passe ; OSM-BDC continue de resoudre
+// SON PROPRE role localement (utilisateurAnnuaire ci-dessous, inchange) —
+// l'id_token ne porte jamais de role, voir lib/common/oidc.js.
+const OIDC_ISSUER = process.env.OIDC_ISSUER || '';
+const OIDC_CLIENT_ID = process.env.OIDC_CLIENT_ID || 'osm-bdc';
+const OIDC_REDIRECT_URI = process.env.OIDC_REDIRECT_URI
+  || ('http://localhost:' + PORT + '/oidc/callback');
+const oidcClient = OIDC_ISSUER
+  ? buildOidcClient({ issuer: OIDC_ISSUER, clientId: OIDC_CLIENT_ID, redirectUri: OIDC_REDIRECT_URI })
   : null;
 
 const FILES = {
@@ -630,7 +646,10 @@ function requireAuth(req, res, next) {
   if ((req.originalUrl || req.path).startsWith('/api/')) {
     return res.status(401).json({ error: 'Non authentifié' });
   }
-  return res.redirect('/login.html');
+  // Chantier 4 option C : quand OIDC est actif, le point d'entree non
+  // authentifie est /oidc/login (demarre le round-trip vers OSM-ANNUAIRE),
+  // pas le formulaire de mot de passe local, retire dans ce mode.
+  return res.redirect(oidcClient ? '/oidc/login' : '/login.html');
 }
 
 function requireRole(...roles) {
@@ -655,6 +674,11 @@ app.use(express.static(path.join(__dirname, 'public'), { index: false }));
 // --- Authentification -------------------------------------------------------
 
 app.post('/login', (req, res) => {
+  // Chantier 4 option C : un seul mecanisme d'authentification actif a la
+  // fois. OIDC actif => authentification locale par mot de passe retiree,
+  // meme forme de reponse que les autres routes retirees par un chantier
+  // anterieur (creation de compte locale, chantier 4 option A).
+  if (oidcClient) return res.status(404).json({ error: 'Authentification locale désactivée (OIDC actif).' });
   const ip = clientIp(req);
   if (loginLimiter.isLocked(ip)) {
     return res.status(429).json({ error: 'Trop de tentatives. Compte verrouillé 15 minutes.' });
@@ -681,6 +705,53 @@ app.post('/login', (req, res) => {
     res.json({ ok: true });
   });
 });
+
+// --- OIDC (chantier 4 option C, actif seulement si OIDC_ISSUER est defini) ----
+// Le role reste resolu ICI, localement, comme pour le mot de passe local ci-dessus
+// (meme utilisateurAnnuaire()) : OIDC ne remplace que la verification du mot de
+// passe, jamais la resolution des droits (voir lib/common/oidc.js et common/sso.js
+// pour la meme regle appliquee au cookie de session partage).
+if (oidcClient) {
+  app.get('/oidc/login', async (req, res) => {
+    try {
+      const { verifier, challenge } = oidcClient.newPkce();
+      const state = crypto.randomBytes(16).toString('hex');
+      const nonce = crypto.randomBytes(16).toString('hex');
+      req.session.oidcPending = { state, nonce, verifier };
+      const url = await oidcClient.buildAuthorizeUrl({ state, nonce, codeChallenge: challenge });
+      res.redirect(url);
+    } catch (e) {
+      res.status(502).send('Fournisseur OIDC injoignable.');
+    }
+  });
+
+  app.get('/oidc/callback', async (req, res) => {
+    const pending = req.session.oidcPending;
+    delete req.session.oidcPending;
+    const { code, state, error } = req.query || {};
+    if (error) return res.status(401).send('Connexion refusée par le fournisseur OIDC.');
+    if (!pending || !code || !state || state !== pending.state) {
+      return res.status(400).send('Requête de connexion invalide ou expirée.');
+    }
+    try {
+      const idToken = await oidcClient.exchangeCode({ code: String(code), codeVerifier: pending.verifier });
+      const claims = await oidcClient.verifyIdToken(idToken, pending.nonce);
+      const user = utilisateurAnnuaire(String(claims.preferred_username || claims.sub || ''));
+      if (!user) return res.status(403).send('Ce compte n’a pas d’accès à OSM-BDC.');
+      req.session.regenerate((err) => {
+        if (err) return res.status(500).send('Erreur de session.');
+        req.session.user = { username: user.username, displayName: user.displayName, role: user.role };
+        req.session.identity = { username: user.username };
+        req.session.rolesByTool = { 'osm-bdc': req.session.user };
+        req.session.defaultPassword = false; // non pertinent : le mot de passe n'est plus verifie ici
+        csrfTokenFor(req.session);
+        res.redirect('/');
+      });
+    } catch (e) {
+      res.status(401).send('Connexion refusée : ' + e.message);
+    }
+  });
+}
 
 app.get('/logout', (req, res) => {
   // Chantier 4 option B : en mode SSO, ne deconnecter que cet outil (efface

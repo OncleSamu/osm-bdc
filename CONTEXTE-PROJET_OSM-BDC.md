@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.6.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.7.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -47,9 +47,14 @@
 > l'outil ni du code) — **un vrai bogue trouvé et corrigé**, absent des tests jsdom :
 > le texte tapé dans un bloc pouvait être effacé par le rendu déclenché par un
 > **autre** bloc (`b.content` non synchronisé à chaque frappe), voir la section
-> « Éditeur par blocs » pour le détail ; test de non-régression ajouté.
-
----
+> « Éditeur par blocs » pour le détail ; test de non-régression ajouté ; **v8.7
+> chantier 4 option C (OIDC, PLAN-SOCLE-SUITE-OSM.md), OSM-BDC pilote** : OSM-ANNUAIRE
+> devient fournisseur OIDC (comptes/rôles/mots de passe qu'il détenait déjà, pas de
+> huitième service), OSM-BDC en est le premier client — désactivé par défaut
+> (`OIDC_ISSUER` non défini), aucun changement de comportement tant qu'il ne l'est pas.
+> Le rôle ne voyage jamais dans le jeton, résolu localement exactement comme avant ce
+> chantier ; voir la section dédiée plus bas pour le détail, les décisions et un vrai
+> effet de bord trouvé côté OSM-ANNUAIRE en écrivant le flux.
 
 ## 1. Position dans la suite et conformité
 
@@ -76,7 +81,7 @@ S19 (fichiers déposés et contenu utilisateur).
 
 | Sujet | Écart | Motif |
 |---|---|---|
-| S17 anti-SSRF | non applicable | l'outil ne fait aucun appel sortant, par construction |
+| S17 anti-SSRF | non applicable **hors OIDC actif** | l'outil ne fait aucun appel sortant par construction — écart depuis la v8.7 (chantier 4 option C) **seulement si `OIDC_ISSUER` est défini** : `common/oidc.js` appelle alors l'émetteur (`OIDC_ISSUER`, une variable d'environnement fixée par l'exploitant, jamais une entrée utilisateur) pour la découverte, le JWKS et l'échange de code — cible fixe et de confiance, pas une surface SSRF exploitable par un tiers |
 | S8 garde-fous admin | non applicable localement | gestion des comptes centralisée dans OSM-ANNUAIRE depuis le chantier 4 option A (v8) ; le garde-fou du dernier administrateur y est appliqué, plus ici |
 | Sauvegardes automatiques | ne contiennent pas les fichiers binaires | contournement documenté : la sauvegarde de référence est l'archive du dossier `data` complet (voir README) |
 
@@ -711,11 +716,58 @@ Ne sont détaillées ici que les mises en œuvre **spécifiques à OSM-BDC**.
 Gestion des comptes (création, mot de passe, rôle, désactivation) : dans OSM-ANNUAIRE,
 plus ici (chantier 4 option A, v8).
 
+### Authentification déléguée à OSM-ANNUAIRE par OIDC (v8.7, chantier 4 option C, pilote)
+OSM-BDC est le premier (et pour l'instant seul) client OIDC de la suite — implémentation
+de référence, comme pour les chantiers 1 et 4 option B avant lui. Décision d'architecture
+actée avec le propriétaire avant tout code : OSM-ANNUAIRE devient lui-même le fournisseur
+OIDC plutôt que d'ouvrir un huitième service « OSM-AUTH » (voir
+`CONTEXTE-PROJET_OSM-ANNUAIRE.md` §7 point 5 et `PLAN-SOCLE-SUITE-OSM.md`, chantier 4).
+
+- **Désactivé par défaut** : `OIDC_ISSUER` (+ `OIDC_CLIENT_ID`, `OIDC_REDIRECT_URI`) non
+  définis ⇒ aucun changement de comportement, authentification locale par mot de passe
+  contre l'annuaire comme depuis le chantier 4 option A. Même principe que
+  `COOKIE_DOMAIN` pour le chantier 4 option B.
+- **`OIDC_ISSUER` défini** ⇒ `POST /login` (mot de passe local) répond 404 — un seul
+  mécanisme d'authentification actif à la fois, pas de confusion entre les deux. `GET
+  /oidc/login` construit l'URL d'autorisation (PKCE S256, `state`/`nonce` mémorisés en
+  session le temps du round-trip) et redirige vers OSM-ANNUAIRE. `GET /oidc/callback`
+  échange le code, vérifie la signature RS256 de l'`id_token` (JWKS de l'émetteur) et ses
+  claims (`iss`, `aud`, `exp`, `nonce`), puis établit la session **locale** exactement
+  comme le faisait `/login` (`req.session.regenerate()`, `csrfTokenFor`, etc.) — seule la
+  façon dont l'identité est établie change, pas la session, le CSRF ni l'anti-bruteforce.
+- **Le rôle ne voyage jamais dans le jeton.** `utilisateurAnnuaire()` (inchangée depuis le
+  chantier 4 option A) reste l'unique source du rôle OSM-BDC d'un compte, appelée après
+  vérification du jeton exactement comme elle l'était après vérification du mot de passe
+  local — OIDC ne remplace que la vérification du mot de passe, jamais la résolution des
+  droits. Cohérent avec la règle déjà actée pour le cookie de session partagé
+  (`common/sso.js`, chantier 4 option B) : le rôle ne doit jamais voyager entre outils.
+  Ici il ne voyage simplement pas du tout — OSM-BDC lit `annuaire.json` lui-même, comme
+  toujours.
+- **`common/oidc.js` (nouveau module commun)** : implémentation de référence du client
+  OIDC serveur à serveur (PKCE, échange de code, vérification JWKS), copiée dans
+  `lib/common/oidc.js` par `sync-common.sh` comme les neuf autres modules communs. Pas de
+  dépendance nouvelle : signature/vérification RS256 par `crypto` natif de Node
+  (`crypto.sign`/`crypto.verify`, import de clé JWK par `crypto.createPublicKey`), appels
+  serveur à serveur par `fetch` natif.
+- **Testé bout en bout avec un vrai serveur OSM-ANNUAIRE** (`tests/test-oidc.sh`, 8 cas) :
+  le round-trip complet (autorisation, PKCE, échange de code, vérification de signature
+  entre deux processus réels) ne peut pas être simulé de façon crédible sans un
+  fournisseur réel en face — contrairement à `tests/test-api.sh`, qui écrit directement un
+  `annuaire.json` jetable pour ses propres besoins, insuffisant ici.
+- **Hors de portée pour ce v1**, à documenter comme tel plutôt que silencieux : jetons de
+  rafraîchissement, écran de consentement, fédération avec un fournisseur d'identité
+  externe, secrets client / clients confidentiels, déconnexion unique (`/logout`
+  ne déconnecte toujours que cet outil, comme pour le chantier 4 option B). Les cinq
+  autres outils métier et OSM-DASHBOARD restent sur l'authentification locale ; leur
+  conversion serait une itération ultérieure, vague par vague.
+
 ### API (toutes JSON, préfixe /api sauf login/logout ; écriture = CSRF requis)
 
 | Méthode | Route | Accès | Rôle |
 |---|---|---|---|
-| POST | /login | public (rate-limité) | connexion (JSON) |
+| POST | /login | public (rate-limité) | connexion (JSON) — **404 si `OIDC_ISSUER` est défini** (chantier 4 option C, voir plus bas) |
+| GET | /oidc/login | public | actif seulement si `OIDC_ISSUER` défini : démarre le round-trip vers OSM-ANNUAIRE (PKCE) |
+| GET | /oidc/callback | public | actif seulement si `OIDC_ISSUER` défini : échange le code, établit la session locale |
 | GET | /logout | session | déconnexion |
 | GET | /api/me | session | {username, displayName, role, csrf} |
 | GET | /api/categories | session | catégories visibles (+ `restricted` ; `groupIds` admin seulement) |
@@ -1201,15 +1253,13 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
 
 ## 8. Comment tester
 
-**Conventions — `node tests/test-conventions.js`** (141 contrôles au 2026-08-17, un
-avertissement non bloquant préexistant (§2.2, clé technique « export ») ; décompte
-constaté en repassant la suite pour le chantier 1 de la refonte visuelle, écart avec le
-chiffre précédemment consigné ici, non causé par ce chantier ; chantier 0 bis :
+**Conventions — `node tests/test-conventions.js`** (143 contrôles au 2026-08-18, un
+avertissement non bloquant préexistant (§2.2, clé technique « export ») ; chantier 0 bis :
 version réconciliée, union des six variantes qui avaient divergé) : analyse statique de
 la conformité à `CONVENTIONS-SUITE-OSM.md`, sans serveur ni dépendance. Script **commun
 à la suite**, identique octet pour octet dans les sept outils ; seul `osm-conventions.json`
-change. À lancer en premier, c'est le plus rapide. `npm run test:all` enchaîne les trois
-suites.
+change. À lancer en premier, c'est le plus rapide. `npm run test:all` enchaîne les quatre
+suites (conventions, API, front, OIDC).
 
 **API — `bash tests/test-api.sh`** (124 cas, serveur jetable sur un port et un dossier
 temporaires ; contrainte d'environnement de développement : le serveur ne survit pas
@@ -1346,6 +1396,17 @@ arborescence et compteurs, marqueur `[R]`, bascule éditeur riche ↔ Markdown d
 modale d'article, rendu d'un article Markdown (titres, tableaux), import de fichiers
 .md, modale document, gestion des catégories (restriction par groupes en admin),
 gestion des groupes, historique, export/import.
+
+**OIDC — `bash tests/test-oidc.sh`** (8 cas, chantier 4 option C) : à la différence des
+trois suites ci-dessus, démarre **deux vrais serveurs** — un OSM-ANNUAIRE (fournisseur)
+et un OSM-BDC (client, `OIDC_ISSUER` pointé sur le premier) — le round-trip OIDC complet
+(autorisation, PKCE, échange de code, vérification de signature RS256 via JWKS) n'a de
+sens qu'entre deux processus réels. Couverture : authentification sur l'annuaire,
+redirection BDC → annuaire → BDC avec un code, échange du code et établissement de la
+session locale, rôle résolu localement (pas dans le jeton), authentification locale BDC
+refusée (404) tant qu'OIDC est actif, callback avec un `state` inconnu refusé (400). Les
+21 cas côté fournisseur (découverte, JWKS, PKCE invalide, code rejoué, `redirect_uri`
+incohérente, claim de rôle absent) sont dans `tests/test-api.sh` d'OSM-ANNUAIRE, pas ici.
 
 **Rappel** : `node --check server.js` et l'extraction du script inline
 d'`index.html` vers `node --check` détectent la majorité des régressions de syntaxe.

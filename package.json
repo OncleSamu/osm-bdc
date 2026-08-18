@@ -8,7 +8,8 @@
     "test": "bash tests/test-api.sh",
     "test:front": "node tests/test-front.js",
     "test:conventions": "node tests/test-conventions.js",
-    "test:all": "node tests/test-conventions.js && bash tests/test-api.sh && node tests/test-front.js"
+    "test:oidc": "bash tests/test-oidc.sh",
+    "test:all": "node tests/test-conventions.js && bash tests/test-api.sh && node tests/test-front.js && bash tests/test-oidc.sh"
   },
   "engines": {
     "node": ">=18"

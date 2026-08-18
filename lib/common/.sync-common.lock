@@ -5,6 +5,7 @@ backup.js 21738a42c5e4992f57dc831868e303c8
 csrf.js 7ee22e4aa3203afc64ae77f3d93f891f
 exchange.js bfb9bddb01d8577ca8eabf0e8936f942
 http.js 80fc9e5c5feb94d5bfbfb0f6e049ce90
+oidc.js 74334710c17c16acf3bd589f386d74bd
 ratelimit.js 6a504696cc4938c6cbbad4d7ecc5d0e2
 sanitize.js 8ae2d9435d5405acce9401e273e41a59
 session.js 3137e0e9f3a19fa89a28f676a7672bb7
