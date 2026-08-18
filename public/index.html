@@ -1167,6 +1167,29 @@ function formSnapshot() {
 }
 let formInitial = null;
 
+// Sauvegarde automatique du brouillon (localStorage, jamais envoyee au serveur avant
+// un Enregistrer explicite) : PUT /api/articles/:id cree une version archivee et une
+// entree d'historique a chaque appel qui change le contenu (pushRevision, server.js),
+// un appel periodique pendant la frappe transformerait ca en bruit. Un seul
+// emplacement global (un seul article editable a la fois dans cette interface).
+let autosaveTimer = null;
+function loadDraftFor(articleId) {
+  try {
+    const d = JSON.parse(localStorage.getItem('osm-bdc-draft') || 'null');
+    return d && d.articleId === articleId ? d : null;
+  } catch (e) { return null; }
+}
+function clearDraft() { try { localStorage.removeItem('osm-bdc-draft'); } catch (e) {} }
+function autosaveTick() {
+  if (formInitial === null) { clearInterval(autosaveTimer); autosaveTimer = null; return; }
+  if (formSnapshot() === formInitial) return;
+  try {
+    localStorage.setItem('osm-bdc-draft', JSON.stringify({
+      articleId: editingArticleId, snapshot: formSnapshot(), at: Date.now()
+    }));
+  } catch (e) {}
+}
+
 function startArticleEdit(article) {
   editingArticleId = article ? article.id : null;
   document.getElementById('edit-title').textContent = article ? 'Modifier l\u2019article' : 'Nouvel article';
@@ -1191,6 +1214,28 @@ function startArticleEdit(article) {
   formInitial = formSnapshot();
   document.getElementById('f-titre').focus();
   if (document.getElementById('f-format').value === 'markdown') refreshPreview();
+  const brouillon = loadDraftFor(editingArticleId);
+  if (brouillon && brouillon.snapshot !== formInitial) {
+    const quand = new Date(brouillon.at).toLocaleString('fr-FR');
+    if (confirm('Un brouillon non enregistré du ' + quand + ' a été trouvé pour cet article. Le restaurer ?')) {
+      const [titre, categorieId, format, statut, epingle, tags, contenuHtml, contenuMd] = JSON.parse(brouillon.snapshot);
+      document.getElementById('f-titre').value = titre;
+      document.getElementById('f-categorie').value = categorieId;
+      document.getElementById('f-format').value = format;
+      document.getElementById('f-statut').value = statut;
+      document.getElementById('f-epingle').value = epingle;
+      document.getElementById('f-tags').value = tags;
+      BlockEditor.mount(contenuHtml);
+      document.getElementById('f-contenu-md').value = contenuMd;
+      syncFormatEditors();
+      // formInitial reste l'etat charge depuis le serveur : le brouillon restaure doit
+      // rester detecte comme non enregistre par le beforeunload/leaveEditIfNeeded existants.
+    } else {
+      clearDraft();
+    }
+  }
+  if (autosaveTimer) clearInterval(autosaveTimer);
+  autosaveTimer = setInterval(autosaveTick, 4000);
 }
 
 async function saveArticle(silencieux) {
@@ -1219,11 +1264,13 @@ async function saveArticle(silencieux) {
     editingArticleId = saved.id;
     if (!silencieux) {
       formInitial = formSnapshot();
+      clearDraft();
       await loadAll();
       openArticle(saved.id);   // retour sur la page de l'article enregistre
     } else {
       // enregistrement intermediaire (insertion d'image) : on reste en edition
       formInitial = formSnapshot();
+      clearDraft();
       ARTICLES = await api('/api/articles');
     }
     return saved;
@@ -1780,10 +1827,17 @@ function resolveTargetBlock(preferredId) {
 }
 function closeInlineBar() { if (inlineBar) { inlineBar.remove(); inlineBar = null; } }
 
+// Frontiere d'edition : un bloc de texte (.block-content) ou une cellule de tableau
+// (td/th, contenteditable individuellement, voir tableLiveRows) - au-dela, on ne doit
+// plus toucher au DOM.
+function isEditableBoundary(n) {
+  return n.classList.contains('block-content') || n.tagName === 'TD' || n.tagName === 'TH';
+}
+
 function ancestorMark(range, tag) {
   let n = range.commonAncestorContainer;
   if (n.nodeType === 3) n = n.parentNode;
-  while (n && n.nodeType === 1 && !n.classList.contains('block-content')) {
+  while (n && n.nodeType === 1 && !isEditableBoundary(n)) {
     if (n.tagName && n.tagName.toLowerCase() === tag) return n;
     n = n.parentNode;
   }
@@ -1875,14 +1929,17 @@ function maybeShowInlineBar() {
   const range = sel.getRangeAt(0);
   let n = range.commonAncestorContainer;
   if (n.nodeType === 3) n = n.parentNode;
-  const contenu = n && n.closest ? n.closest('.block-content') : null;
+  // .block-content (bloc de texte) ou td/th (cellule de tableau, contenteditable
+  // individuellement) : meme mini-barre, meme suivi pour la barre permanente.
+  const contenu = n && n.closest ? n.closest('.block-content, td, th') : null;
   const racine = document.getElementById('f-contenu');
   if (!contenu || !racine.contains(contenu)) { closeInlineBar(); return; }
   if (contenu.closest('.block').dataset.type === 'code') { closeInlineBar(); return; }
   const rect = range.getBoundingClientRect();
   if (!rect || (!rect.width && !rect.height)) { closeInlineBar(); return; }
-  // Selection valide, dans un bloc de texte : retenue pour la barre permanente
-  // (police/taille/couleurs), utilisable meme apres que le focus l'ait quittee.
+  // Selection valide, dans un bloc de texte ou une cellule de tableau : retenue pour
+  // la barre permanente (police/taille/couleurs), utilisable meme apres que le focus
+  // l'ait quittee.
   lastSelectionRange = range.cloneRange();
   showInlineBar(rect);
 }
@@ -3404,6 +3461,7 @@ function leaveEditIfNeeded() {
     return false;
   }
   formInitial = null;
+  clearDraft();
   return true;
 }
 
@@ -3617,6 +3675,7 @@ document.getElementById('btn-cancel-article').addEventListener('click', () => {
   if (formInitial !== null && formSnapshot() !== formInitial &&
       !confirm('Des modifications ne sont pas enregistrées. Quitter l\u2019édition sans les conserver ?')) return;
   formInitial = null;
+  clearDraft();
   if (editingArticleId) openArticle(editingArticleId);
   else { closeView(); showList(); }
 });

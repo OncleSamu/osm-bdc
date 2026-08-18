@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.8.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.9.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -63,7 +63,17 @@
 > Aucun changement serveur (`sanitizeHtml()`/`ALLOWED_STYLES` couvraient déjà ces
 > styles). Vérifié en navigateur (voir la section « Éditeur par blocs » plus bas) :
 > tous les nouveaux contrôles fonctionnent, `/` reste opérationnel sans régression,
-> mise en forme confirmée persistée après enregistrement et rechargement.
+> mise en forme confirmée persistée après enregistrement et rechargement. **v8.9
+> sauvegarde automatique du brouillon (localStorage, purement client) et mise en
+> forme dans les cellules de tableau** : deux demandes du propriétaire après la v8.8.
+> Le brouillon protège contre la fermeture accidentelle d'un onglet non enregistré
+> (risque observé pendant les tests de la v8.8), sans jamais appeler le serveur avant
+> un `Enregistrer` explicite — `PUT /api/articles/:id` crée une version archivée à
+> chaque appel qui change le contenu, un appel périodique l'aurait transformé en
+> bruit. La mise en forme des cellules de tableau n'a demandé que l'élargissement
+> d'une frontière déjà existante (`.block-content` → aussi `td`/`th`) : les cellules
+> stockaient déjà du HTML riche (`innerHTML`), pas du texte brut — voir la section
+> dédiée plus bas pour le détail des deux.
 
 ## 1. Position dans la suite et conformité
 
@@ -567,6 +577,54 @@ rechargé avec une couleur de texte appliquée : confirmée présente dans la r�
 
 Suites revérifiées sans modification : conventions (143/143, 1 avertissement
 préexistant sans lien), API (124/124), front (118/118).
+
+**v8.9 — sauvegarde automatique du brouillon.** Purement client, `localStorage`,
+jamais envoyée au serveur avant un `Enregistrer` explicite. Un seul emplacement
+global (`localStorage['osm-bdc-draft']`) : cohérent avec le fait qu'on ne peut éditer
+qu'un seul article à la fois dans cette interface — protège contre la fermeture
+accidentelle d'un onglet ou un crash du navigateur, pas contre un changement de
+machine. Réutilise intégralement `formSnapshot()`/`formInitial`, déjà en place pour
+la détection de modifications non enregistrées (`beforeunload`, `leaveEditIfNeeded()`)
+: `autosaveTick()` (nouveau, `setInterval` de 4 s démarré à la fin de
+`startArticleEdit()`) écrit le brouillon dans `localStorage` seulement si
+`formSnapshot() !== formInitial` (formulaire réellement modifié), et s'auto-arrête
+dès que `formInitial` redevient `null` (plus besoin de traquer tous les points de
+sortie de l'édition pour couper l'intervalle). À l'ouverture d'un article (nouveau ou
+existant), si un brouillon correspondant existe et diffère de ce qui vient d'être
+chargé, une confirmation propose de le restaurer (les huit champs du formulaire,
+dont le HTML de l'éditeur par blocs via `BlockEditor.mount()`) ; refuser l'efface.
+Le brouillon est aussi effacé après un enregistrement réussi (silencieux ou non) et
+après un abandon confirmé (bouton Annuler, `leaveEditIfNeeded()`). Repli silencieux
+si `localStorage` est indisponible (navigation privée, quota dépassé) : l'échec de
+l'autosauvegarde ne doit jamais interrompre l'édition.
+
+**v8.9 — mise en forme dans les cellules de tableau.** Jusqu'ici texte brut
+uniquement, alors que le reste du contenu a désormais police/taille/couleur/
+surlignage (v8.8). Plus simple que prévu en creusant le code existant : les cellules
+stockaient déjà `innerHTML` (pas `textContent`) dans `tableNodeToBlock()`/
+`tableLiveRows()`, et `toggleMark()`/`applyInlineStyle()`/`clearFormatting()`
+opèrent déjà sur `window.getSelection()`/`Range` sans rien présumer de leur
+conteneur — tout fonctionnait déjà **sauf** que `maybeShowInlineBar()` n'acceptait
+qu'une sélection dans `.block-content` (jamais dans un `<td>`/`<th>`), ce qui
+bloquait à la fois l'apparition de la mini-barre flottante et le remplissage de
+`lastSelectionRange` (dont dépendent police/taille/couleur/surlignage/Effacer de la
+barre permanente). Deux changements chirurgicaux : nouvelle fonction
+`isEditableBoundary(n)` (vraie pour `.block-content` **ou** `TD`/`TH`), utilisée
+dans `ancestorMark()` (frontière de remontée du DOM, pour ne pas désenvelopper une
+balise hors de la cellule) et dans le sélecteur de `maybeShowInlineBar()`
+(`.block-content` → `.block-content, td, th`). Aucun autre fichier touché, aucun
+changement serveur. Le sélecteur de type de bloc et les boutons Image/Tableau/
+Séparateur restent scopés au bloc entier (comportement inchangé, pas une régression
+de ce chantier).
+
+Vérifié en navigateur (les deux) : brouillon écrit après 4 s d'inactivité avec
+modification réelle, proposition de restauration avec horodatage correct, contenu
+restauré fidèlement en acceptant, brouillon écarté en refusant, brouillon effacé
+après enregistrement et après abandon confirmé ; cellule de tableau — mini-barre
+flottante apparaît désormais dedans, gras et couleur appliqués et confirmés dans le
+DOM (`<strong>`, `span[style]`), persistance confirmée après enregistrement et
+rechargement via `GET /api/articles/:id`. Suites revérifiées sans modification :
+conventions (143/143), API (124/124), front (118/118).
 
 ### Images dans les articles (v5)
 Une image est une **pièce jointe de l'article** insérée dans le contenu par une balise
