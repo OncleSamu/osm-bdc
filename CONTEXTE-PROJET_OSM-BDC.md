@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.10.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.11.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -83,7 +83,15 @@
 > articles par chapitre (chemin de catégorie). Contrôle d'accès vérifié à deux
 > niveaux (catégorie racine **et** chaque catégorie d'article individuellement, une
 > sous-catégorie plus profonde pouvant porter sa propre restriction) — voir la
-> section dédiée plus bas.
+> section dédiée plus bas. **v8.11 glisser-déposer d'un article vers une catégorie de
+> la barre latérale** : avant-dernier point de la liste « Confort restant » (§7 point
+> 8), différent du glisser-déposer déjà fait entre blocs d'un même article (v8.5).
+> Réutilise le même principe (`dragstart`/`dragover`/`drop` natifs) mais entre deux
+> panneaux distincts (liste d'articles → barre latérale) plutôt qu'au sein d'une même
+> liste. Action d'écriture (`draggable` posé uniquement si `canWrite()`), catégorie
+> cible mise à jour par un appel `PUT` minimal construit à partir de l'article déjà
+> chargé côté client, sans passer par le formulaire d'édition. Voir « Navigation »
+> plus bas pour le détail.
 
 ## 1. Position dans la suite et conformité
 
@@ -363,6 +371,21 @@ ont leur propre rendu de page (`renderDocumentPage()`), les articles conservent 
 - **Arborescence repliable** dans la barre latérale (état en mémoire, non persisté).
 - **Adresse partageable** : `#ART-0007` ouvre directement l'article (au chargement et
   sur `hashchange`), ce qui rend les liens internes et les liens copiés fonctionnels.
+- **Glisser-déposer un article vers une catégorie** (v8.11) : chaque `.article-row` de
+  la liste porte `draggable="true"` uniquement si `canWrite()` (`articleRow()`), avec
+  `dragstart`/`dragend` posés dans `renderList()` (`dragArticleId`, variable module,
+  même principe que `dragSourceId` de l'éditeur par blocs mais pour un glisser entre
+  deux panneaux distincts plutôt qu'au sein d'une même liste). Chaque `.cat-item` de
+  la barre latérale (catégorie réelle ou « Sans catégorie » — « Tout le contenu » et
+  « Articles épinglés » exclus, ce ne sont pas des cibles valides) devient une cible
+  `dragover`/`drop` dans `renderSidebar()`, avec le même retour visuel que le
+  glisser-déposer entre blocs (`.drag-over`, contour pointillé). `moveArticleToCategory()`
+  (nouveau) construit un `PUT /api/articles/:id` minimal à partir de l'article déjà
+  chargé (`ARTICLES.find()`), en ne changeant que `categoryId` — pas de nouveau champ
+  ni de route serveur, le contrôle d'accès à la catégorie cible est déjà celui de la
+  route `PUT` existante (404 si la catégorie est invalide ou inaccessible). Cliquer
+  une ligne reste inchangé (`draggable` n'interfère pas avec le clic simple, seul un
+  vrai geste de glissement déclenche `dragstart`).
 
 ### Page d'accueil et pages de lecture (v8.3, chantier « soin visuel »)
 Premier des trois chantiers du plan de refonte visuelle d'OSM-BDC (« on y circule, on
@@ -1425,17 +1448,18 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
    les CONTEXTE-PROJET des autres outils). L'étape d'après — API de lecture à jeton
    pour afficher des procédures liées depuis OSM-INCIDENT ou OSM-GRC — se décidera
    à ce moment-là ; ne rien implémenter d'ici là.
-8. Confort restant : glisser-déposer pour ranger les articles **entre catégories**
-   (différent du glisser-déposer **entre blocs** d'un même article, fait en v8.5) ;
-   date de revue par article (indicateur de contenu périmé, sur le modèle des
-   pastilles d'échéance d'OSM-INCIDENT).
+8. Confort restant : date de revue par article (indicateur de contenu périmé, sur le
+   modèle des pastilles d'échéance d'OSM-INCIDENT) — dernier point non traité de
+   cette liste.
    **Faits depuis la rédaction de cette liste** : page des tags (v8.4, `browseTag()`
    via la recherche avancée) ; remplacement de `document.execCommand` pour le format
    HTML (v8.5, éditeur par blocs — reste vrai pour OSM-GRC, à vérifier séparément) ;
    sauvegarde automatique du brouillon et mise en forme dans les cellules de tableau
    (v8.9) ; export PDF d'une branche entière (v8.10 — l'export d'un seul article
    était déjà fait depuis la v6, la formulation d'origine de ce point était ambiguë
-   sur ce qui restait réellement à faire).
+   sur ce qui restait réellement à faire) ; glisser-déposer des articles entre
+   catégories (v8.11, différent du glisser-déposer entre blocs d'un même article,
+   fait en v8.5).
 
 ---
 

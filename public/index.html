@@ -741,6 +741,22 @@ function categorySelectOptions(selectedId, withNone, excludeId) {
   return html;
 }
 
+// --- Glisser-depose d'un article vers une categorie de la barre laterale -----
+// Meme principe que le glisser-depose entre blocs de l'editeur (dragSourceId,
+// public/index.html) : source dans renderList(), cible dans renderSidebar().
+let dragArticleId = null;
+async function moveArticleToCategory(articleId, newCategoryId) {
+  const a = ARTICLES.find(x => x.id === articleId);
+  if (!a || a.categoryId === newCategoryId) return;
+  try {
+    await api('/api/articles/' + articleId, { method: 'PUT', body: JSON.stringify({
+      titre: a.titre, categoryId: newCategoryId, format: a.format, statut: a.statut,
+      epingle: a.epingle, tags: a.tags || [], contenu: a.contenu
+    }) });
+    await loadAll();
+  } catch (e) { alert(e.message); }
+}
+
 // --- Chargement -------------------------------------------------------------
 async function loadAll() {
   [ARTICLES, DOCUMENTS, CATEGORIES] = await Promise.all([
@@ -789,6 +805,19 @@ function renderSidebar() {
       currentFilter.pinned = el.dataset.pinned === '1';
       renderSidebar();
       renderList();
+    });
+    // Cible du glisser-depose d'un article (voir moveArticleToCategory) : toute
+    // categorie reelle, "Sans categorie" comprise ("__all__" et "Articles epingles"
+    // ne sont pas des categories, exclues).
+    if (el.dataset.cat === '__all__' || el.dataset.pinned === '1') return;
+    el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('drag-over'); });
+    el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
+    el.addEventListener('drop', (e) => {
+      e.preventDefault();
+      el.classList.remove('drag-over');
+      if (dragArticleId == null) return;
+      const key = el.dataset.cat;
+      moveArticleToCategory(dragArticleId, key === '__none__' ? null : parseInt(key, 10));
     });
   });
   document.getElementById('cat-actions').innerHTML = canWrite()
@@ -890,6 +919,11 @@ function renderList() {
   document.getElementById('content-list').innerHTML = html;
   document.querySelectorAll('.article-row[data-art]').forEach(el => {
     el.addEventListener('click', () => openArticle(parseInt(el.dataset.art, 10)));
+    el.addEventListener('dragstart', (e) => {
+      dragArticleId = parseInt(el.dataset.art, 10);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    });
+    el.addEventListener('dragend', () => { dragArticleId = null; });
   });
   document.querySelectorAll('[data-doc-open]').forEach(btn => {
     btn.addEventListener('click', (e) => { e.stopPropagation(); openDocument(parseInt(btn.dataset.docOpen, 10)); });
@@ -912,7 +946,10 @@ function renderList() {
 }
 
 function articleRow(a) {
-  return '<div class="article-row' + (a.epingle ? ' pinned' : '') + '" data-art="' + a.id + '">' +
+  // Glisser-deposer vers une categorie de la barre laterale : reserve a l'ecriture,
+  // comme le reste des actions de modification (voir renderList/renderSidebar).
+  return '<div class="article-row' + (a.epingle ? ' pinned' : '') + '" data-art="' + a.id + '"' +
+    (canWrite() ? ' draggable="true"' : '') + '>' +
     '<div class="title">' + esc(a.titre) +
       '<span class="badge ' + esc(a.statut) + '">' + esc(STATUS_LABELS[a.statut] || a.statut) + '</span>' +
       (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') + '</div>' +
