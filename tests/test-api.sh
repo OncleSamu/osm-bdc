@@ -255,6 +255,30 @@ check "version imprimable : acces restreint respecte" 404 "$(code -b $JT $B/api/
 check "version imprimable : type HTML" ok "$(curl -s -D - -o /dev/null -b $JAR "$B/api/articles/$ART/print" | python3 -c "
 import sys;h=sys.stdin.read().lower();print('ok' if 'text/html' in h else 'ko')")"
 
+# --- Export PDF d'une branche entiere (categorie + sous-categories) -----------------
+PROC=$(A -X POST $B/api/categories -d "{\"name\":\"Procédures\",\"parentId\":$SECU}" | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+A -X POST $B/api/articles -d "{\"titre\":\"Procédure de secours\",\"categoryId\":$PROC,\"format\":\"html\",\"statut\":\"publie\",\"contenu\":\"<p>Contenu.</p>\"}" > /dev/null
+VIDE=$(A -X POST $B/api/categories -d '{"name":"Vide"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+AUTRE=$(A -X POST $B/api/categories -d '{"name":"Autre"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+A -X POST $B/api/articles -d "{\"titre\":\"Article hors branche\",\"categoryId\":$AUTRE,\"format\":\"html\",\"statut\":\"publie\",\"contenu\":\"<p>Contenu.</p>\"}" > /dev/null
+
+check "export de branche (admin) : sous-categories combinees, hors branche exclu" ok "$(curl -s -b $JAR "$B/api/categories/$SECU/export-pdf" | python3 -c "
+import sys;h=sys.stdin.read()
+ok = ('PSSI de l' in h and 'Procédure de secours' in h and 'Article hors branche' not in h
+      and 'window.print' in h and 'Table des mati' in h)
+print('ok' if ok else 'ko')")"
+check "export de branche : impression differable (print=0)" ok "$(curl -s -b $JAR "$B/api/categories/$SECU/export-pdf?print=0" | python3 -c "
+import sys;h=sys.stdin.read();print('ok' if 'window.print' not in h else 'ko')")"
+check "export de branche : type HTML" ok "$(curl -s -D - -o /dev/null -b $JAR "$B/api/categories/$SECU/export-pdf" | python3 -c "
+import sys;h=sys.stdin.read().lower();print('ok' if 'text/html' in h else 'ko')")"
+check "export de branche : categorie racine inaccessible -> 404" 404 "$(code -b $JT $B/api/categories/$PSSI/export-pdf)"
+check "export de branche : sous-categorie restreinte filtree, branche visible incluse" ok "$(curl -s -b $JT "$B/api/categories/$SECU/export-pdf" | python3 -c "
+import sys;h=sys.stdin.read()
+print('ok' if ('Procédure de secours' in h and 'PSSI de l' not in h) else 'ko')")"
+check "export de branche vide : page sans erreur" ok "$(curl -s -b $JAR "$B/api/categories/$VIDE/export-pdf" | python3 -c "
+import sys;h=sys.stdin.read();print('ok' if 'Aucun article dans cette branche' in h else 'ko')")"
+check "export de branche : categorie inexistante -> 404" 404 "$(code -b $JAR $B/api/categories/999999/export-pdf)"
+
 # --- Styles de placement (images, tableaux, encadres) -------------------------------
 python3 > "$DATA/mep.json" << 'PY'
 import json, sys
@@ -406,7 +430,10 @@ check "filtre categorie : la branche entiere" ok "$(A "$B/api/search?q=&categori
 import sys,json;a=json.load(sys.stdin)['articles'];print('ok' if any(x['id']==$ART for x in a) else 'ko')")"
 check "filtre type documents" ok "$(A "$B/api/search?q=&type=documents" | python3 -c "
 import sys,json;d=json.load(sys.stdin);print('ok' if not d['articles'] and d['documents'] else 'ko')")"
-check "filtres : controle d'acces respecte" 0 "$(curl -s -b $JT "$B/api/search?q=&categorie=$SECU" | python3 -c "
+# Securite a deux enfants desormais : PSSI (restreinte, invisible a tech1) et
+# Procedures (ouverte, ajoutee pour les tests d'export de branche plus bas) - la
+# recherche categorie=Securite remonte donc legitimement l'article de Procedures.
+check "filtres : controle d'acces respecte" 1 "$(curl -s -b $JT "$B/api/search?q=&categorie=$SECU" | python3 -c "
 import sys,json;print(len(json.load(sys.stdin)['articles']))")"
 check "facettes : tags et auteurs proposes" ok "$(A $B/api/facets | python3 -c "
 import sys,json;f=json.load(sys.stdin)

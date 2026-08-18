@@ -1319,63 +1319,81 @@ app.put('/api/articles/:id', requireWrite, (req, res) => {
   res.json(article);
 });
 
-// --- Version imprimable d'un article (export PDF par le navigateur) -----------
+// --- Version imprimable d'un article ou d'une branche (export PDF par le navigateur) --
 // Meme approche que le rapport annuel d'OSM-INCIDENT : on produit une page HTML
 // autonome et soignee, l'utilisateur l'imprime en PDF depuis son navigateur.
 // Aucune bibliotheque de generation PDF n'est embarquee (pas de dependance lourde
 // ni d'etape de build, conformement aux conventions de la suite).
 
-function printableHtml(article, chemin, options) {
-  const opt = options || {};
-  const e = (s) => String(s == null ? '' : s)
+function escHtml(s) {
+  return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
-  const date = (iso) => {
-    if (!iso) return '';
-    const d = new Date(iso);
-    return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-  };
-  const statuts = { brouillon: 'Brouillon', publie: 'Publié', archive: 'Archivé' };
+}
+function fmtDateFr(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+const STATUS_LABELS = { brouillon: 'Brouillon', publie: 'Publié', archive: 'Archivé' };
+
+// Partage entre l'export d'un seul article et l'export d'une branche entiere : memes
+// styles de base (typographie, tableaux, images...), la branche ajoute juste sa table
+// des matieres et ses bandeaux de chapitre en fin de feuille.
+const PRINT_CSS =
+  'body{font-family:"Segoe UI",Arial,sans-serif;color:#111;background:#fff;max-width:19cm;' +
+    'margin:0 auto;padding:18px;line-height:1.55;font-size:11.5pt}' +
+  'header{border-bottom:2px solid #3b82f6;padding-bottom:10px;margin-bottom:18px}' +
+  'h1{font-size:20pt;margin:0 0 6px 0}' +
+  '.meta{color:#555;font-size:9.5pt}' +
+  '.meta span{margin-right:14px}' +
+  '.tags span{display:inline-block;border:1px solid #ccc;border-radius:10px;padding:1px 8px;' +
+    'margin:2px 4px 2px 0;font-size:9pt;color:#333}' +
+  'h2{font-size:15pt;margin:18px 0 6px 0;border-bottom:1px solid #ddd;padding-bottom:3px}' +
+  'h3{font-size:13pt;margin:14px 0 4px 0}h4{font-size:11.5pt;margin:12px 0 4px 0}' +
+  'img{max-width:100%;height:auto;border:1px solid #ddd;border-radius:4px}' +
+  'table{border-collapse:collapse;margin:10px 0;width:100%}' +
+  'th,td{border:1px solid #bbb;padding:5px 9px;text-align:left;font-size:10.5pt}' +
+  'th{background:#f1f5f9}' +
+  'pre{background:#f6f8fa;border:1px solid #ddd;border-radius:4px;padding:8px 10px;' +
+    'white-space:pre-wrap;font-size:9.5pt}' +
+  'code{background:#f6f8fa;padding:1px 4px;border-radius:3px;font-size:9.5pt}' +
+  'blockquote{border-left:3px solid #3b82f6;margin:10px 0;padding:2px 12px;color:#444}' +
+  'a{color:#1d4ed8}' +
+  'footer{margin-top:26px;border-top:1px solid #ddd;padding-top:8px;color:#666;font-size:9pt}' +
+  '.toc{margin:18px 0;padding:14px 18px;background:#f8fafc;border:1px solid #ddd;border-radius:6px}' +
+  '.toc h2{margin-top:0;border:none}.toc ul{margin:6px 0 0 0;padding-left:20px}' +
+  '.toc a{color:#1d4ed8;text-decoration:none}' +
+  '.chapitre{font-size:16pt;margin:26px 0 10px 0;padding:6px 10px;background:#eff6ff;' +
+    'border-left:4px solid #3b82f6;border-bottom:none}' +
+  '.article-bloc{page-break-before:always}.article-bloc:first-of-type{page-break-before:auto}' +
+  '@media print{body{padding:0}a{text-decoration:none}' +
+    'h1,h2,h3,h4{page-break-after:avoid}img,table,pre,blockquote{page-break-inside:avoid}' +
+    '.chapitre{page-break-before:auto}}';
+
+function articleHeaderHtml(article, chemin) {
+  return '<header><h1>' + escHtml(article.titre) + '</h1><div class="meta">' +
+    '<span>' + escHtml(article.ref) + '</span>' +
+    (chemin ? '<span>' + escHtml(chemin) + '</span>' : '') +
+    '<span>' + escHtml(STATUS_LABELS[article.statut] || article.statut) + '</span>' +
+    '<span>Version du ' + escHtml(fmtDateFr(article.updatedAt)) + '</span>' +
+    '<span>Par ' + escHtml(article.updatedBy) + '</span></div>' +
+    ((article.tags || []).length
+      ? '<div class="tags">' + article.tags.map(t => '<span>' + escHtml(t) + '</span>').join('') + '</div>'
+      : '') +
+  '</header>';
+}
+
+function printableHtml(article, chemin, options) {
+  const opt = options || {};
   return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">' +
-    '<title>' + e(article.ref + ' - ' + article.titre) + '</title>' +
-    '<style>' +
-    'body{font-family:"Segoe UI",Arial,sans-serif;color:#111;background:#fff;max-width:19cm;' +
-      'margin:0 auto;padding:18px;line-height:1.55;font-size:11.5pt}' +
-    'header{border-bottom:2px solid #3b82f6;padding-bottom:10px;margin-bottom:18px}' +
-    'h1{font-size:20pt;margin:0 0 6px 0}' +
-    '.meta{color:#555;font-size:9.5pt}' +
-    '.meta span{margin-right:14px}' +
-    '.tags span{display:inline-block;border:1px solid #ccc;border-radius:10px;padding:1px 8px;' +
-      'margin:2px 4px 2px 0;font-size:9pt;color:#333}' +
-    'h2{font-size:15pt;margin:18px 0 6px 0;border-bottom:1px solid #ddd;padding-bottom:3px}' +
-    'h3{font-size:13pt;margin:14px 0 4px 0}h4{font-size:11.5pt;margin:12px 0 4px 0}' +
-    'img{max-width:100%;height:auto;border:1px solid #ddd;border-radius:4px}' +
-    'table{border-collapse:collapse;margin:10px 0;width:100%}' +
-    'th,td{border:1px solid #bbb;padding:5px 9px;text-align:left;font-size:10.5pt}' +
-    'th{background:#f1f5f9}' +
-    'pre{background:#f6f8fa;border:1px solid #ddd;border-radius:4px;padding:8px 10px;' +
-      'white-space:pre-wrap;font-size:9.5pt}' +
-    'code{background:#f6f8fa;padding:1px 4px;border-radius:3px;font-size:9.5pt}' +
-    'blockquote{border-left:3px solid #3b82f6;margin:10px 0;padding:2px 12px;color:#444}' +
-    'a{color:#1d4ed8}' +
-    'footer{margin-top:26px;border-top:1px solid #ddd;padding-top:8px;color:#666;font-size:9pt}' +
-    '@media print{body{padding:0}a{text-decoration:none}' +
-      'h1,h2,h3,h4{page-break-after:avoid}img,table,pre,blockquote{page-break-inside:avoid}}' +
-    '</style></head><body>' +
-    '<header><h1>' + e(article.titre) + '</h1><div class="meta">' +
-      '<span>' + e(article.ref) + '</span>' +
-      (chemin ? '<span>' + e(chemin) + '</span>' : '') +
-      '<span>' + e(statuts[article.statut] || article.statut) + '</span>' +
-      '<span>Version du ' + e(date(article.updatedAt)) + '</span>' +
-      '<span>Par ' + e(article.updatedBy) + '</span></div>' +
-      ((article.tags || []).length
-        ? '<div class="tags">' + article.tags.map(t => '<span>' + e(t) + '</span>').join('') + '</div>'
-        : '') +
-    '</header>' +
+    '<title>' + escHtml(article.ref + ' - ' + article.titre) + '</title>' +
+    '<style>' + PRINT_CSS + '</style></head><body>' +
+    articleHeaderHtml(article, chemin) +
     (article.contenuHtml || '<p><i>Article vide.</i></p>') +
-    '<footer>Document issu de ' + e(state.meta.title || APP_TITLE) + ', base de connaissance interne. ' +
-      'Créé le ' + e(date(article.createdAt)) + ' par ' + e(article.createdBy) + '. ' +
-      'Édité le ' + e(date(new Date().toISOString())) + '.</footer>' +
+    '<footer>Document issu de ' + escHtml(state.meta.title || APP_TITLE) + ', base de connaissance interne. ' +
+      'Créé le ' + escHtml(fmtDateFr(article.createdAt)) + ' par ' + escHtml(article.createdBy) + '. ' +
+      'Édité le ' + escHtml(fmtDateFr(new Date().toISOString())) + '.</footer>' +
     (opt.autoPrint ? '<script>window.addEventListener("load",function(){setTimeout(window.print,300)});</scr' + 'ipt>' : '') +
     '</body></html>';
 }
@@ -1387,6 +1405,63 @@ app.get('/api/articles/:id/print', (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Content-Security-Policy', DEFAULT_CSP);
   res.send(printableHtml(article, chemin, { autoPrint: req.query.print !== '0' }));
+});
+
+// Sous-arbre d'une categorie (elle-meme comprise) : meme logique que descendantIds()
+// cote client (public/index.html), jamais partagee avec le serveur jusqu'ici.
+function catDescendantIds(id) {
+  const ids = [id];
+  const walk = (pid) => {
+    state.categories.filter(c => c.parentId === pid).forEach(c => { ids.push(c.id); walk(c.id); });
+  };
+  walk(id);
+  return ids;
+}
+
+function branchPrintableHtml(categorie, chemin, articles, options) {
+  const opt = options || {};
+  const parArticle = articles.map(a => ({ a, chemin: catChain(a.categoryId).map(c => c.name).reverse().join(' > ') }));
+  let toc = '', corps = '', dernierChemin = null;
+  parArticle.forEach(({ a, chemin: c }) => {
+    toc += '<li><a href="#art-' + a.id + '">' + escHtml(a.titre) + '</a> — ' + escHtml(c) + '</li>';
+    if (c !== dernierChemin) { corps += '<h2 class="chapitre">' + escHtml(c) + '</h2>'; dernierChemin = c; }
+    corps += '<div class="article-bloc" id="art-' + a.id + '">' +
+      articleHeaderHtml(a, c) +
+      (a.contenuHtml || '<p><i>Article vide.</i></p>') +
+      '</div>';
+  });
+  return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">' +
+    '<title>' + escHtml(categorie.name) + ' — export</title>' +
+    '<style>' + PRINT_CSS + '</style></head><body>' +
+    '<header><h1>Export de la catégorie « ' + escHtml(categorie.name) + ' »</h1><div class="meta">' +
+      (chemin ? '<span>' + escHtml(chemin) + '</span>' : '') +
+      '<span>' + articles.length + ' article(s)</span>' +
+      '<span>Exporté le ' + escHtml(fmtDateFr(new Date().toISOString())) + '</span></div></header>' +
+    (articles.length
+      ? '<div class="toc"><h2>Table des matières</h2><ul>' + toc + '</ul></div>' + corps
+      : '<p><i>Aucun article dans cette branche.</i></p>') +
+    '<footer>Document issu de ' + escHtml(state.meta.title || APP_TITLE) + ', base de connaissance interne.</footer>' +
+    (opt.autoPrint ? '<script>window.addEventListener("load",function(){setTimeout(window.print,300)});</scr' + 'ipt>' : '') +
+    '</body></html>';
+}
+
+app.get('/api/categories/:id/export-pdf', (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  const categorie = catById(id);
+  const user = req.session.user;
+  if (!categorie || !canSeeCategory(user, id)) return res.status(404).json({ error: 'Catégorie introuvable' });
+  const ids = new Set(catDescendantIds(id));
+  const articles = state.articles
+    .filter(a => !a.deleted && a.categoryId && ids.has(a.categoryId) && canSeeCategory(user, a.categoryId))
+    .sort((a, b) => {
+      const ca = catChain(a.categoryId).map(c => c.name).reverse().join(' > ');
+      const cb = catChain(b.categoryId).map(c => c.name).reverse().join(' > ');
+      return (ca + a.titre).localeCompare(cb + b.titre, 'fr');
+    });
+  const chemin = catChain(id).map(c => c.name).reverse().join(' > ');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Content-Security-Policy', DEFAULT_CSP);
+  res.send(branchPrintableHtml(categorie, chemin, articles, { autoPrint: req.query.print !== '0' }));
 });
 
 // --- Versions d'un article (journal de modification du contenu) ---------------

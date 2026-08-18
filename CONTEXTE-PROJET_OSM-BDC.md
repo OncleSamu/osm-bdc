@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.9.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.10.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -73,7 +73,17 @@
 > bruit. La mise en forme des cellules de tableau n'a demandé que l'élargissement
 > d'une frontière déjà existante (`.block-content` → aussi `td`/`th`) : les cellules
 > stockaient déjà du HTML riche (`innerHTML`), pas du texte brut — voir la section
-> dédiée plus bas pour le détail des deux.
+> dédiée plus bas pour le détail des deux. **v8.10 export PDF d'une branche entière**
+> (catégorie + sous-catégories) : dernier point de la liste « Confort restant » (§7
+> point 8) — l'export d'un seul article existait déjà depuis la v6, l'export de
+> branche non. Même principe que l'export d'article (page HTML autonome, impression
+> navigateur, aucune dépendance PDF) : `printableHtml()` refactorée pour partager son
+> CSS et ses utilitaires (`PRINT_CSS`, `escHtml`, `fmtDateFr`) avec la nouvelle
+> `branchPrintableHtml()`, qui produit une table des matières et regroupe les
+> articles par chapitre (chemin de catégorie). Contrôle d'accès vérifié à deux
+> niveaux (catégorie racine **et** chaque catégorie d'article individuellement, une
+> sous-catégorie plus profonde pouvant porter sa propre restriction) — voir la
+> section dédiée plus bas.
 
 ## 1. Position dans la suite et conformité
 
@@ -217,6 +227,46 @@ orphelins) et impression déclenchée automatiquement au chargement, sauf avec `
 fait le rendu via « Enregistrer au format PDF », ce qui respecte la règle « pas de
 dépendance lourde ni d'étape de build » et donne un résultat imprimable identique à
 l'écran. Même approche que le rapport annuel d'OSM-INCIDENT.
+
+**v8.10 — export d'une branche entière** (catégorie + sous-catégories),
+`GET /api/categories/:id/export-pdf`. Refactor préalable de `printableHtml()` : CSS et
+petits utilitaires (`escHtml`, `fmtDateFr`, `STATUS_LABELS`) extraits au niveau module
+(`PRINT_CSS`, plus `articleHeaderHtml()` pour l'en-tête d'article, réutilisé tel quel)
+— comportement de l'export par article **inchangé**, juste réécrit pour partager ce
+code avec la nouvelle fonction.
+
+`catDescendantIds(id)` (nouveau, sous-arbre d'une catégorie) reproduit côté serveur ce
+que `descendantIds()` fait déjà côté client (`public/index.html`) — jamais partagé
+jusqu'ici, les deux implémentations restent indépendantes (l'une lit `state.categories`
+côté serveur, l'autre le tableau `CATEGORIES` déjà chargé côté client). Articles
+inclus : non supprimés, catégorie dans le sous-arbre, **et** individuellement
+`canSeeCategory()` — une sous-catégorie plus profonde peut porter sa propre
+restriction à un groupe, distincte de celle de la catégorie racine déjà vérifiée pour
+l'accès à la route elle-même (défense en profondeur, pas une simple optimisation).
+Triés par chemin de catégorie complet puis titre : `branchPrintableHtml()` insère un
+bandeau `<h2 class="chapitre">` chaque fois que le chemin change par rapport à
+l'article précédent — regroupe naturellement par sous-catégorie sans reconstruire
+l'arbre complet côté serveur. Table des matières en tête (ancres `#art-<id>`), chaque
+article gardant son propre en-tête (`articleHeaderHtml()`, identique à l'export
+individuel) dans un bloc à saut de page (`page-break-before`). Documents/pièces
+jointes hors périmètre, comme l'export par article. Branche sans article visible :
+page « Aucun article dans cette branche. », pas d'erreur serveur.
+
+Bouton « Exporter la branche en PDF » (`public/index.html`, panneau de liste),
+visible uniquement quand un vrai filtre de catégorie est actif (pas « Tout le
+contenu », « Sans catégorie » ni « Articles épinglés ») — condition alignée sur celle
+déjà utilisée par `renderList()` pour afficher le chemin de catégorie en titre.
+Action de lecture, jamais gated par `canWrite()` (même choix que le bouton d'export
+d'un seul article) : un compte en lecture seule peut aussi exporter une branche.
+
+Vérifié : `tests/test-api.sh` (branche à plusieurs sous-catégories, article hors
+branche bien exclu, sous-catégorie restreinte filtrée mais branche par ailleurs
+visible incluse, catégorie racine inaccessible -> 404, branche vide, catégorie
+inexistante -> 404 — un cas existant a dû être mis à jour en conséquence, la nouvelle
+sous-catégorie de test ajoutant un article désormais légitimement visible dans une
+recherche qui n'en attendait aucun) ; navigateur (bouton visible/masqué selon le
+filtre, export réel avec deux sous-catégories, chapitres et mise en forme confirmés).
+Suites revérifiées : conventions (143/143), API (131/131), front (118/118).
 
 ### Modèles de page (v7)
 Squelettes d'articles proposés à la création, sur le principe des modèles de page de
@@ -1378,11 +1428,14 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
 8. Confort restant : glisser-déposer pour ranger les articles **entre catégories**
    (différent du glisser-déposer **entre blocs** d'un même article, fait en v8.5) ;
    date de revue par article (indicateur de contenu périmé, sur le modèle des
-   pastilles d'échéance d'OSM-INCIDENT) ; export PDF d'un article ou d'une branche ;
-   sauvegarde automatique du brouillon en cours de rédaction.
+   pastilles d'échéance d'OSM-INCIDENT).
    **Faits depuis la rédaction de cette liste** : page des tags (v8.4, `browseTag()`
    via la recherche avancée) ; remplacement de `document.execCommand` pour le format
-   HTML (v8.5, éditeur par blocs — reste vrai pour OSM-GRC, à vérifier séparément).
+   HTML (v8.5, éditeur par blocs — reste vrai pour OSM-GRC, à vérifier séparément) ;
+   sauvegarde automatique du brouillon et mise en forme dans les cellules de tableau
+   (v8.9) ; export PDF d'une branche entière (v8.10 — l'export d'un seul article
+   était déjà fait depuis la v6, la formulation d'origine de ce point était ambiguë
+   sur ce qui restait réellement à faire).
 
 ---
 

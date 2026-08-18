@@ -111,6 +111,7 @@
         <div class="panel" id="list-panel">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <h2 style="margin:0;flex:1" id="list-title">Tout le contenu</h2>
+            <button class="btn secondary small" id="btn-export-branch" style="display:none">Exporter la branche en PDF</button>
             <button class="btn secondary small" id="btn-adv-toggle">Recherche avancée</button>
             <span id="write-actions" style="display:none">
               <button class="btn primary small" id="btn-new">Nouvel article</button>
@@ -870,6 +871,10 @@ function renderList() {
   else if (currentFilter.catId !== undefined) title = catPath(currentFilter.catId);
   document.getElementById('list-title').textContent = title + ' (' + (articles.length + docs.length) + ')';
   document.getElementById('write-actions').style.display = canWrite() ? '' : 'none';
+  // Export de branche : uniquement quand un vrai filtre de categorie est actif
+  // (pas "Tout le contenu", "Sans categorie" ni "Articles epingles").
+  document.getElementById('btn-export-branch').style.display =
+    (!currentFilter.pinned && typeof currentFilter.catId === 'number') ? '' : 'none';
 
   let html = '';
   if (showArticles) {
@@ -3653,6 +3658,14 @@ document.getElementById('btn-adv-toggle').addEventListener('click', () => {
   const ouvert = p.style.display === 'none';
   p.style.display = ouvert ? '' : 'none';
   if (ouvert) fillFacets();
+});
+document.getElementById('btn-export-branch').addEventListener('click', () => {
+  // page imprimable produite par le serveur, comme l'export d'un seul article
+  // (btn-print) : l'utilisateur choisit "Enregistrer au format PDF" dans la boite
+  // d'impression du navigateur.
+  if (typeof currentFilter.catId === 'number') {
+    window.open('/api/categories/' + currentFilter.catId + '/export-pdf', '_blank', 'noopener');
+  }
 });
 document.getElementById('btn-adv-reset').addEventListener('click', () => {
   ['adv-cat', 'adv-tag', 'adv-auteur', 'adv-statut', 'adv-format', 'adv-jours', 'adv-type']
