@@ -3795,10 +3795,18 @@ document.getElementById('btn-cancel-group').addEventListener('click', () => {
 (async function init() {
   try {
     ME = await api('/api/me');
-    // Accent de couleur partage (OSM-ANNUAIRE) : absent -> accent statique
-    // d'osm-theme.css inchange. Meme technique que applyThemeVars d'OSM-DASHBOARD.
-    if (ME.theme && ME.theme.primary) {
-      document.documentElement.style.setProperty('--primary-color', ME.theme.primary);
+    // Theme partage (OSM-ANNUAIRE) : cle absente -> variable statique d'osm-theme.css
+    // inchangee. Meme technique que applyThemeVars d'OSM-DASHBOARD (values deja
+    // resolues cote annuaire : pas de table de polices/palettes a dupliquer ici).
+    if (ME.theme) {
+      const t = ME.theme, root = document.documentElement.style;
+      if (t.bg) root.setProperty('--bg-color', t.bg);
+      if (t.cardBg) root.setProperty('--card-bg', t.cardBg);
+      if (t.text) root.setProperty('--text-main', t.text);
+      if (t.muted) root.setProperty('--text-muted', t.muted);
+      if (t.primary) root.setProperty('--primary-color', t.primary);
+      if (t.font) root.setProperty('--font-family', t.font);
+      if (t.radius) root.setProperty('--card-radius', t.radius + 'px');
     }
     document.getElementById('user-info').textContent =
       (ME.displayName || ME.username) + ' (' + (ROLE_LABELS[ME.role] || ME.role) + ')';

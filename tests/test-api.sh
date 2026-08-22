@@ -522,13 +522,16 @@ maj_annuaire "a.outils = { 'osm-bdc': { enabled: true } };"
 check "outil reactive : page -> 200" 200 "$(code -b $JAR $B/)"
 check "outil reactive : API -> 200" 200 "$(code -b $JAR $B/api/me)"
 
-# --- Accent de couleur partage ---------------------------------------------------
-maj_annuaire "a.theme = { primary: '#ff0000' };"
-THEME_PRIMARY=$(curl -s -b $JAR $B/api/me | python3 -c "import sys,json;print(json.load(sys.stdin)['theme']['primary'])")
-check "accent de couleur expose par /api/me" "#ff0000" "$THEME_PRIMARY"
+# --- Theme visuel partage (palette, police, arrondi) ------------------------------
+maj_annuaire "a.theme = { id: 'nord', bg: '#2e3440', cardBg: '#3b4252', text: '#eceff4', muted: '#a0aabf', primary: '#88c0d0', font: \"'JetBrains Mono', monospace\", radius: '8' };"
+THEME_JSON=$(curl -s -b $JAR $B/api/me | python3 -c "import sys,json;print(json.dumps(json.load(sys.stdin)['theme']))")
+check "accent (primary) expose par /api/me" "#88c0d0" "$(echo "$THEME_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('primary',''))")"
+check "fond (bg) expose par /api/me" "#2e3440" "$(echo "$THEME_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('bg',''))")"
+check "police exposee par /api/me" "'JetBrains Mono', monospace" "$(echo "$THEME_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('font',''))")"
+check "arrondi expose par /api/me" "8" "$(echo "$THEME_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin).get('radius',''))")"
 maj_annuaire "delete a.theme;"
-THEME_VIDE=$(curl -s -b $JAR $B/api/me | python3 -c "import sys,json;print(json.load(sys.stdin)['theme']['primary'])")
-check "accent absent -> chaine vide (accent statique inchange)" "" "$THEME_VIDE"
+THEME_VIDE=$(curl -s -b $JAR $B/api/me | python3 -c "import sys,json;print(json.load(sys.stdin)['theme'].get('primary',''))")
+check "theme absent -> chaine vide (variables statiques inchangees)" "" "$THEME_VIDE"
 
 # --- Anti-bruteforce (en dernier : verrouille l'IP) ------------------------------
 for i in 1 2 3 4 5; do curl -s -o /dev/null -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"faux"}'; done

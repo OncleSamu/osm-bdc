@@ -264,11 +264,12 @@ function estActif() {
   return annuaire.outils['osm-bdc'].enabled !== false;
 }
 
-// Accent de couleur partage (--primary-color), absent = accent statique
-// d'osm-theme.css inchange.
-function accentPartage() {
+// Theme partage (palette, police, arrondi), absent = variables statiques
+// d'osm-theme.css inchangees. Valeurs deja resolues cote OSM-ANNUAIRE (couleurs
+// hexa, police en pile CSS complete, arrondi en px) : rien a interpreter ici.
+function themePartage() {
   const annuaire = lireAnnuaire();
-  return (annuaire.theme && annuaire.theme.primary) || '';
+  return annuaire.theme || {};
 }
 
 let groups = readJSON(FILES.groups, []);
@@ -799,9 +800,9 @@ app.get('/api/me', requireAuth, (req, res) => {
     csrf: csrfTokenFor(req.session),
     // signal non bloquant, affiche en bandeau par le client
     defaultPassword: !!req.session.defaultPassword,
-    // accent de couleur partage (OSM-ANNUAIRE) : absent si non defini, le
-    // client garde alors l'accent statique d'osm-theme.css.
-    theme: { primary: accentPartage() }
+    // theme partage (OSM-ANNUAIRE) : cles absentes si non defini, le client
+    // garde alors les variables statiques d'osm-theme.css.
+    theme: themePartage()
   });
 });
 
