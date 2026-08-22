@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.13.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.14.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -1429,9 +1429,9 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     requête, pas seulement si absent), republié et revérifié ici : conventions
     (141/141), API (124/124), front (101/101), sans aucune régression.
 
-15. **v8.13 (état actuel, « OSM-ANNUAIRE gère les autres », pilote).** Demande explicite
+15. **v8.13 (« OSM-ANNUAIRE gère les autres », pilote — premier jet).** Demande explicite
     du propriétaire : au-delà des comptes, un endroit pour couper l'accès à un outil et
-    partager un accent de couleur. OSM-BDC est le pilote (implémentation de référence de
+    partager un thème visuel. OSM-BDC est le pilote (implémentation de référence de
     la suite, même méthode que les chantiers 4A/4B/4C).
 
     Garde d'activation : nouveau module `common/toolgate.js` (chantier 1), une fonction
@@ -1442,19 +1442,41 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     Page 503 minimale auto-suffisante (aucune dépendance à `osm-theme.css`, qui serait
     elle-même bloquée si la garde s'appliquait aux fichiers statiques).
 
-    Accent de couleur partagé (`--primary-color`) : `theme.primary`, lu dans la même
-    lecture d'`annuaire.json`, exposé dans `/api/me` (déjà appelée au chargement) et
-    appliqué côté client en `document.documentElement.style.setProperty(...)` — même
-    technique que `applyThemeVars` d'OSM-DASHBOARD, réutilisée à l'identique, aucun
-    nouvel appel réseau.
+    Premier jet du thème, réduit à un accent de couleur (`--primary-color`) seul :
+    `theme.primary`, lu dans la même lecture d'`annuaire.json`, exposé dans `/api/me`
+    et appliqué côté client — corrigé dès l'itération suivante (v8.14), voir plus bas :
+    ce n'était pas ce que le propriétaire avait demandé.
 
     Tests : `tests/test-api.sh` étendu (outil désactivé -> 503 sur page et API,
     réactivation, accent exposé/absent — 7 cas), `npm test` : 144 conventions
     (inchangé), 142 API (contre 133), 118 front (inchangé), 8 OIDC (inchangé). Vérifié
     en navigateur bout en bout : désactivation depuis OSM-ANNUAIRE → page 503 réelle,
     réactivation → normal, accent rouge → visible dans toute l'interface après
-    connexion. GRC, ITAM, INFRA, INCIDENT restent à convertir, vague par vague, dans une
-    itération séparée — voir `PLAN-SOCLE-SUITE-OSM.md`.
+    connexion.
+
+16. **v8.14 (état actuel, thème visuel complet corrigé).** Le premier jet (v8.13)
+    réduisait « thème visuel partagé » à `--primary-color` seul ; le propriétaire a
+    précisé vouloir **les 16 thèmes nommés d'OSM-DASHBOARD** (Nord, Dracula,
+    Catppuccin...), palette complète (fond, carte, texte, texte atténué, accent) +
+    police + arrondi. Corrigé dans la foulée.
+
+    `themePartage()` remplace `accentPartage()` : renvoie l'objet `theme` entier
+    d'`annuaire.json` (déjà résolu côté OSM-ANNUAIRE — couleurs hexa, police en pile
+    CSS complète, arrondi en px), exposé tel quel dans `/api/me`. Le client applique
+    chaque variable présente (`--bg-color`, `--card-bg`, `--text-main`, `--text-muted`,
+    `--primary-color`, `--font-family`, `--card-radius`) via
+    `document.documentElement.style.setProperty(...)` — toujours la même technique que
+    `applyThemeVars` d'OSM-DASHBOARD, étendue aux sept variables au lieu d'une seule ;
+    aucun nouvel appel réseau, aucune table de thèmes/polices à dupliquer côté OSM-BDC
+    (résolution entièrement faite par OSM-ANNUAIRE).
+
+    Tests : `tests/test-api.sh` réécrit pour le nouveau contrat (`theme` objet complet
+    au lieu de `primary` seul — 5 cas). `npm test` : 144 conventions (1 avertissement
+    non bloquant préexistant, sans lien), 145 API, 118 front, 8 OIDC. Vérifié en
+    navigateur bout en bout : thème « Nord » appliqué depuis OSM-ANNUAIRE → palette
+    complète visible dans toute l'interface après connexion, confirmée variable par
+    variable via `getComputedStyle`. GRC, ITAM, INFRA, INCIDENT restent à convertir,
+    vague par vague, dans une itération séparée — voir `PLAN-SOCLE-SUITE-OSM.md`.
 
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
