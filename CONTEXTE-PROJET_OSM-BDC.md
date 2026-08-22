@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.12.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.13.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -1428,6 +1428,33 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     l'outil courant. Corrigé dans `common/sso.js` (resynchronisation à chaque
     requête, pas seulement si absent), republié et revérifié ici : conventions
     (141/141), API (124/124), front (101/101), sans aucune régression.
+
+15. **v8.13 (état actuel, « OSM-ANNUAIRE gère les autres », pilote).** Demande explicite
+    du propriétaire : au-delà des comptes, un endroit pour couper l'accès à un outil et
+    partager un accent de couleur. OSM-BDC est le pilote (implémentation de référence de
+    la suite, même méthode que les chantiers 4A/4B/4C).
+
+    Garde d'activation : nouveau module `common/toolgate.js` (chantier 1), une fonction
+    `estActif()` locale (relit `annuaire.json`, déjà lu pour les comptes ; absent ou
+    illisible = actif, échoue toujours ouvert) injectée dans `requireToolEnabled`,
+    branchée en tout premier dans la chaîne de middlewares — avant session, CSRF et
+    fichiers statiques, pour qu'un outil désactivé ne serve ni page de connexion ni API.
+    Page 503 minimale auto-suffisante (aucune dépendance à `osm-theme.css`, qui serait
+    elle-même bloquée si la garde s'appliquait aux fichiers statiques).
+
+    Accent de couleur partagé (`--primary-color`) : `theme.primary`, lu dans la même
+    lecture d'`annuaire.json`, exposé dans `/api/me` (déjà appelée au chargement) et
+    appliqué côté client en `document.documentElement.style.setProperty(...)` — même
+    technique que `applyThemeVars` d'OSM-DASHBOARD, réutilisée à l'identique, aucun
+    nouvel appel réseau.
+
+    Tests : `tests/test-api.sh` étendu (outil désactivé -> 503 sur page et API,
+    réactivation, accent exposé/absent — 7 cas), `npm test` : 144 conventions
+    (inchangé), 142 API (contre 133), 118 front (inchangé), 8 OIDC (inchangé). Vérifié
+    en navigateur bout en bout : désactivation depuis OSM-ANNUAIRE → page 503 réelle,
+    réactivation → normal, accent rouge → visible dans toute l'interface après
+    connexion. GRC, ITAM, INFRA, INCIDENT restent à convertir, vague par vague, dans une
+    itération séparée — voir `PLAN-SOCLE-SUITE-OSM.md`.
 
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur

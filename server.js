@@ -28,6 +28,7 @@ const { buildBackupManager } = require('./lib/common/backup');
 const { exportHeaders } = require('./lib/common/exchange');
 const { buildSsoResolver } = require('./lib/common/sso');
 const { buildOidcClient } = require('./lib/common/oidc');
+const { requireToolEnabled } = require('./lib/common/toolgate');
 
 const PORT = parseInt(process.env.PORT || '3005', 10);
 const DATA_DIR = path.resolve(process.env.OSM_DATA_DIR || path.join(__dirname, 'data'));
@@ -253,6 +254,21 @@ function rosterAnnuaire() {
   return (annuaire.users || [])
     .filter(u => !u.deleted && !u.disabled && u.roles && u.roles['osm-bdc'])
     .map(u => ({ username: u.username, displayName: u.displayName, role: u.roles['osm-bdc'] }));
+}
+
+// Etat actif/inactif de l'outil (chantier "OSM-ANNUAIRE gere les autres") :
+// echoue ouvert si le fichier est illisible ou sans entree pour osm-bdc.
+function estActif() {
+  const annuaire = lireAnnuaire();
+  if (!annuaire.outils || !annuaire.outils['osm-bdc']) return true;
+  return annuaire.outils['osm-bdc'].enabled !== false;
+}
+
+// Accent de couleur partage (--primary-color), absent = accent statique
+// d'osm-theme.css inchange.
+function accentPartage() {
+  const annuaire = lireAnnuaire();
+  return (annuaire.theme && annuaire.theme.primary) || '';
 }
 
 let groups = readJSON(FILES.groups, []);
@@ -599,6 +615,11 @@ app.disable('x-powered-by');
 // aucune option a passer.
 app.use(hardeningHeaders());
 
+// Garde d'activation (chantier "OSM-ANNUAIRE gere les autres") : tout au
+// debut, avant session/CSRF/fichiers statiques, pour qu'un outil desactive
+// ne serve ni page de connexion ni API.
+app.use(requireToolEnabled({ nomAffiche: 'OSM-BDC', estActif }));
+
 app.use(express.json({ limit: '30mb' }));
 app.use(express.urlencoded({ extended: false }));
 
@@ -777,7 +798,10 @@ app.get('/api/me', requireAuth, (req, res) => {
     ...req.session.user,
     csrf: csrfTokenFor(req.session),
     // signal non bloquant, affiche en bandeau par le client
-    defaultPassword: !!req.session.defaultPassword
+    defaultPassword: !!req.session.defaultPassword,
+    // accent de couleur partage (OSM-ANNUAIRE) : absent si non defini, le
+    // client garde alors l'accent statique d'osm-theme.css.
+    theme: { primary: accentPartage() }
   });
 });
 

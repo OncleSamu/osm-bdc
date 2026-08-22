@@ -3795,6 +3795,11 @@ document.getElementById('btn-cancel-group').addEventListener('click', () => {
 (async function init() {
   try {
     ME = await api('/api/me');
+    // Accent de couleur partage (OSM-ANNUAIRE) : absent -> accent statique
+    // d'osm-theme.css inchange. Meme technique que applyThemeVars d'OSM-DASHBOARD.
+    if (ME.theme && ME.theme.primary) {
+      document.documentElement.style.setProperty('--primary-color', ME.theme.primary);
+    }
     document.getElementById('user-info').textContent =
       (ME.displayName || ME.username) + ' (' + (ROLE_LABELS[ME.role] || ME.role) + ')';
     if (ME.defaultPassword) document.getElementById('default-pass-banner').style.display = '';

@@ -10,4 +10,5 @@ ratelimit.js 6a504696cc4938c6cbbad4d7ecc5d0e2
 sanitize.js 8ae2d9435d5405acce9401e273e41a59
 session.js 3137e0e9f3a19fa89a28f676a7672bb7
 sso.js 1ccf05ee7eb026428b17bc81e7bbbc8e
+toolgate.js 498bf767047b6e24b9a07df5542d13b6
 osm-core.js bad9033f05068119786964192c90c192

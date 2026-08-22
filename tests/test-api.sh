@@ -503,6 +503,33 @@ check "import de l'export (articles et documents conserves)" ok "$IMPOK"
 check "sauvegarde de securite creee" 1 "$(ls "$DATA"/bdc-avant-import-*.json 2>/dev/null | wc -l)"
 check "acces restreint conserve apres import" 404 "$(code -b $JT $B/api/articles/$ART)"
 
+# --- Activation/desactivation (chantier "OSM-ANNUAIRE gere les autres") ---------
+# lireAnnuaire() relit le fichier a chaque requete (pas de cache) : muter le
+# meme annuaire.json partage suffit, aucun redemarrage de serveur necessaire.
+maj_annuaire() { # maj_annuaire <expression JS sur la variable a>
+  node -e "
+    const fs = require('fs');
+    const a = JSON.parse(fs.readFileSync('$ANNUAIRE_FILE', 'utf8'));
+    $1
+    fs.writeFileSync('$ANNUAIRE_FILE', JSON.stringify(a, null, 2));
+  "
+}
+maj_annuaire "a.outils = { 'osm-bdc': { enabled: false } };"
+check "outil desactive : page -> 503" 503 "$(code -b $JAR $B/)"
+check "outil desactive : API -> 503" 503 "$(code -b $JAR $B/api/me)"
+check "outil desactive : aucune page statique servie (login.html) -> 503" 503 "$(code $B/login.html)"
+maj_annuaire "a.outils = { 'osm-bdc': { enabled: true } };"
+check "outil reactive : page -> 200" 200 "$(code -b $JAR $B/)"
+check "outil reactive : API -> 200" 200 "$(code -b $JAR $B/api/me)"
+
+# --- Accent de couleur partage ---------------------------------------------------
+maj_annuaire "a.theme = { primary: '#ff0000' };"
+THEME_PRIMARY=$(curl -s -b $JAR $B/api/me | python3 -c "import sys,json;print(json.load(sys.stdin)['theme']['primary'])")
+check "accent de couleur expose par /api/me" "#ff0000" "$THEME_PRIMARY"
+maj_annuaire "delete a.theme;"
+THEME_VIDE=$(curl -s -b $JAR $B/api/me | python3 -c "import sys,json;print(json.load(sys.stdin)['theme']['primary'])")
+check "accent absent -> chaine vide (accent statique inchange)" "" "$THEME_VIDE"
+
 # --- Anti-bruteforce (en dernier : verrouille l'IP) ------------------------------
 for i in 1 2 3 4 5; do curl -s -o /dev/null -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"faux"}'; done
 check "6e tentative -> 429"                429 "$(code -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"faux"}')"
