@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.14.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.15.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -1477,6 +1477,34 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     complète visible dans toute l'interface après connexion, confirmée variable par
     variable via `getComputedStyle`. GRC, ITAM, INFRA, INCIDENT restent à convertir,
     vague par vague, dans une itération séparée — voir `PLAN-SOCLE-SUITE-OSM.md`.
+
+17. **v8.15 (état actuel) — intégration du contrat suite OSM (widgets
+    OSM-DASHBOARD).** `GET /api/osm-summary`, jeton dédié (`SUMMARY_TOKEN`, en-tête
+    `X-OSM-Token`), implémente le contrat de `osm-dashboard/lib/osm-suite.js`. Jeton
+    obligatoire : sans `SUMMARY_TOKEN` configuré, l'endpoint refuse toujours (posture
+    de la suite — les compteurs restent privés par défaut, même agrégés, même sans
+    PII). 3 indicateurs : Articles (total non supprimés), Brouillons, Documents.
+
+    **Chemin `/api/osm-summary`, pas `/api/summary`** : ce dernier existe déjà plus
+    bas dans `server.js` (page « Sommaire » du client, authentifiée par session, sans
+    rapport) — bogue réel trouvé en lançant les tests (la nouvelle route masquait
+    silencieusement l'ancienne, `Express` retient le premier gestionnaire qui répond).
+    Corrigé en choisissant un chemin distinct plutôt qu'en renommant la fonctionnalité
+    existante ; le contrat lui-même (`lib/osm-suite.js` côté OSM-DASHBOARD) a été
+    ajusté en conséquence, `/api/summary` → `/api/osm-summary`, plus spécifique à la
+    suite pour éviter ce type de collision sur un futur outil aussi.
+
+    Placée **avant** le middleware global `app.use('/api', requireAuth, csrfProtection)` :
+    ce n'est pas un compte humain qui appelle cette route, l'authentification par
+    jeton le remplace entièrement.
+
+    Tests : `tests/test-api.sh` étendu (401 sans jeton, 401 mauvais jeton, 200 bon
+    jeton, forme de la réponse — 6 cas). `npm test` : 144 conventions (1 avertissement
+    non bloquant préexistant, sans lien), 151 API (contre 145, dont la correction du
+    conflit de route qui faisait échouer le test « sommaire : totaux et filtrage par
+    accès »), 118 front, 8 OIDC. Vérifié bout en bout via le vrai proxy d'OSM-DASHBOARD
+    (`GET /api/osm-summary` côté dashboard, `ALLOW_PRIVATE_NET` et jeton activés
+    temporairement pour la vérification puis retirés) : indicateurs live corrects.
 
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
