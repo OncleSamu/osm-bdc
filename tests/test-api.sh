@@ -38,7 +38,7 @@ seed_compte() { # seed_compte <username> <displayName> <role> <password>
 }
 seed_compte "admin" "Administrateur" "admin" "ChangeMoi123!"
 
-OSM_DATA_DIR="$DATA" OSM_ANNUAIRE_FILE="$ANNUAIRE_FILE" SESSION_SECRET=test PORT=$PORT node server.js > "$DATA/server.log" 2>&1 &
+OSM_DATA_DIR="$DATA" OSM_ANNUAIRE_FILE="$ANNUAIRE_FILE" SESSION_SECRET=test SUMMARY_TOKEN="jeton-test" PORT=$PORT node server.js > "$DATA/server.log" 2>&1 &
 SRV=$!
 trap 'kill $SRV 2>/dev/null; rm -rf "$DATA" "$JAR" "$ANNUAIRE_DATA"' EXIT
 for i in $(seq 1 20); do curl -s -o /dev/null "$B/login.html" && break; sleep 0.3; done
@@ -532,6 +532,15 @@ check "arrondi expose par /api/me" "8" "$(echo "$THEME_JSON" | python3 -c "impor
 maj_annuaire "delete a.theme;"
 THEME_VIDE=$(curl -s -b $JAR $B/api/me | python3 -c "import sys,json;print(json.load(sys.stdin)['theme'].get('primary',''))")
 check "theme absent -> chaine vide (variables statiques inchangees)" "" "$THEME_VIDE"
+
+# --- Integration suite OSM (/api/osm-summary, widget OSM-DASHBOARD) -------------------
+check "summary sans jeton -> 401" 401 "$(code $B/api/osm-summary)"
+check "summary mauvais jeton -> 401" 401 "$(code -H 'X-OSM-Token: faux' $B/api/osm-summary)"
+check "summary bon jeton -> 200" 200 "$(code -H 'X-OSM-Token: jeton-test' $B/api/osm-summary)"
+SUMMARY_JSON=$(curl -s -H 'X-OSM-Token: jeton-test' $B/api/osm-summary)
+check "summary : statut ok" ok "$(echo "$SUMMARY_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['status'])")"
+check "summary : 3 indicateurs" 3 "$(echo "$SUMMARY_JSON" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['metrics']))")"
+check "summary : libelle Articles present" ok "$(echo "$SUMMARY_JSON" | python3 -c "import sys,json;d=json.load(sys.stdin);print('ok' if any(m['label']=='Articles' for m in d['metrics']) else 'ko')")"
 
 # --- Anti-bruteforce (en dernier : verrouille l'IP) ------------------------------
 for i in 1 2 3 4 5; do curl -s -o /dev/null -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"faux"}'; done

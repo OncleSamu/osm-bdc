@@ -31,4 +31,8 @@ services:
       # - OSM_SESSIONS_DIR=/sessions
       # volumes:
       #   - ../osm-sessions-partagees:/sessions
+      # Integration suite OSM (widget OSM-DASHBOARD) : /api/osm-summary refuse
+      # toujours sans ce jeton. A definir avec la meme valeur que le widget
+      # correspondant dans OSM-DASHBOARD (en-tete X-OSM-Token).
+      # - SUMMARY_TOKEN=a-remplacer-par-une-chaine-aleatoire-longue
     restart: unless-stopped

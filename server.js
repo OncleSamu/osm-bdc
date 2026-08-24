@@ -19,7 +19,7 @@ const crypto = require('crypto');
 // changement dans /srv/osm_suite/common/ puis resynchroniser.
 const { verifyPassword, MIN_LENGTH: PASSWORD_MIN } = require('./lib/common/auth');
 const { FileSessionStore } = require('./lib/common/session');
-const { tokenFor: csrfTokenFor, csrfProtection } = require('./lib/common/csrf');
+const { tokenFor: csrfTokenFor, csrfProtection, safeEqual: csrfSafeEqual } = require('./lib/common/csrf');
 const { LoginLimiter } = require('./lib/common/ratelimit');
 const { readJSON, writeJSON } = require('./lib/common/atomic');
 const { hardeningHeaders, DEFAULT_CSP } = require('./lib/common/http');
@@ -806,6 +806,33 @@ app.get('/api/me', requireAuth, (req, res) => {
   });
 });
 
+// Integration suite OSM (OSM-DASHBOARD, lib/osm-suite.js) : indicateurs agreges,
+// jeton dedie (X-OSM-Token), independant des comptes humains. Jeton obligatoire :
+// sans SUMMARY_TOKEN configure, l'endpoint refuse toujours (posture de la suite).
+// Placee AVANT le middleware requireAuth+csrfProtection ci-dessous : ce n'est
+// pas un compte humain qui appelle cette route, mais l'authentification par
+// jeton la remplace entierement. Chemin /api/osm-summary et non /api/summary :
+// ce dernier existe deja plus bas (page "Sommaire" du client, authentifiee par
+// session) -- deux routes different a ete prefere a renommer une fonctionnalite
+// existante.
+const SUMMARY_TOKEN = process.env.SUMMARY_TOKEN || '';
+app.get('/api/osm-summary', (req, res) => {
+  if (!SUMMARY_TOKEN || !csrfSafeEqual(req.get('X-OSM-Token'), SUMMARY_TOKEN)) {
+    return res.status(401).json({ error: 'Jeton de lecture invalide ou absent.' });
+  }
+  const articles = state.articles.filter((a) => !a.deleted);
+  const documents = state.documents.filter((d) => !d.deleted);
+  const brouillons = articles.filter((a) => a.statut === 'brouillon').length;
+  res.json({
+    status: 'ok',
+    metrics: [
+      { label: 'Articles', value: articles.length, level: 'info' },
+      { label: 'Brouillons', value: brouillons, level: brouillons ? 'warn' : 'ok' },
+      { label: 'Documents', value: documents.length, level: 'info' }
+    ]
+  });
+});
+
 app.use('/api', requireAuth, csrfProtection);
 
 // --- Apercu de rendu (aucune ecriture) ----------------------------------------
@@ -1194,7 +1221,9 @@ app.get('/api/articles/:id', (req, res) => {
 });
 
 // Sommaire general : arborescence complete + contenu de chaque categorie,
-// filtre selon les acces. Sert la page "Sommaire" du client.
+// filtre selon les acces. Sert la page "Sommaire" du client. Sans rapport avec
+// /api/osm-summary plus haut (integration OSM-DASHBOARD, jeton dedie) : chemin
+// distinct choisi expres pour ne pas toucher cette route existante.
 app.get('/api/summary', (req, res) => {
   const user = req.session.user;
   const cats = visibleCategories(user);
