@@ -559,7 +559,7 @@ ANNUAIRE_FILE2="$ANNUAIRE_DATA2/annuaire.json"
 echo '{"users":[]}' > "$ANNUAIRE_FILE2"
 OSM_DATA_DIR="$DATA2" OSM_ANNUAIRE_FILE="$ANNUAIRE_FILE2" SESSION_SECRET=test PORT=$PORT2 node server.js > "$DATA2/log" 2>&1 &
 SRV2=$!
-sleep 1
+for i in $(seq 1 20); do curl -s -o /dev/null "$B2/login.html" && break; sleep 0.3; done
 check "ancien fichier de comptes archive au demarrage" 1 "$([ -f "$DATA2/users.json.pre-annuaire" ] && echo 1 || echo 0)"
 check "ancien fichier de comptes local absent" 0 "$([ -f "$DATA2/users.json" ] && echo 1 || echo 0)"
 kill $SRV2 2>/dev/null

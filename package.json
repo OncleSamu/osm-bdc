@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "bash tests/test-api.sh",
+    "test": "node tests/test-conventions.js && bash tests/test-api.sh && node tests/test-front.js",
     "test:front": "node tests/test-front.js",
     "test:conventions": "node tests/test-conventions.js",
     "test:oidc": "bash tests/test-oidc.sh",
