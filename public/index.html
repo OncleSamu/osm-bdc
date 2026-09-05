@@ -1161,6 +1161,22 @@ function resolveInternalRefsForExport(texte) {
   });
 }
 
+// Decalage des titres Markdown d'un niveau (phase 3g, brief 1.0), meme raison
+// et meme regle que le rendu serveur (renderContent(), server.js) : le fichier
+// exporte ci-dessous commence deja par "# " + le titre de la fiche, un "# "
+// tape par l'auteur dans le corps produirait donc un second titre de plus
+// haut niveau que celui de l'article lui-meme. Jamais applique dans un bloc de
+// code (ligne commencant par "#" a l'interieur d'une cloture ``` : non une
+// syntaxe de titre).
+function shiftMarkdownHeadings(md) {
+  let dansCode = false;
+  return String(md).split('\n').map(ligne => {
+    if (/^```/.test(ligne)) { dansCode = !dansCode; return ligne; }
+    if (dansCode) return ligne;
+    return ligne.replace(/^(#{1,6})(\s+)/, (m, dieses, espaces) => '#'.repeat(Math.min(dieses.length + 1, 6)) + espaces);
+  }).join('\n');
+}
+
 // Mise en forme en ligne : gras/italique/souligne/code/liens/images. Les
 // styles de police/couleur (span[style], mini-barre permanente) n'ont pas
 // d'equivalent Markdown standard - ignores ici comme le fait deja tout
@@ -1283,7 +1299,7 @@ function htmlNodeToMarkdown(root) { return mdBlocks(root).join('\n\n'); }
 // separee du declenchement du telechargement pour rester testable directement.
 function buildArticleMarkdown(article) {
   const corps = article.format === 'markdown'
-    ? resolveInternalRefsForExport(article.contenu || '')
+    ? shiftMarkdownHeadings(resolveInternalRefsForExport(article.contenu || ''))
     : htmlNodeToMarkdown(document.getElementById('article-body')).trim();
   return '# ' + String(article.titre || '').trim() + '\n\n' + corps + '\n';
 }

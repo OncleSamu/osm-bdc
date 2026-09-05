@@ -155,6 +155,21 @@ function placerCurseurDebut(win, el) {
     body: JSON.stringify({ titre: 'Article existant riche', format: 'html', statut: 'publie', categoryId: cat.id, contenu: contenuRiche })
   });
 
+  // Meme structure de titres que "Guide de sauvegarde" ci-dessus (une fois les
+  // niveaux Markdown decales, phase 3g), pour verifier que le sommaire, les
+  // ancres et le lien interne rendent a l'identique quel que soit le format
+  // d'origine : Titre 1 -> <h2>, Titre 2 -> <h3>, Titre 3 -> <h4> (v8.5).
+  await call('/api/articles', {
+    method: 'POST', headers: csrf,
+    body: JSON.stringify({
+      titre: 'Guide riche', format: 'html', statut: 'publie', categoryId: cat.id,
+      tags: ['sauvegarde'],
+      contenu: '<h2>Introduction</h2><p>Voir [[' + cible.ref + ']].</p>' +
+        '<h3>Restauration</h3><p>Texte concernant le prestataire externe.</p>' +
+        '<h3>Contrôles</h3><p>Fin.</p><h4>Detail</h4><p>x</p>'
+    })
+  });
+
   const b64 = (s) => Buffer.from(s).toString('base64');
   await call('/api/documents', {
     method: 'POST', headers: csrf,
@@ -200,13 +215,13 @@ function placerCurseurDebut(win, el) {
 
   // --- onglet Sommaire -------------------------------------------------------
   check('sommaire : totaux affiches',
-    /3 article\(s\), 2 document\(s\)/.test(txt('#summary-totals')), txt('#summary-totals'));
+    /4 article\(s\), 2 document\(s\)/.test(txt('#summary-totals')), txt('#summary-totals'));
   check('sommaire : arborescence rendue',
     /Sécurité/.test(txt('#summary-tree')) && /PSSI/.test(txt('#summary-tree')));
   check('sommaire : article epingle mis en avant', /Guide de sauvegarde/.test(txt('#summary-pinned')));
   check('sommaire : mes articles (auteur courant)',
     /Article cible/.test(txt('#summary-mine')) && /Guide de sauvegarde/.test(txt('#summary-mine')));
-  check('sommaire : modifies recemment', doc.querySelectorAll('#summary-recent .sum-item').length === 3);
+  check('sommaire : modifies recemment', doc.querySelectorAll('#summary-recent .sum-item').length === 4);
 
   // --- navigation vers un article via le sommaire ---------------------------
   const lien = [...doc.querySelectorAll('#summary-tree [data-sart]')]
@@ -222,6 +237,12 @@ function placerCurseurDebut(win, el) {
     doc.querySelectorAll('#article-toc .toc a').length === 4,
     String(doc.querySelectorAll('#article-toc .toc a').length));
   check('titres ancres pour la navigation interne', !!$('#article-body #sec-0'));
+  // Niveaux d'indentation du sommaire (phase 3g) : compares plus bas a ceux
+  // d'une fiche equivalente ecrite avec l'editeur riche, memes titres logiques
+  // (voir "article riche : ... memes niveaux de sommaire qu'une fiche Markdown").
+  const tocLevels = () => [...doc.querySelectorAll('#article-toc .toc li')]
+    .map(li => [...li.classList].find(c => c.startsWith('toc-l')) || 'toc-l1');
+  const tocMarkdown = tocLevels();
 
   const interne = $('#article-body a.internal-link');
   check('lien interne resolu avec le titre actuel',
@@ -250,7 +271,8 @@ function placerCurseurDebut(win, el) {
   interne.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(600);
   check('navigation par lien interne', /Article cible/.test(txt('#article-view h1')));
-  check('liens entrants listes', /Cité par 1 article/.test(txt('#article-view')));
+  // 2 et non 1 : "Guide riche" (phase 3g) cite aussi "Article cible" via [[...]].
+  check('liens entrants listes', /Cité par 2 article/.test(txt('#article-view')));
 
   // --- recherche plein texte -------------------------------------------------
   const champ = $('#search');
@@ -283,7 +305,9 @@ function placerCurseurDebut(win, el) {
   $('#f-contenu-md').dispatchEvent(new win.Event('input', { bubbles: true }));
   await wait(1200);
   const apercu = $('#md-preview-body').innerHTML;
-  check('apercu Markdown rendu', /<h1[^>]*>Essai<\/h1>/.test(apercu), apercu.slice(0, 120));
+  // <h2> et non <h1> (phase 3g) : les titres Markdown sont decales d'un niveau
+  // au rendu pour ne jamais doubler le <h1> propre a la page de l'article.
+  check('apercu Markdown rendu', /<h2[^>]*>Essai<\/h2>/.test(apercu), apercu.slice(0, 120));
   check('apercu : contenu assaini', !/script/i.test(apercu));
 
   $('#btn-toggle-preview').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
@@ -651,11 +675,20 @@ function placerCurseurDebut(win, el) {
   const cibleArticle = (await call('/api/articles')).find(a => a.titre === 'Article cible');
   const mdSource = win.buildArticleMarkdown({
     format: 'markdown', titre: 'Export brut',
-    contenu: 'Un lien vers [[' + cibleArticle.ref + ']] et un [[' + cibleArticle.ref + '|libellé choisi]].'
+    contenu: '# Sous-titre\n\nUn lien vers [[' + cibleArticle.ref + ']] et un [[' + cibleArticle.ref + '|libellé choisi]].\n\n```\n# pas un titre\n```'
   });
   check('export Markdown (source Markdown) : reference interne resolue en lien',
     mdSource.includes('[' + cibleArticle.titre + '](#' + cibleArticle.ref + ')') &&
     mdSource.includes('[libellé choisi](#' + cibleArticle.ref + ')'), mdSource);
+  // phase 3g : le fichier exporte commence deja par "# " + le titre de la
+  // fiche (ligne precedente) - un "# " du corps doublerait ce titre, decale
+  // donc en "## " comme au rendu (renderContent(), server.js) ; jamais a
+  // l'interieur d'un bloc de code.
+  check('export Markdown (source Markdown) : titre du corps decale, jamais au dela d\'un titre unique de fiche',
+    mdSource.startsWith('# Export brut\n\n') && /^## Sous-titre$/m.test(mdSource) && !/^# Sous-titre$/m.test(mdSource),
+    mdSource);
+  check('export Markdown (source Markdown) : "#" dans un bloc de code non converti',
+    mdSource.includes('```\n# pas un titre\n```'), mdSource);
 
   $('#btn-edit-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(400);
@@ -971,6 +1004,63 @@ function placerCurseurDebut(win, el) {
   await wait(2500);   // enregistrement + rechargement des listes + rendu de la page
   check('Ctrl+S : enregistrement puis retour sur la page de l\'article, comme le bouton',
     !estVisible(win, $('#edit-panel')) && estVisible(win, $('#article-view')));
+
+  // --- coherence des deux editeurs (brief 3g) --------------------------------------
+  // Meme sommaire, memes ancres, meme resolution du lien interne et memes
+  // etiquette/recherche qu'une fiche Markdown equivalente (voir tocMarkdown,
+  // capture plus haut sur "Guide de sauvegarde") : "rendent aussi bien" ne
+  // doit pas dependre du format d'origine.
+  $('#btn-close-view').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+  goTo(win, doc, 'Guide riche');
+  await wait(700);
+  check('article riche : fiche affichee', /Guide riche/.test(txt('#article-view')));
+  check('article riche : sommaire genere avec le meme nombre de titres qu\'une fiche Markdown equivalente',
+    doc.querySelectorAll('#article-toc .toc a').length === 4,
+    String(doc.querySelectorAll('#article-toc .toc a').length));
+  const tocRiche = tocLevels();
+  check('article riche : memes niveaux de sommaire qu\'une fiche Markdown pour les memes titres logiques',
+    JSON.stringify(tocRiche) === JSON.stringify(tocMarkdown), tocRiche.join(',') + ' vs ' + tocMarkdown.join(','));
+  check('article riche : titres ancres comme sur une fiche Markdown', !!$('#article-body #sec-0'));
+
+  const interneRiche = $('#article-body a.internal-link');
+  check('article riche : lien interne resolu comme sur une fiche Markdown',
+    interneRiche && interneRiche.textContent === 'Article cible' && !interneRiche.classList.contains('broken'),
+    interneRiche ? interneRiche.textContent : 'absent');
+
+  check('article riche : etiquette affichee comme sur une fiche Markdown', !!$('#article-view [data-tag]'), txt('#article-view'));
+
+  const champRiche = $('#search');
+  champRiche.value = 'prestataire externe';
+  champRiche.dispatchEvent(new win.Event('input', { bubbles: true }));
+  await wait(900);
+  check('article riche : trouve par la recherche plein texte comme une fiche Markdown',
+    /Guide riche/.test(txt('#search-results')) && /trouvé dans : contenu/.test(txt('#search-results')));
+  $('#btn-clear-search').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(300);
+
+  // --- passage d'un format a l'autre : reste sur (brief 3g) ------------------------
+  // La bascule ne convertit jamais automatiquement (decision v2, deja actee) :
+  // verifie que l'avertissement previent bien l'auteur ET que rien n'est
+  // ecrase cote serveur tant que l'edition n'est pas explicitement enregistree.
+  goTo(win, doc, 'Guide riche');
+  await wait(700);
+  const avantBascule = (await call('/api/articles')).find(a => a.titre === 'Guide riche');
+  $('#btn-edit-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  const alertesAvant = erreurs.length;
+  $('#f-format').value = 'markdown';
+  $('#f-format').dispatchEvent(new win.Event('change', { bubbles: true }));
+  check('bascule de format : avertissement affiche (aucune conversion automatique)',
+    erreurs.length === alertesAvant + 1 && /n.est pas converti automatiquement/.test(erreurs[erreurs.length - 1]),
+    erreurs.slice(alertesAvant).join(' | '));
+
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  const apresAnnulation = (await call('/api/articles')).find(a => a.titre === 'Guide riche');
+  check('bascule annulee : format et contenu inchanges cote serveur',
+    apresAnnulation.format === avantBascule.format && apresAnnulation.contenu === avantBascule.contenu,
+    apresAnnulation.format);
 
   console.log('\nResultat : ' + pass + ' reussis, ' + fail + ' echoues');
   if (erreurs.length) console.log('Messages captures : ' + erreurs.join(' | '));

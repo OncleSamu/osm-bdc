@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.25.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.26.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -2035,6 +2035,73 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     sélection dans l'éditeur riche, flèche Haut/Bas déplaçant le focus entre
     deux blocs de texte, Ctrl+S enregistrant et revenant sur la page de
     l'article sans déclencher la boîte de dialogue native du navigateur.
+
+28. **v8.26 — chantier « OSM-BDC 1.0 », phase 3g : cohérence des deux
+    éditeurs.** Portée du brief : vérifier qu'un article Markdown et un
+    article éditeur riche rendent aussi bien, et que le passage de l'un à
+    l'autre reste sûr. Un vrai défaut trouvé en auditant, pas seulement une
+    vérification à vide.
+
+    **Défaut trouvé : doublon de `<h1>` et sommaire d'article mal indenté
+    pour les fiches Markdown.** La page d'un article a déjà son propre
+    `<h1>` (le titre de la fiche, v5). L'éditeur riche le savait déjà :
+    « Titre 1 » n'y descend jamais plus bas que `<h2>` (`HEADING_TAG`, v8.5),
+    précisément pour ne jamais produire un second `<h1>` dans `#article-body`.
+    Le format Markdown, lui, laissait `# ` produire un vrai `<h1>` via
+    `marked` — un doublon sémantique sur la page, et une indentation du
+    sommaire d'article (`.toc-l1`/`.toc-l2`, `style.css`) différente entre
+    les deux formats pour un même niveau logique de titre (le « Titre 1 » de
+    l'éditeur riche atterrissait au même niveau que le « `## ` » Markdown,
+    pas son « `# ` »). Corrigé en décalant d'un niveau tout titre Markdown au
+    rendu (`marked.use({renderer:{heading}})`, `server.js`, capé à `<h6>`) :
+    `# ` devient `<h2>`, `###### ` reste `<h6>`. Seul `contenuHtml` est
+    concerné, jamais `article.contenu` (le Markdown source de l'auteur, ni
+    l'extraction du titre à l'import — `import-markdown` — qui lit `contenu`
+    directement, pas le rendu). Même défaut, même correction du côté de
+    l'export inverse : « Exporter en Markdown » (v8.22) préfixe déjà le
+    fichier exporté par `# ` + le titre de la fiche — un `# ` du corps d'un
+    article Markdown y créait le même doublon, cette fois dans le fichier
+    exporté plutôt que sur la page. Corrigé par un `shiftMarkdownHeadings()`
+    dédié côté client (public/index.html), qui décale les lignes de titre du
+    texte source avant export — jamais à l'intérieur d'un bloc de code
+    (\`\`\`). La branche éditeur riche de l'export n'était pas concernée :
+    elle convertit déjà `<h2>` en `## ` (un niveau sous le `# ` du titre de
+    fiche qu'elle ajoute elle-même), correcte depuis son origine.
+
+    **Vérification de la parité, sans autre défaut trouvé** : nouvelle fiche
+    éditeur riche (« Guide riche ») construite avec exactement la même
+    structure logique de titres, le même lien interne et la même étiquette
+    que la fiche Markdown de référence (« Guide de sauvegarde ») déjà
+    présente dans les fixtures de test — sommaire, ancres, résolution du
+    lien interne, étiquette cliquable et recherche plein texte comparés un à
+    un entre les deux, tous identiques. Confirme que le reste du pipeline de
+    lecture (`buildToc()`, `linkInternalRefs()`, recherche, étiquettes) est
+    déjà agnostique du format d'origine — seul le niveau de titre en sortie
+    de `marked` ne l'était pas.
+
+    **Bascule entre formats : déjà sûre, vérifiée explicitement.** Décision
+    v2 déjà actée (aucune conversion automatique HTML ↔ Markdown à la
+    bascule) : confirmé que l'avertissement s'affiche bien à chaque bascule
+    où l'autre format porte du contenu, et que rien n'est perdu côté serveur
+    tant que l'édition n'est pas explicitement enregistrée — `Annuler`
+    referme le formulaire sans qu'aucun `PUT` n'ait jamais été émis, format
+    et contenu d'origine intacts. Aucun changement de code necessaire ici,
+    seulement un test qui le prouve.
+
+    Tests : `tests/test-api.sh`/`tests/test-front.js` — 3 assertions
+    existantes mises à jour (`<h1>` → `<h2>` sur le rendu Markdown, l'aperçu
+    et le sommaire d'un article) ; `tests/test-front.js` étendu de 11 cas :
+    2 sur le décalage à l'export (corps décalé, `#` intact dans un bloc de
+    code), 8 comparant « Guide riche » à « Guide de sauvegarde » (sommaire,
+    niveaux d'indentation identiques, ancres, lien interne, étiquette,
+    recherche) et 1 sur la bascule de format (avertissement affiché,
+    contenu serveur inchangé après annulation) ; 3 assertions de comptage
+    ajustées pour la nouvelle fiche de fixture (totaux du sommaire,
+    « modifiés récemment », liens entrants sur la cible partagée). `npm
+    test` : 146 conventions, 207 API, 163 front, tous au vert. Vérifié en
+    navigateur réel : les deux fiches (Markdown et éditeur riche, même
+    structure de titres) affichent un sommaire d'article visuellement
+    identique, indentation comprise, et le même lien interne résolu.
 
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur

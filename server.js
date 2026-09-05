@@ -10,6 +10,19 @@
 const express = require('express');
 const session = require('express-session');
 const { marked } = require('marked');
+// Decalage des titres Markdown d'un niveau (phase 3g, brief 1.0) : la page d'un
+// article a deja son propre <h1> (le titre de la fiche) - un "# " tape par
+// l'auteur produirait sinon un second <h1> dans #article-body, absent de
+// l'editeur riche (dont "Titre 1" ne descend jamais plus haut que <h2>, voir
+// HEADING_TAG cote client) et faussant au passage l'indentation du sommaire
+// d'article (.toc-l1/.toc-l2, public/style.css) entre les deux formats pour
+// un meme niveau logique. Le contenu source (article.contenu) n'est pas
+// touche, seul le rendu (contenuHtml) l'est - voir aussi buildArticleMarkdown()
+// cote client, meme correction a l'export inverse.
+marked.use({ renderer: { heading({ tokens, depth }) {
+  const d = Math.min(depth + 1, 6);
+  return '<h' + d + '>' + this.parser.parseInline(tokens) + '</h' + d + '>\n';
+} } });
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');

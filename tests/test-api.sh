@@ -92,7 +92,11 @@ check "rendu Markdown assaini" ok "$(python3 - "$DATA/md.json" << 'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
 c = a['contenuHtml']
-ok = ('<h1>' in c and '<strong>gras</strong>' in c and '<li>item 1</li>' in c
+# <h2> et non <h1> (phase 3g) : la page a deja son propre <h1> (titre de la
+# fiche), les titres Markdown sont decales d'un niveau au rendu pour ne
+# jamais le doubler - le "# Titre" tape par l'auteur reste inchange dans
+# a['contenu'], seul contenuHtml est decale.
+ok = ('<h2>' in c and '<strong>gras</strong>' in c and '<li>item 1</li>' in c
       and 'https://ssi.gouv.fr' in c and '<table>' in c
       and 'script' not in c and a['format'] == 'markdown' and a['contenu'].startswith('# Titre'))
 print('ok' if ok else 'ko')
@@ -380,7 +384,9 @@ import sys,json;a=json.load(sys.stdin);print('ok' if len(a.get('backlinks',[]))=
 # --- Apercu Markdown ---------------------------------------------------------------
 check "apercu : rendu identique et assaini" ok "$(A -X POST $B/api/preview -d '{"format":"markdown","contenu":"# Titre\n\n**gras**\n\n<script>alert(1)</script>"}' | python3 -c "
 import sys,json;h=json.load(sys.stdin)['html']
-print('ok' if '<h1>Titre</h1>' in h and '<strong>gras</strong>' in h and 'script' not in h else 'ko : '+h)")"
+# <h2> et non <h1> (phase 3g) : voir le commentaire de meme raison plus haut
+# ('rendu Markdown assaini').
+print('ok' if '<h2>Titre</h2>' in h and '<strong>gras</strong>' in h and 'script' not in h else 'ko : '+h)")"
 check "apercu sans session -> 401" 401 "$(code -X POST $B/api/preview -H 'Content-Type: application/json' -d '{"format":"markdown","contenu":"x"}')"
 
 # --- Recherche plein texte ----------------------------------------------------------
