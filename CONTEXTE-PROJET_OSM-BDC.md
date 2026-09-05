@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.26.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.27.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -2103,6 +2103,21 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     structure de titres) affichent un sommaire d'article visuellement
     identique, indentation comprise, et le même lien interne résolu.
 
+29. **v8.27 — chantier « OSM-BDC 1.0 », phase 4 : non-buts assumés.** Phase
+    documentaire pure, aucun changement de code. Les quatre non-buts du brief
+    écrits noir sur blanc au §7 bis : collaboration lourde au-delà du fil de
+    commentaires, annotations ancrées façon Google Docs, prévisualisation
+    bureautique (reclassée depuis le §7, où elle figurait à tort comme un
+    simple report), mode hors ligne/PWA. Contradiction trouvée en vérifiant
+    le cinquième point du brief (« recherche dans les PDF, uniquement si
+    aucune solution JS pure n'est trouvée ») : le §7 point 5 le listait
+    encore comme non fait, alors qu'une solution (`pdf-parse`) avait déjà été
+    retenue et livrée en phase 3a (v8.20) — corrigé au passage, ce n'était
+    donc pas un non-but à documenter mais un oubli de mise à jour du §7.
+    Aucun test à écrire ni à faire tourner (rien n'a changé dans le
+    comportement de l'outil) ; `npm test` revérifié malgré tout par prudence,
+    inchangé : 146 conventions, 207 API, 163 front.
+
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
 motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit figurer au
@@ -2141,12 +2156,16 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
      en cours d'écriture et exfiltre les données. Le projet doit vivre dans le
      système de fichiers Linux (`~/osm/osm-bdc`), ce qui est aussi bien plus rapide.
 
-4. **Prévisualisation des formats bureautiques** (Word, Excel, PowerPoint) : non
-   traitée, faute d'une solution sans dépendance lourde. Les fichiers restent
-   téléchargeables. À réexaminer si le besoin se confirme.
-5. **Recherche dans les PDF** : la recherche plein texte couvre les articles mais pas
-   le texte contenu dans les documents déposés. Nécessiterait une extraction à
-   l'import (bibliothèque JS pure à évaluer, pas de dépendance native).
+4. ~~**Prévisualisation des formats bureautiques**~~ (Word, Excel, PowerPoint) —
+   **reclassé non-but assumé de la 1.0** (brief, phase 4, v8.27) : voir §7 bis.
+   Les fichiers restent téléchargeables.
+5. ~~**Recherche dans les PDF**~~ — **fait en v8.20** (phase 3a du brief 1.0) :
+   extraction du texte à l'import (`pdf-parse`, bibliothèque JS pure, aucune
+   dépendance native — voir §3 « Recherche plein texte »), la recherche plein
+   texte couvre désormais aussi le contenu des documents déposés. Ce point du
+   brief 1.0 (phase 4) était conditionnel — « uniquement si aucune solution JS
+   pure n'est trouvée » — la condition ne s'est pas réalisée, ce n'est donc pas
+   un non-but : voir §7 bis.
 6. ~~**Sauvegarde des fichiers binaires**~~ — **fait en v8.17** : les sauvegardes
    (automatiques, manuelles, de sécurité) incluent désormais une copie de
    `attachments/` et `documents/` ; voir §3 « Sauvegardes périodiques automatiques »
@@ -2183,6 +2202,38 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
    fait en v8.5) ; date de revue par article (v8.12, indicateur de contenu périmé
    posé explicitement par l'auteur, sur le modèle simplifié des pastilles
    d'échéance d'OSM-INCIDENT).
+
+## 7 bis. Non-buts assumés de la 1.0 (brief « OSM-BDC 1.0 », phase 4)
+
+Décisions délibérées de ne **pas** implémenter, pas un oubli ni un report implicite —
+à ne pas réintroduire sans une décision explicite du propriétaire. Distinct du §7
+ci-dessus (travaux réels, non faits, dans un ordre conseillé) : ici, rien n'est prévu.
+
+1. **Collaboration lourde au-delà du fil de commentaires** : notifications, suivi de
+   lecture, mentions (`@utilisateur`). Le fil de commentaires (v8.23, activable) couvre
+   le besoin identifié — signaler, discuter, corriger. Tout le reste relèverait d'une
+   éventuelle 2.0, pas d'un correctif de stabilisation.
+2. **Annotations ancrées dans le texte** (façon Google Docs — sélection commentée en
+   marge, liée à une plage précise du contenu) : plus complexe et plus fragile que le
+   fil de commentaires par article (ancrage à maintenir à travers les modifications du
+   texte, les deux formats Markdown/éditeur riche, les exports) pour un usage principal
+   — une base de connaissance consultée et corrigée, pas un traitement de texte
+   collaboratif en temps réel.
+3. **Prévisualisation des formats bureautiques** (Word, Excel, PowerPoint) — reclassé
+   depuis le §7 (v8.27) : aucune bibliothèque JS pure de rendu fiable pour ces formats
+   sans dépendance lourde ni service externe. Les fichiers déposés restent
+   téléchargeables, comme n'importe quel autre document de la bibliothèque.
+4. **Mode hors ligne / PWA** : aucun service worker, aucun cache applicatif. L'outil
+   suppose une connexion au serveur pour toute lecture comme pour toute écriture,
+   cohérent avec le reste de la suite OSM (aucun autre outil n'est hors-ligne) et avec
+   son modèle de contrôle d'accès évalué côté serveur à chaque requête.
+
+Un cinquième point du brief était conditionnel, pas un non-but à proprement parler :
+« recherche dans les PDF, uniquement si aucune solution JS pure n'est trouvée ». Une
+solution existait (`pdf-parse`) et a été retenue dès la phase 3a (v8.20) — voir §7
+point 5 (corrigé) et §3 « Recherche plein texte ».
+
+---
 
 ## 8. Comment tester
 
