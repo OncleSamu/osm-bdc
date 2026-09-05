@@ -15,8 +15,8 @@
   <input type="search" class="global-search" id="search" placeholder="Rechercher dans tout le contenu (titres, texte, tags)">
   <span class="spacer"></span>
   <span class="user-info" id="user-info"></span>
-  <button class="btn secondary small" id="btn-export" style="display:none">Exporter JSON</button>
-  <button class="btn secondary small" id="btn-import" style="display:none">Importer JSON</button>
+  <button class="btn secondary small" id="btn-export" style="display:none" title="Structure et métadonnées uniquement, sans les fichiers déposés (pièces jointes, documents) : voir l'onglet Administration &gt; Sauvegardes pour une sauvegarde complète">Exporter JSON</button>
+  <button class="btn secondary small" id="btn-import" style="display:none" title="Remplace la structure et les métadonnées ; les fichiers déjà déposés sur cette instance ne sont ni supprimés ni modifiés">Importer JSON</button>
   <input type="file" id="import-file" accept="application/json" style="display:none">
   <a class="btn secondary small" href="/logout" style="text-decoration:none">Déconnexion</a>
 </header>
@@ -58,9 +58,19 @@
         <div id="summary-pinned"></div>
       </div>
       <div class="panel home-starter">
+        <h2>Mes favoris</h2>
+        <div class="muted home-starter-sub">Personnel : vos pages marquées, sans effet pour les autres.</div>
+        <div id="summary-favoris"></div>
+      </div>
+      <div class="panel home-starter">
         <h2>Mes articles</h2>
         <div class="muted home-starter-sub">Ce que vous avez rédigé.</div>
         <div id="summary-mine"></div>
+      </div>
+      <div class="panel home-starter">
+        <h2>Récemment consultés</h2>
+        <div class="muted home-starter-sub">Personnel : les pages que vous avez ouvertes.</div>
+        <div id="summary-perso-recent"></div>
       </div>
       <div class="panel home-starter">
         <h2>Modifiés récemment</h2>
@@ -110,7 +120,7 @@
       <div>
         <div class="panel" id="list-panel">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <h2 style="margin:0;flex:1" id="list-title">Tout le contenu</h2>
+            <div class="crumbs" style="flex:1;min-width:200px" id="list-crumbs"></div>
             <button class="btn secondary small" id="btn-export-branch" style="display:none">Exporter la branche en PDF</button>
             <button class="btn secondary small" id="btn-adv-toggle">Recherche avancée</button>
             <span id="write-actions" style="display:none">
@@ -524,6 +534,15 @@ systemctl restart nginx
         </label>
         <button class="btn primary small" id="btn-save-settings">Enregistrer</button>
       </div>
+      <div class="muted" style="margin:14px 0 6px 0">
+        Fil de discussion en bas de chaque article. Tout compte authentifié peut y
+        écrire, y compris en lecture seule ; un commentaire ne peut être retiré
+        que par son auteur ou un administrateur. Désactivé par défaut.
+      </div>
+      <label class="field" style="display:flex;align-items:center;gap:8px;margin:0">
+        <input type="checkbox" id="set-comments" style="width:auto">
+        Activer les commentaires
+      </label>
     </div>
     <div class="panel">
       <div style="display:flex;align-items:center;gap:10px">
@@ -620,6 +639,11 @@ let ME = null;
 let ARTICLES = [];
 let DOCUMENTS = [];
 let CATEGORIES = [];
+let INSTANCE_SETTINGS = { title: '', commentsEnabled: false };
+// Favoris personnels de l'utilisateur courant (brief 3e) : cache client d'un
+// tableau {type, id}, rafraichi apres chaque bascule pour que le bouton de la
+// fiche ouverte reflete toujours l'etat reel.
+let MY_FAVORIS = [];
 let GROUPS = [];
 let USERS = [];
 let currentFilter = { catId: undefined, pinned: false, status: '', type: '', search: '' };
@@ -713,6 +737,7 @@ const ACTION_LABELS = {
   import: 'Import complet',
   compte_creation: 'Création de compte', compte_modification: 'Modification de compte',
   compte_suppression: 'Suppression de compte',
+  commentaire_ajout: 'Commentaire ajouté', commentaire_suppression: 'Commentaire supprimé',
   categories: 'Catégories' // anciennes entrees v1
 };
 
@@ -782,6 +807,7 @@ async function loadAll() {
   [ARTICLES, DOCUMENTS, CATEGORIES] = await Promise.all([
     api('/api/articles'), api('/api/documents'), api('/api/categories')
   ]);
+  await loadMyFavoris();
   renderSidebar();
   renderList();
   if (document.getElementById('tab-sommaire').style.display !== 'none') {
@@ -817,15 +843,7 @@ function renderSidebar() {
     b.addEventListener('click', (e) => { e.stopPropagation(); toggleBranch(parseInt(b.dataset.branch, 10)); });
   });
   document.querySelectorAll('.cat-item').forEach(el => {
-    el.addEventListener('click', () => {
-      if (!leaveEditIfNeeded()) return;
-      closeView();
-      const key = el.dataset.cat;
-      currentFilter.catId = key === '__all__' ? undefined : (key === '__none__' ? null : parseInt(key, 10));
-      currentFilter.pinned = el.dataset.pinned === '1';
-      renderSidebar();
-      renderList();
-    });
+    el.addEventListener('click', () => selectCategory(el.dataset.cat, el.dataset.pinned === '1'));
     // Cible du glisser-depose d'un article (voir moveArticleToCategory) : toute
     // categorie reelle, "Sans categorie" comprise ("__all__" et "Articles epingles"
     // ne sont pas des categories, exclues).
@@ -864,20 +882,87 @@ function isHidden(cat) {
   return false;
 }
 
+// Selection d'une categorie (ou d'un des deux filtres speciaux __all__/__none__,
+// ou des articles epingles) : point d'entree commun a la barre laterale, au fil
+// d'Ariane et aux vignettes de sous-categories, pour que les trois affichent
+// toujours le meme etat plutot que de risquer de diverger.
+function selectCategory(key, pinned) {
+  if (!leaveEditIfNeeded()) return;
+  closeView();
+  currentFilter.catId = key === '__all__' ? undefined : (key === '__none__' ? null : parseInt(key, 10));
+  currentFilter.pinned = !!pinned;
+  renderSidebar();
+  renderList();
+}
+
+// Chevron de depliage (dessine, pas un caractere +/- : conventions §2.1, tolere
+// car SVG inline au tracé currentColor). Pointe a droite replie, tourne de 90°
+// deplie - meme logique visuelle que l'arborescence de dossiers de Notion/Obsidian.
+function chevronSvg() {
+  return '<svg class="tree-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">' +
+    '<path d="M3 2l4 3-4 3" fill="none" stroke="currentColor" stroke-width="1.6" ' +
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>';
+}
+
 function catItem(key, pinned, label, count, depth, restricted, catId, hasChildren) {
   const active = (pinned === currentFilter.pinned) && (
     (key === '__all__' && currentFilter.catId === undefined) ||
     (key === '__none__' && currentFilter.catId === null) ||
     (String(currentFilter.catId) === key));
+  const open = catId && !collapsed.has(catId);
   const chevron = hasChildren
-    ? '<button class="branch-toggle" data-branch="' + catId + '" title="Replier ou déplier">' +
-      (collapsed.has(catId) ? '+' : '-') + '</button>'
+    ? '<button class="branch-toggle' + (open ? ' is-open' : '') + '" data-branch="' + catId +
+      '" title="' + (open ? 'Replier' : 'Déplier') + '">' + chevronSvg() + '</button>'
     : (catId ? '<span class="branch-spacer"></span>' : '');
   return '<div class="cat-item' + (active ? ' active' : '') + '" data-cat="' + key +
-    '" data-pinned="' + (pinned ? '1' : '') + '" style="padding-left:' + (10 + depth * 16) + 'px">' +
-    chevron + '<span style="flex:1">' + esc(label) +
+    '" data-pinned="' + (pinned ? '1' : '') + '" style="padding-left:' + (8 + depth * 18) + 'px">' +
+    chevron + '<span class="cat-label">' + esc(label) +
     (restricted ? ' <span class="lock-mark" title="Accès restreint">[R]</span>' : '') +
     '</span><span class="count">' + count + '</span></div>';
+}
+
+// --- Fil d'Ariane et vignettes de sous-categories (zone de contenu) ----------
+// Meme esprit que la barre laterale mais dans la zone principale : hierarchie
+// lisible sans devoir revenir dans la colonne de gauche a chaque niveau.
+function catChainClient(id) {
+  const chain = [];
+  let c = catById(id);
+  let guard = 0;
+  while (c && guard++ < 50) { chain.unshift(c); c = catById(c.parentId); }
+  return chain;
+}
+
+function breadcrumbHtml() {
+  if (currentFilter.pinned) return '<span class="crumb-current">Articles épinglés</span>';
+  if (currentFilter.catId === null) return '<span class="crumb-current">Sans catégorie</span>';
+  if (currentFilter.catId === undefined) return '<span class="crumb-current">Tout le contenu</span>';
+  const chain = catChainClient(currentFilter.catId);
+  let html = '<button class="crumb-link" data-crumb="__all__">Tout le contenu</button>';
+  chain.forEach((c, i) => {
+    const isLast = i === chain.length - 1;
+    html += '<span class="crumb-sep">/</span>';
+    html += isLast
+      ? '<span class="crumb-current">' + esc(c.name) +
+        (c.restricted ? ' <span class="lock-mark" title="Accès restreint">[R]</span>' : '') + '</span>'
+      : '<button class="crumb-link" data-crumb="' + c.id + '">' + esc(c.name) + '</button>';
+  });
+  return html;
+}
+
+// Sous-categories directes de la categorie affichee, presentees comme des
+// vignettes cliquables (equivalent des sous-pages listees par Notion) : une
+// deuxieme facon de descendre dans l'arborescence sans repasser par la colonne
+// de gauche. Absent si aucun filtre de categorie reel n'est actif.
+function subCatTilesHtml() {
+  if (currentFilter.pinned || typeof currentFilter.catId !== 'number') return '';
+  const kids = childrenOf(currentFilter.catId);
+  if (!kids.length) return '';
+  return '<div class="subcat-tiles">' + kids.map(c => {
+    return '<button class="subcat-tile" data-subcat="' + c.id + '">' +
+      '<span class="subcat-name">' + esc(c.name) +
+      (c.restricted ? ' <span class="lock-mark" title="Accès restreint">[R]</span>' : '') + '</span>' +
+      '<span class="subcat-count">' + countFor(c.id) + '</span></button>';
+  }).join('') + '</div>';
 }
 
 // --- Liste articles + documents ------------------------------------------------
@@ -914,18 +999,18 @@ function renderList() {
   const showDocs = currentFilter.type !== 'articles';
   const articles = showArticles ? filteredArticles() : [];
   const docs = showDocs ? filteredDocuments() : [];
-  let title = 'Tout le contenu';
-  if (currentFilter.pinned) title = 'Articles épinglés';
-  else if (currentFilter.catId === null) title = 'Sans catégorie';
-  else if (currentFilter.catId !== undefined) title = catPath(currentFilter.catId);
-  document.getElementById('list-title').textContent = title + ' (' + (articles.length + docs.length) + ')';
+  document.getElementById('list-crumbs').innerHTML =
+    breadcrumbHtml() + '<span class="crumb-count">' + (articles.length + docs.length) + '</span>';
+  document.querySelectorAll('#list-crumbs [data-crumb]').forEach(btn => {
+    btn.addEventListener('click', () => selectCategory(btn.dataset.crumb));
+  });
   document.getElementById('write-actions').style.display = canWrite() ? '' : 'none';
   // Export de branche : uniquement quand un vrai filtre de categorie est actif
   // (pas "Tout le contenu", "Sans categorie" ni "Articles epingles").
   document.getElementById('btn-export-branch').style.display =
     (!currentFilter.pinned && typeof currentFilter.catId === 'number') ? '' : 'none';
 
-  let html = '';
+  let html = subCatTilesHtml();
   if (showArticles) {
     html += '<h2 style="margin:4px 0 8px 0">Articles (' + articles.length + ')</h2>';
     html += articles.length ? articles.map(articleRow).join('')
@@ -937,6 +1022,9 @@ function renderList() {
       : '<div class="muted">Aucun document ici.</div>';
   }
   document.getElementById('content-list').innerHTML = html;
+  document.querySelectorAll('.subcat-tile').forEach(el => {
+    el.addEventListener('click', () => selectCategory(el.dataset.subcat));
+  });
   document.querySelectorAll('.article-row[data-art]').forEach(el => {
     el.addEventListener('click', () => openArticle(parseInt(el.dataset.art, 10)));
     el.addEventListener('dragstart', (e) => {
@@ -1047,11 +1135,185 @@ function closeView() {
   }
 }
 
+// --- Export Markdown d'un article (anti-enfermement, brief 3c) ----------------
+// Toujours possible de ressortir tout article dans un format ouvert et
+// reeditable, meme depose via l'editeur riche : conversion DOM -> Markdown
+// (jamais de regex sur du HTML - meme lecon deja retenue par le sanitizer
+// serveur, voir htmlToBlocks) a partir du contenu REELLEMENT affiche a l'ecran
+// (post-decorateContent : liens internes resolus vers le titre actuel de leur
+// cible, comme le lecteur les voit). Purement cote client, aucune route
+// serveur : tout est deja dans le navigateur au moment ou l'article est ouvert.
+
+function mdEscape(texte) {
+  return String(texte).replace(/([\\`*_\[\]])/g, '\\$1');
+}
+
+// Meme convention que INTERNAL_LINK_RE (server.js) : [[ART-0007]] ou
+// [[ART-0007|libelle]]. Le format Markdown ne resout ces references qu'a
+// l'affichage (contenuHtml) ; l'export du code source doit les resoudre lui
+// aussi pour rester lisible hors de l'outil.
+const MD_INTERNAL_LINK_RE = /\[\[\s*(ART-\d{1,6})\s*(?:\|\s*([^\]]{1,120}?)\s*)?\]\]/gi;
+function resolveInternalRefsForExport(texte) {
+  return String(texte).replace(MD_INTERNAL_LINK_RE, (m, ref, label) => {
+    const r = ref.toUpperCase();
+    const cible = ARTICLES.find(x => x.ref === r);
+    return '[' + (label || (cible ? cible.titre : r)) + '](#' + r + ')';
+  });
+}
+
+// Mise en forme en ligne : gras/italique/souligne/code/liens/images. Les
+// styles de police/couleur (span[style], mini-barre permanente) n'ont pas
+// d'equivalent Markdown standard - ignores ici comme le fait deja tout
+// convertisseur HTML -> Markdown courant, seul le texte est conserve.
+function mdInline(node) {
+  let out = '';
+  node.childNodes.forEach(child => {
+    if (child.nodeType === 3) { out += mdEscape(child.textContent); return; }
+    if (child.nodeType !== 1) return;
+    const tag = child.tagName.toLowerCase();
+    const inner = mdInline(child);
+    if (tag === 'strong' || tag === 'b') { out += '**' + inner + '**'; return; }
+    if (tag === 'em' || tag === 'i') { out += '*' + inner + '*'; return; }
+    if (tag === 'del' || tag === 's') { out += '~~' + inner + '~~'; return; }
+    // souligne : aucun equivalent Markdown standard, HTML en ligne conserve
+    // tel quel plutot que perdu - lisible par tout lecteur Markdown courant.
+    if (tag === 'u') { out += '<u>' + inner + '</u>'; return; }
+    if (tag === 'code') { out += '`' + child.textContent + '`'; return; }
+    if (tag === 'br') { out += '  \n'; return; }
+    if (tag === 'a') {
+      const href = child.getAttribute('href') || '';
+      out += '[' + (inner || href) + '](' + href + ')';
+      return;
+    }
+    if (tag === 'img') {
+      out += '![' + mdEscape(child.getAttribute('alt') || '') + '](' + (child.getAttribute('src') || '') + ')';
+      return;
+    }
+    out += inner; // span et autres balises sans effet Markdown : passe-plat
+  });
+  return out;
+}
+
+// Encadres info/avertissement (memes styles inline que server.js/renderBlockToHtml,
+// aucune classe stable ne survit a l'assainissement serveur - voir
+// AUDIT-STABILITE-1.0.md pour le meme constat cote historique) : rendus en
+// citation Markdown avec un intitule en gras, seule representation lisible
+// sans equivalent Markdown natif pour un encadre colore.
+function calloutLabelForExport(styleAttr) {
+  const s = String(styleAttr || '');
+  if (!/border-left/.test(s) || !/background-color/.test(s)) return null;
+  return /#f97316/i.test(s) ? 'Avertissement' : 'Information';
+}
+
+function mdTable(table) {
+  const rangees = [...table.querySelectorAll('tr')].map(tr =>
+    [...tr.children].map(c => (mdInline(c).trim() || ' ').replace(/\|/g, '\\|')));
+  if (!rangees.length) return '';
+  const colonnes = Math.max(...rangees.map(r => r.length));
+  rangees.forEach(r => { while (r.length < colonnes) r.push(''); });
+  let out = '| ' + rangees[0].join(' | ') + ' |\n';
+  out += '| ' + rangees[0].map(() => '---').join(' | ') + ' |\n';
+  rangees.slice(1).forEach(r => { out += '| ' + r.join(' | ') + ' |\n'; });
+  return out.trim();
+}
+
+function mdBlocks(node) {
+  const blocs = [];
+  node.childNodes.forEach(child => {
+    if (child.nodeType === 3) {
+      const texte = child.textContent.trim();
+      if (texte) blocs.push(mdEscape(texte));
+      return;
+    }
+    if (child.nodeType !== 1) return;
+    const tag = child.tagName.toLowerCase();
+    if (/^h[1-6]$/.test(tag)) {
+      blocs.push('#'.repeat(parseInt(tag[1], 10)) + ' ' + mdInline(child).trim());
+      return;
+    }
+    if (tag === 'p') { const t = mdInline(child).trim(); if (t) blocs.push(t); return; }
+    if (tag === 'blockquote') {
+      blocs.push(mdBlocks(child).join('\n\n').split('\n').map(l => ('> ' + l).trimEnd()).join('\n'));
+      return;
+    }
+    if (tag === 'pre') {
+      const code = child.querySelector('code');
+      blocs.push('```\n' + (code || child).textContent.replace(/\n$/, '') + '\n```');
+      return;
+    }
+    if (tag === 'ul' || tag === 'ol') {
+      const items = [...child.children].filter(li => li.tagName === 'LI')
+        .map((li, i) => (tag === 'ul' ? '-' : (i + 1) + '.') + ' ' + mdInline(li).trim());
+      blocs.push(items.join('\n'));
+      return;
+    }
+    if (tag === 'hr') { blocs.push('---'); return; }
+    if (tag === 'table') { const t = mdTable(child); if (t) blocs.push(t); return; }
+    if (tag === 'figure') {
+      const img = child.querySelector('img');
+      if (!img) return;
+      let ligne = '![' + mdEscape(img.getAttribute('alt') || '') + '](' + (img.getAttribute('src') || '') + ')';
+      const legende = child.querySelector('figcaption');
+      if (legende && legende.textContent.trim()) ligne += '\n*' + mdEscape(legende.textContent.trim()) + '*';
+      blocs.push(ligne);
+      return;
+    }
+    if (tag === 'div') {
+      const label = calloutLabelForExport(child.getAttribute('style'));
+      if (label) {
+        // Chaque ligne prefixee (meme logique que blockquote juste au-dessus) :
+        // un <br> a l'interieur de l'encadre ne doit pas produire une ligne qui
+        // echappe a la citation Markdown.
+        const contenu = '**' + label + ' :** ' + mdInline(child).trim();
+        blocs.push(contenu.split('\n').map(l => ('> ' + l).trimEnd()).join('\n'));
+        return;
+      }
+      blocs.push(...mdBlocks(child)); // wrapper generique : transparent
+      return;
+    }
+    const t = mdInline(child).trim();
+    if (t) blocs.push(t);
+  });
+  return blocs;
+}
+
+function htmlNodeToMarkdown(root) { return mdBlocks(root).join('\n\n'); }
+
+// Fonction pure (aucun effet de bord) : construit le texte Markdown complet,
+// separee du declenchement du telechargement pour rester testable directement.
+function buildArticleMarkdown(article) {
+  const corps = article.format === 'markdown'
+    ? resolveInternalRefsForExport(article.contenu || '')
+    : htmlNodeToMarkdown(document.getElementById('article-body')).trim();
+  return '# ' + String(article.titre || '').trim() + '\n\n' + corps + '\n';
+}
+
+function downloadTextFile(filename, contenu) {
+  const blob = new Blob([contenu], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportArticleMarkdown(article) {
+  downloadTextFile((article.ref || 'article') + '.md', buildArticleMarkdown(article));
+}
+
 function renderView(article) {
   const view = document.getElementById('article-view');
   view.style.display = '';
-  let actions = '<button class="btn secondary small" id="btn-close-view">Retour à la liste</button>';
+  // Favori (brief 3e) : personnel, disponible a tout compte authentifie, y
+  // compris en lecture seule - a la difference d'"epingle" (editorial, reserve
+  // a la redaction, pose depuis le formulaire d'edition).
+  let actions = favoriButtonHtml('article', article.id) +
+    ' <button class="btn secondary small" id="btn-close-view">Retour à la liste</button>';
   actions = '<button class="btn secondary small" id="btn-print">Exporter en PDF</button> ' +
+    '<button class="btn secondary small" id="btn-export-md">Exporter en Markdown</button> ' +
     '<button class="btn secondary small" id="btn-revisions">Versions</button> ' + actions;
   if (canWrite()) {
     actions = '<button class="btn primary small" id="btn-edit-article">Modifier</button> ' +
@@ -1059,6 +1321,21 @@ function renderView(article) {
       '<button class="btn secondary small" id="btn-as-template">Enregistrer comme modèle</button> ' + actions;
   }
   if (isAdmin()) actions += ' <button class="btn danger small" id="btn-delete-article">Supprimer</button>';
+  // Commentaires (activables, brief 3d) : desactives par defaut, bascule
+  // globale dans l'onglet Administration. Tout compte authentifie peut
+  // ecrire ici, y compris en lecture seule - canWrite() n'entre pour rien
+  // dans cette section, contrairement au reste de la page.
+  const comments = INSTANCE_SETTINGS.commentsEnabled
+    ? '<div class="comments-section" id="comments-section">' +
+        '<h2>Commentaires</h2>' +
+        '<div id="comments-list" class="muted">Chargement…</div>' +
+        '<div class="comment-form">' +
+          '<textarea id="comment-text" class="comment-input" maxlength="' + 2000 +
+            '" placeholder="Ajouter un commentaire…"></textarea>' +
+          '<button class="btn primary small" id="btn-comment-send">Publier</button>' +
+        '</div>' +
+      '</div>'
+    : '';
   let attachments = '';
   if ((article.attachments || []).length) {
     attachments = '<h2 style="margin-top:18px">Pièces jointes</h2>' + article.attachments.map(att =>
@@ -1094,6 +1371,7 @@ function renderView(article) {
         '<button class="btn secondary small" id="btn-edit-bottom">Modifier cet article</button></div>' : '') +
       backlinksHtml(article) +
       attachments +
+      comments +
     '</div>';
 
   // enrichissement du contenu rendu : liens internes resolus + sommaire de l'article
@@ -1148,8 +1426,61 @@ function renderView(article) {
     // "Enregistrer au format PDF" dans la boite d'impression du navigateur
     window.open('/api/articles/' + article.id + '/print', '_blank', 'noopener');
   });
+  document.getElementById('btn-export-md').addEventListener('click', () => exportArticleMarkdown(article));
   view.querySelectorAll('button[data-att]').forEach(btn => {
     btn.addEventListener('click', () => deleteAttachment(article, btn.dataset.att));
+  });
+  if (INSTANCE_SETTINGS.commentsEnabled) wireComments(article.id);
+  wireFavoriButton();
+  recordRecent('article', article.id);
+}
+
+// --- Commentaires (activables, brief 3d) ---------------------------------------
+function commentRowHtml(c) {
+  const peutSupprimer = ME && (ME.username === c.username || ME.role === 'admin');
+  return '<div class="comment-row" data-comment="' + c.id + '">' +
+    '<div class="comment-meta"><strong>' + esc(c.by) + '</strong> — ' + fmtDate(c.at) +
+      (peutSupprimer
+        ? ' <button type="button" class="comment-del" data-comment-del="' + c.id + '" title="Retirer ce commentaire">×</button>'
+        : '') +
+    '</div>' +
+    '<div class="comment-text">' + esc(c.texte).replace(/\n/g, '<br>') + '</div>' +
+  '</div>';
+}
+
+async function loadComments(articleId) {
+  const box = document.getElementById('comments-list');
+  if (!box) return;
+  try {
+    const liste = await api('/api/articles/' + articleId + '/comments');
+    box.innerHTML = liste.length
+      ? liste.map(commentRowHtml).join('')
+      : '<div class="muted">Aucun commentaire pour le moment.</div>';
+    box.querySelectorAll('[data-comment-del]').forEach(btn => {
+      btn.addEventListener('click', () => deleteComment(articleId, parseInt(btn.dataset.commentDel, 10)));
+    });
+  } catch (e) { box.innerHTML = '<div class="muted">Commentaires indisponibles.</div>'; }
+}
+
+async function deleteComment(articleId, commentId) {
+  if (!confirm('Retirer ce commentaire ? Action irréversible.')) return;
+  try {
+    await api('/api/articles/' + articleId + '/comments/' + commentId, { method: 'DELETE' });
+    await loadComments(articleId);
+  } catch (e) { alert(e.message); }
+}
+
+function wireComments(articleId) {
+  loadComments(articleId);
+  const zone = document.getElementById('comment-text');
+  document.getElementById('btn-comment-send').addEventListener('click', async () => {
+    const texte = zone.value.trim();
+    if (!texte) return;
+    try {
+      await api('/api/articles/' + articleId + '/comments', { method: 'POST', body: JSON.stringify({ texte }) });
+      zone.value = '';
+      await loadComments(articleId);
+    } catch (e) { alert(e.message); }
   });
 }
 
@@ -1486,6 +1817,18 @@ const BLOCK_LABELS = {
   'encadre-avertissement': 'Encadré d’avertissement', separateur: 'Séparateur',
   image: 'Image', tableau: 'Tableau', 'html-brut': 'Contenu existant'
 };
+// Texte-repere affiche dans un bloc vide : phrase engageante plutot que le seul
+// nom du type de bloc (soin visuel, brief 3b). BLOCK_LABELS reste court pour le
+// menu / (une commande), ce texte reste reserve au bloc lui-meme.
+const BLOCK_PLACEHOLDERS = {
+  paragraphe: 'Écrivez, ou tapez / pour insérer un bloc.',
+  'liste-puce': 'Élément de liste',
+  'liste-num': 'Élément de liste',
+  citation: 'Une citation à mettre en avant…',
+  code: 'Collez ou tapez du code…',
+  'encadre-info': 'Une information à souligner…',
+  'encadre-avertissement': 'Un avertissement à ne pas manquer…'
+};
 // Ordre et sous-ensemble propose par le menu / (les blocs non textuels s'inserent via
 // leur propre flux : image -> selecteur de fichier, tableau -> gabarit par defaut).
 const SLASH_TYPES = ['paragraphe', 'titre1', 'titre2', 'titre3', 'liste-puce', 'liste-num',
@@ -1509,6 +1852,45 @@ function calloutKind(styleAttr) {
   return /#f97316/i.test(s) ? 'encadre-avertissement' : 'encadre-info';
 }
 
+// Redimensionnement/placement/legende d'une image (brief 3b) : ces choix sont
+// stockes sur le bloc (data.width/data.align/data.caption), pas dans une chaine
+// de style opaque - le style CSS final est toujours RECALCULE a partir d'eux
+// (imageFigureStyle), jamais conserve tel quel. parseImageStyle fait le chemin
+// inverse pour relire un article deja enregistre (versions anterieures a ce
+// chantier comprises : elles n'avaient qu'un style brut sur l'<img>).
+function parseImageStyle(styleAttr) {
+  const s = String(styleAttr || '');
+  const wMatch = /width\s*:\s*(\d{1,3})%/.exec(s);
+  const width = wMatch ? Math.max(10, Math.min(100, parseInt(wMatch[1], 10))) : 100;
+  let align = '';
+  if (/float\s*:\s*left/.test(s)) align = 'gauche';
+  else if (/float\s*:\s*right/.test(s)) align = 'droite';
+  else if (/margin\s*:\s*0\s+auto/.test(s) ||
+    (/margin-left\s*:\s*auto/.test(s) && /margin-right\s*:\s*auto/.test(s))) align = 'centre';
+  return { width, align };
+}
+
+function imageFigureStyle(width, align) {
+  const w = 'width:' + (width || 100) + '%';
+  if (align === 'gauche') return w + ';float:left;margin:0 16px 8px 0';
+  if (align === 'droite') return w + ';float:right;margin:0 0 8px 16px';
+  if (align === 'centre') return w + ';margin:0 auto';
+  return w;
+}
+
+// Un <figure> (deja ecrit par ce chantier) ou un <img> nu/dans un <p> (articles
+// anterieurs, ou HTML colle) : les deux retombent sur le meme bloc image.
+function imageNodeToBlock(img, figure) {
+  const style = figure ? figure.getAttribute('style') : img.getAttribute('style');
+  const parsed = parseImageStyle(style);
+  const caption = figure ? figure.querySelector('figcaption') : null;
+  return newBlock('image', '', {
+    src: img.getAttribute('src') || '', alt: img.getAttribute('alt') || '',
+    width: parsed.width, align: parsed.align,
+    caption: caption ? caption.textContent.trim() : ''
+  });
+}
+
 function htmlToBlocks(html) {
   const root = document.createElement('div');
   root.innerHTML = String(html || '');
@@ -1521,19 +1903,18 @@ function htmlToBlocks(html) {
     }
     if (node.nodeType !== 1) return;
     const tag = node.tagName.toLowerCase();
+    if (tag === 'figure') {
+      const img = node.querySelector('img');
+      if (img) { out.push(imageNodeToBlock(img, node)); return; }
+    }
     if (tag === 'p') {
       const seulEnfant = node.childNodes.length === 1 && node.firstElementChild &&
         node.firstElementChild.tagName === 'IMG' ? node.firstElementChild : null;
-      if (seulEnfant) {
-        out.push(newBlock('image', '', { src: seulEnfant.getAttribute('src') || '',
-          alt: seulEnfant.getAttribute('alt') || '', style: seulEnfant.getAttribute('style') || '' }));
-      } else {
-        out.push(newBlock('paragraphe', node.innerHTML));
-      }
+      if (seulEnfant) { out.push(imageNodeToBlock(seulEnfant, null)); }
+      else { out.push(newBlock('paragraphe', node.innerHTML)); }
       return;
     }
-    if (tag === 'img') { out.push(newBlock('image', '', { src: node.getAttribute('src') || '',
-      alt: node.getAttribute('alt') || '', style: node.getAttribute('style') || '' })); return; }
+    if (tag === 'img') { out.push(imageNodeToBlock(node, null)); return; }
     if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
       const niveau = { h1: 'titre1', h2: 'titre1', h3: 'titre2', h4: 'titre3' }[tag];
       out.push(newBlock(niveau, node.innerHTML)); return;
@@ -1616,8 +1997,12 @@ function renderBlockToHtml(b) {
         'border-radius:4px">' + blockLiveContent(b) + '</div>';
     }
     case 'separateur': return '<hr>';
-    case 'image': return '<p><img src="' + esc(b.data.src) + '" alt="' + esc(b.data.alt || '') + '" style="' +
-      esc(b.data.style || 'max-width:100%') + '"></p>';
+    case 'image': {
+      const legende = String(b.data.caption || '').trim();
+      return '<figure style="' + esc(imageFigureStyle(b.data.width, b.data.align)) + '">' +
+        '<img src="' + esc(b.data.src) + '" alt="' + esc(b.data.alt || '') + '" style="width:100%;max-width:100%;height:auto">' +
+        (legende ? '<figcaption>' + esc(legende) + '</figcaption>' : '') + '</figure>';
+    }
     case 'tableau': return tableBlockToHtml(b);
     case 'html-brut': return b.data.html || '';
     default: return '';
@@ -1659,14 +2044,34 @@ function blockOuterOpen(b, extraClass) {
 }
 function blockOuterClose() { return '</div>'; }
 
+// Redimensionnement en trois tailles nommees (brief 3b : "petite/moyenne/pleine
+// largeur", pas un pourcentage libre) et placement en quatre choix, dans le
+// meme registre visuel que la barre d'outils permanente (groupes de boutons).
+function imgSizeButtons(width) {
+  const w = String(width || 100);
+  return '<div class="block-btn-group">' + [['25', 'Petite'], ['50', 'Moyenne'], ['100', 'Pleine largeur']]
+    .map(([val, label]) => '<button type="button" data-imgsize="' + val + '"' +
+      (w === val ? ' class="active"' : '') + '>' + label + '</button>').join('') + '</div>';
+}
+function imgAlignButtons(align) {
+  const a = align || '';
+  return '<div class="block-btn-group">' + [['', 'Aucun'], ['gauche', 'Gauche'], ['centre', 'Centre'], ['droite', 'Droite']]
+    .map(([val, label]) => '<button type="button" data-imgalign="' + val + '"' +
+      (a === val ? ' class="active"' : '') + '>' + label + '</button>').join('') + '</div>';
+}
+
 function blockHtml(b) {
   if (b.type === 'image') {
+    const largeur = b.data.width || 100;
+    const align = b.data.align || '';
     return blockOuterOpen(b, 'block-image') +
-      '<div class="block-body"><img src="' + esc(b.data.src) + '" alt="' + esc(b.data.alt || '') + '" style="' +
-      esc(b.data.style || 'max-width:100%') + '">' +
-      '<div class="block-image-tools">' +
-      ['25', '50', '75', '100'].map(p => '<button type="button" class="btn secondary small" data-imgsize="' + p + '">' + p + '%</button>').join('') +
-      '</div></div>' + blockOuterClose();
+      '<div class="block-body">' +
+      '<figure class="block-image-figure" style="' + esc(imageFigureStyle(largeur, align)) + '">' +
+      '<img src="' + esc(b.data.src) + '" alt="' + esc(b.data.alt || '') + '" style="width:100%;max-width:100%;height:auto">' +
+      '<figcaption class="block-image-caption" contenteditable="true" data-placeholder="Légende (optionnel)">' +
+      esc(b.data.caption || '') + '</figcaption></figure>' +
+      '<div class="block-image-tools">' + imgSizeButtons(largeur) + imgAlignButtons(align) + '</div>' +
+      '</div>' + blockOuterClose();
   }
   if (b.type === 'tableau') {
     const rows = b.data.rows || [['', '']];
@@ -1700,7 +2105,8 @@ function blockHtml(b) {
     'encadre-info': 'bt-encadre bt-encadre-info', 'encadre-avertissement': 'bt-encadre bt-encadre-avertissement' }[b.type] || '';
   const puce = b.type === 'liste-puce' ? '<span class="bt-puce">•</span>' :
     (b.type === 'liste-num' ? '<span class="bt-puce bt-puce-num"></span>' : '');
-  const placeholder = b.content ? '' : ' data-placeholder="' + esc(BLOCK_LABELS[b.type] || '') + '"';
+  const placeholder = b.content ? '' :
+    ' data-placeholder="' + esc(BLOCK_PLACEHOLDERS[b.type] || BLOCK_LABELS[b.type] || '') + '"';
   return blockOuterOpen(b) + '<div class="block-body' + (puce ? ' block-body-liste' : '') + '">' + puce +
     '<div class="block-content ' + cls + '" contenteditable="true"' + placeholder + '>' + (b.content || '') + '</div></div>' + blockOuterClose();
 }
@@ -2020,14 +2426,69 @@ document.getElementById('f-contenu').addEventListener('focusin', (e) => {
   if (bloc) lastFocusedBlockId = bloc.dataset.id;
 });
 
+// Collage propre (brief 3b) : coller depuis Word ou une page web ne doit jamais
+// injecter le HTML source (balises <o:p>, styles mso-*, polices imposees...)
+// dans l'editeur. sanitizeHtml() nettoierait bien ce HTML a l'enregistrement,
+// mais laisserait la pollution visible pendant toute l'edition, et pourrait
+// deverser tout un document colle comme un seul bloc non decompose. Solution
+// la plus simple et la plus sure : ne jamais accepter le HTML du
+// presse-papiers ici, seulement le texte brut, insere a la main par l'API
+// Selection/Range - meme registre que clearFormatting(), jamais
+// document.execCommand (dette deliberement soldee par ce chantier, voir
+// CONTEXTE-PROJET_OSM-BDC.md). Un bloc de code (blanc pre-wrap) garde ses
+// retours a la ligne tels quels ; un bloc de texte ordinaire les traduit en
+// <br>, les vrais paragraphes colles de Word/webs restent un seul bloc,
+// choix assume plutot que de tenter une decoupe automatique en plusieurs blocs.
+function pasteAsPlainText(e) {
+  const cible = e.target.closest && e.target.closest('[contenteditable="true"]');
+  if (!cible) return;
+  const presse = e.clipboardData || window.clipboardData;
+  const texte = presse ? presse.getData('text/plain') : '';
+  if (!texte) return;
+  e.preventDefault();
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return;
+  const range = sel.getRangeAt(0);
+  range.deleteContents();
+  let dernier;
+  if (cible.classList.contains('bt-code')) {
+    dernier = document.createTextNode(texte);
+    range.insertNode(dernier);
+  } else {
+    const frag = document.createDocumentFragment();
+    texte.split(/\r\n|\r|\n/).forEach((ligne, i) => {
+      if (i > 0) frag.appendChild(document.createElement('br'));
+      dernier = document.createTextNode(ligne);
+      frag.appendChild(dernier);
+    });
+    range.insertNode(frag);
+  }
+  const apres = document.createRange();
+  apres.setStartAfter(dernier);
+  apres.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(apres);
+  // Meme chemin que la frappe normale : l'ecouteur 'input' deja en place
+  // (wireBlockEvents) recopie le contenu dans le modele et gere le menu /.
+  cible.dispatchEvent(new Event('input', { bubbles: true }));
+}
+document.getElementById('f-contenu').addEventListener('paste', pasteAsPlainText);
+
 // --- Glisser-deposer (reordonnancement) --------------------------------------------
 function wireDrag(wrapper, b) {
   const handle = wrapper.querySelector('.block-handle');
   handle.addEventListener('mousedown', () => { wrapper.draggable = true; });
-  wrapper.addEventListener('dragend', () => { wrapper.draggable = false; wrapper.classList.remove('drag-over'); });
+  wrapper.addEventListener('dragend', () => {
+    wrapper.draggable = false;
+    wrapper.classList.remove('drag-over', 'dragging');
+  });
   wrapper.addEventListener('dragstart', (e) => {
     dragSourceId = b.id;
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    // Retour visuel immediat sur le bloc souleve (brief 3b, deplacement fluide) :
+    // classe posee apres le tour d'evenement courant, sinon le navigateur capture
+    // l'image fantome de glisser-depose DEJA attenuee au lieu de l'original.
+    setTimeout(() => wrapper.classList.add('dragging'), 0);
   });
   wrapper.addEventListener('dragover', (e) => { e.preventDefault(); wrapper.classList.add('drag-over'); });
   wrapper.addEventListener('dragleave', () => wrapper.classList.remove('drag-over'));
@@ -2109,10 +2570,24 @@ function wireBlockEvents() {
       wrapper.querySelectorAll('[data-imgsize]').forEach(btn => {
         btn.addEventListener('click', () => {
           syncLiveBlocksIntoModel();
-          b.data.style = 'width:' + btn.dataset.imgsize + '%;max-width:100%;height:auto';
+          b.data.width = parseInt(btn.dataset.imgsize, 10);
           renderBlockList();
         });
       });
+      wrapper.querySelectorAll('[data-imgalign]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          syncLiveBlocksIntoModel();
+          b.data.align = btn.dataset.imgalign;
+          renderBlockList();
+        });
+      });
+      // Legende : texte simple, jamais de renderBlockList() a la frappe (memes
+      // raisons que les blocs de texte ordinaires - detruirait le focus/curseur).
+      const legende = wrapper.querySelector('.block-image-caption');
+      if (legende) {
+        legende.addEventListener('input', () => { b.data.caption = legende.textContent; });
+        legende.addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+      }
     }
 
     if (b.type === 'tableau') {
@@ -2171,7 +2646,7 @@ var BlockEditor = {
   focus() { if (blocks[0]) focusBlockStart(blocks[0].id); },
   insertImageBlock(url, name) {
     syncLiveBlocksIntoModel();
-    const nb = newBlock('image', '', { src: url, alt: name || '', style: 'max-width:100%' });
+    const nb = newBlock('image', '', { src: url, alt: name || '', width: 100, align: '', caption: '' });
     const idFocus = currentFocusedBlockId();
     const ref = idFocus && blocks.find(x => x.id === idFocus);
     if (ref) insertBlockAfter(ref, nb); else blocks.push(nb);
@@ -2602,9 +3077,12 @@ function setupExportImport() {
     reader.onload = async () => {
       try {
         const data = JSON.parse(reader.result);
-        if (!confirm('Remplacer toute la base de connaissance par cet export ? Une sauvegarde de sécurité sera créée.')) return;
-        await api('/api/import', { method: 'POST', body: JSON.stringify(data) });
-        alert('Import effectué');
+        if (!confirm('Remplacer toute la base de connaissance par cet export ? Cet export ne contient que les ' +
+          'articles, documents (métadonnées), catégories, groupes et l’historique — pas les fichiers déjà ' +
+          'déposés sur cette instance (pièces jointes, documents). Ils ne seront ni supprimés ni modifiés. ' +
+          'Une sauvegarde de sécurité complète (fichiers compris) sera créée avant le remplacement.')) return;
+        const out = await api('/api/import', { method: 'POST', body: JSON.stringify(data) });
+        alert('Import effectué. Sauvegarde de sécurité : ' + out.safety);
         closeView();
         await loadAll();
       } catch (err) { alert('Import impossible : ' + err.message); }
@@ -2749,22 +3227,28 @@ async function loadBackups() {
   const data = await api('/api/backups');
   document.getElementById('backup-info').textContent =
     'Sauvegarde automatique toutes les ' + data.intervalHours + ' h, ' + data.keep +
-    ' fichiers conservés. Contenu : articles, documents (métadonnées), catégories, groupes, ' +
-    'comptes et historique. Les fichiers déposés (pièces jointes, documents) ne sont pas inclus : ' +
-    'sauvegardez aussi le répertoire de données.';
+    ' conservées. Contenu : articles, documents (métadonnées et fichiers déposés), catégories, ' +
+    'groupes, comptes et historique. Une restauration ne supprime jamais un fichier déjà présent ' +
+    'sur le disque, elle ne fait qu’y ajouter ou remplacer ceux de la sauvegarde choisie.';
   document.getElementById('backups-table').innerHTML = data.backups.length
-    ? '<table class="data"><thead><tr><th>Fichier</th><th>Date</th><th>Taille</th><th></th></tr></thead><tbody>' +
+    ? '<table class="data"><thead><tr><th>Fichier</th><th>Date</th><th>Taille</th><th>Fichiers déposés</th><th></th></tr></thead><tbody>' +
       data.backups.map(b =>
         '<tr><td>' + esc(b.file) + '</td><td>' + fmtDate(b.at) + '</td><td>' + fmtSize(b.size) + '</td>' +
-        '<td style="text-align:right"><button class="btn danger small" data-restore="' + esc(b.file) + '">Restaurer</button></td></tr>'
+        '<td>' + (b.avecFichiers ? 'inclus' : 'non inclus (sauvegarde antérieure)') + '</td>' +
+        '<td style="text-align:right"><button class="btn danger small" data-restore="' + esc(b.file) +
+        '" data-avec-fichiers="' + (b.avecFichiers ? '1' : '0') + '">Restaurer</button></td></tr>'
       ).join('') + '</tbody></table>'
     : '<div class="muted">Aucune sauvegarde pour le moment.</div>';
   document.querySelectorAll('#backups-table [data-restore]').forEach(btn => {
     btn.addEventListener('click', async () => {
-      if (!confirm('Restaurer « ' + btn.dataset.restore + ' » ? L\u2019état actuel sera remplacé (une sauvegarde de sécurité est créée avant).')) return;
+      const avertissement = btn.dataset.avecFichiers === '1'
+        ? 'Les pi\u00e8ces jointes et documents d\u00e9pos\u00e9s seront restaur\u00e9s avec (rien de pr\u00e9sent sur le disque n\u2019est jamais supprim\u00e9).'
+        : 'Cette sauvegarde est ant\u00e9rieure \u00e0 l\u2019inclusion des fichiers d\u00e9pos\u00e9s : seules les m\u00e9tadonn\u00e9es seront restaur\u00e9es, les pi\u00e8ces jointes et documents actuels ne seront pas touch\u00e9s.';
+      if (!confirm('Restaurer « ' + btn.dataset.restore + ' » ? L\u2019état actuel sera remplacé (une sauvegarde de sécurité complète est créée avant). ' + avertissement)) return;
       try {
         const out = await api('/api/backups/restore', { method: 'POST', body: JSON.stringify({ file: btn.dataset.restore }) });
-        alert('Restauration effectuée. Sauvegarde de sécurité : ' + out.safety);
+        alert('Restauration effectuée. Sauvegarde de sécurité : ' + out.safety +
+          (out.filesRestored ? ' (fichiers déposés inclus)' : ' — fichiers déposés non couverts par la sauvegarde restaurée'));
         closeView();
         await loadBackups();
         await loadAll();
@@ -2779,12 +3263,15 @@ async function loadBackups() {
 async function loadSettings() {
   try {
     const s = await api('/api/settings');
+    INSTANCE_SETTINGS = s;
     if (s.title) {
       document.getElementById('app-title').textContent = s.title;
       document.title = s.title + ' - Base de connaissance';
       const champ = document.getElementById('set-title');
       if (champ) champ.value = s.title;
     }
+    const caseCom = document.getElementById('set-comments');
+    if (caseCom) caseCom.checked = !!s.commentsEnabled;
   } catch (e) { /* le titre par defaut reste affiche */ }
 }
 
@@ -2940,8 +3427,7 @@ async function runSearch(q) {
         ? '<div class="muted" style="margin-top:4px">Termes exclus : ' +
           data.termes.exclus.map(esc).join(', ') + '</div>' : '');
     if (!total) {
-      html += '<div class="muted" style="margin-top:10px">Aucun contenu ne correspond. ' +
-        'La recherche ne couvre pas le texte à l\u2019intérieur des fichiers PDF déposés.</div>';
+      html += '<div class="muted" style="margin-top:10px">Aucun contenu ne correspond.</div>';
     }
     if (data.articles.length) {
       html += '<h2 style="margin:14px 0 8px 0">Articles (' + data.articles.length + ')</h2>' +
@@ -2963,7 +3449,8 @@ async function runSearch(q) {
           '<div class="doc-row"><div style="flex:1;min-width:200px">' +
             '<div class="title">' + highlight(d.name, q) + '</div>' +
             '<div class="meta">' + esc(d.ref) + ' - ' + fmtSize(d.size) +
-              (d.categoryId ? ' - ' + esc(catPath(d.categoryId)) : '') + '</div>' +
+              (d.categoryId ? ' - ' + esc(catPath(d.categoryId)) : '') +
+              (d.champ === 'contenu' ? ' - trouvé dans le texte du document' : '') + '</div>' +
             (d.extrait ? '<div class="search-extract">' + highlight(d.extrait, q) + '</div>' : '') +
           '</div><div><button class="btn primary small" data-sres-doc="' + d.id + '">Consulter</button></div></div>').join('');
     }
@@ -3080,8 +3567,59 @@ function watchTocScroll(body) {
 }
 
 // --- Sommaire general ---------------------------------------------------------------
+// Favoris et "recemment consultes" personnels (brief 3e) : distincts d'"epingle"
+// (editorial, global, pose par un redacteur pour tout le monde) - purement
+// prives, articles et documents confondus (les deux sont de vraies pages).
+// Resolus cote client contre ARTICLES/DOCUMENTS deja charges (loadAll) : une
+// entree qui ne s'y trouve plus (purgee, ou categorie devenue inaccessible)
+// disparait silencieusement, sans jamais avoir besoin d'etre nettoyee cote
+// serveur - la meme discipline qu'ailleurs (rien ne fuit, rien ne casse).
+async function loadMyFavoris() {
+  try { MY_FAVORIS = (await api('/api/prefs')).favoris; } catch (e) { MY_FAVORIS = []; }
+}
+function isFavori(type, id) { return MY_FAVORIS.some(f => f.type === type && f.id === id); }
+async function toggleFavori(type, id) {
+  try {
+    await api('/api/prefs/favoris/' + type + '/' + id, { method: isFavori(type, id) ? 'DELETE' : 'PUT' });
+    await loadMyFavoris();
+  } catch (e) { alert(e.message); }
+}
+// "Recemment consultes" : simple enregistrement, jamais bloquant pour la
+// consultation elle-meme si la requete echoue (page hors ligne, etc.).
+function recordRecent(type, id) {
+  api('/api/prefs/recent', { method: 'POST', body: JSON.stringify({ type, id }) }).catch(() => {});
+}
+function favoriButtonHtml(type, id) {
+  return '<button class="btn secondary small" id="btn-favori" data-fav-type="' + type + '" data-fav-id="' + id + '">' +
+    (isFavori(type, id) ? 'Retirer des favoris' : 'Ajouter aux favoris') + '</button>';
+}
+function wireFavoriButton() {
+  const btn = document.getElementById('btn-favori');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    await toggleFavori(btn.dataset.favType, parseInt(btn.dataset.favId, 10));
+    btn.textContent = isFavori(btn.dataset.favType, parseInt(btn.dataset.favId, 10))
+      ? 'Retirer des favoris' : 'Ajouter aux favoris';
+  });
+}
+
+function resolvePrefEntry(item) {
+  const entite = item.type === 'document' ? DOCUMENTS.find(d => d.id === item.id) : ARTICLES.find(a => a.id === item.id);
+  return entite ? { item, entite } : null;
+}
+function prefItemHtml(x) {
+  const isDoc = x.item.type === 'document';
+  const titre = isDoc ? x.entite.name : x.entite.titre;
+  const attr = isDoc ? 'data-sdoc' : 'data-sart';
+  return '<div class="sum-item"><a href="#" ' + attr + '="' + x.entite.id + '">' + esc(titre) + '</a>' +
+    (x.entite.categoryId ? '<span class="muted"> - ' + esc(catPath(x.entite.categoryId)) + '</span>' : '') + '</div>';
+}
+
 async function loadSummary() {
-  const data = await api('/api/summary');
+  const [data, mesPrefs] = await Promise.all([
+    api('/api/summary'),
+    api('/api/prefs').catch(() => ({ favoris: [], recents: [] }))
+  ]);
   document.getElementById('summary-totals').textContent =
     data.totals.articles + ' article(s), ' + data.totals.documents + ' document(s), ' +
     data.totals.categories + ' catégorie(s)';
@@ -3093,6 +3631,16 @@ async function loadSummary() {
         '<div class="meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') + '</div>' +
         '</div>').join('')
     : '<div class="muted">Aucun article épinglé. Épinglez vos articles de référence pour les retrouver ici.</div>';
+
+  const favoris = mesPrefs.favoris.map(resolvePrefEntry).filter(Boolean);
+  document.getElementById('summary-favoris').innerHTML = favoris.length
+    ? favoris.map(prefItemHtml).join('')
+    : '<div class="muted">Aucun favori pour le moment. Utilisez le bouton dédié sur une fiche pour l’ajouter ici.</div>';
+
+  const persoRecents = mesPrefs.recents.map(resolvePrefEntry).filter(Boolean);
+  document.getElementById('summary-perso-recent').innerHTML = persoRecents.length
+    ? persoRecents.map(prefItemHtml).join('')
+    : '<div class="muted">Vous n’avez encore rien consulté.</div>';
 
   // Mes articles : necessite createdBy, absent de /api/summary (allege pour la vue
   // arborescente) mais deja present sur ARTICLES, charge integralement par loadAll().
@@ -3185,27 +3733,78 @@ function computeGraph() {
   return { nodes, edges };
 }
 
-// Disposition par forces (Fruchterman-Reingold simplifie) : pas de dependance,
-// suffisant pour l'echelle d'une base de connaissance (quelques centaines d'articles).
+// Disposition par forces (Fruchterman-Reingold simplifie), pas de dependance.
+// Chaque noeud a une LARGEUR reelle (rayon + libelle mesure) et une hauteur de
+// ligne : la repulsion tient compte de l'encombrement des ETIQUETTES, pas
+// seulement du centre des noeuds, sinon les libelles se chevauchent (ils sont
+// larges et le texte part vers la droite). C'est ce qui evite le tas illisible
+// de noeuds isoles en haut du graphe.
+function graphLabelText(n) {
+  return n.titre.length > 28 ? n.titre.slice(0, 27) + '\u2026' : n.titre;
+}
+
+// Largeur approximative d'une etiquette, en px : rayon du point + marge + texte.
+// ~6.2 px par caractere a la taille de police du graphe (mesure empirique, evite
+// de creer un canvas de mesure a chaque rendu).
+function graphNodeHalfW(n) {
+  const rayon = n.epingle ? 9 : 6;
+  return (rayon + 4 + graphLabelText(n).length * 6.2) / 2;
+}
+const GRAPH_HALF_H = 11;   // demi-hauteur d'une ligne de libelle
+
 function layoutGraph(nodes, edges, w, h) {
   const parId = new Map(nodes.map(n => [n.id, n]));
   const k = Math.sqrt((w * h) / Math.max(1, nodes.length)) * 0.9;
   nodes.forEach(n => {
-    n.x = w / 2 + (Math.random() - 0.5) * w * 0.7;
-    n.y = h / 2 + (Math.random() - 0.5) * h * 0.7;
+    n.halfW = graphNodeHalfW(n);
+    n.cx = n.halfW - (n.epingle ? 9 : 6);   // decalage du centre du point vs centre de l'etiquette
   });
-  const iterations = nodes.length > 300 ? 80 : 250;
+  // Placement initial ORDONNE plutot qu'aleatoire : rend le rendu reproductible
+  // (plus de "loterie" d'un affichage a l'autre) et evite le tas de depart. Les
+  // noeuds relies demarrent au centre (les liens les organisent), les isoles sur
+  // une grille lache calee sur la largeur moyenne des etiquettes.
+  const largeurMoy = nodes.reduce((s, n) => s + n.halfW * 2, 0) / Math.max(1, nodes.length);
+  const colW = Math.max(150, largeurMoy + 30);
+  const cols = Math.max(1, Math.floor(w / colW));
+  let gi = 0;
+  nodes.forEach(n => {
+    if (n.degre > 0) {
+      n.x = w / 2 + (Math.random() - 0.5) * w * 0.3;
+      n.y = h / 2 + (Math.random() - 0.5) * h * 0.3;
+    } else {
+      const r = Math.floor(gi / cols), c = gi % cols;
+      n.x = 40 + c * colW + colW / 2;
+      n.y = 40 + r * 38;
+      gi++;
+    }
+  });
+  const iterations = nodes.length > 300 ? 90 : 420;
   for (let iter = 0; iter < iterations; iter++) {
     nodes.forEach(n => { n.fx = 0; n.fy = 0; });
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const a = nodes[i], b = nodes[j];
-        let dx = a.x - b.x, dy = a.y - b.y;
-        let dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-        const force = (k * k) / dist;
-        dx /= dist; dy /= dist;
-        a.fx += dx * force; a.fy += dy * force;
-        b.fx -= dx * force; b.fy -= dy * force;
+        // distance entre les centres des ETIQUETTES (le texte part vers la droite
+        // du point, donc le centre de l'etiquette est decale de cx)
+        let dx = (a.x + a.cx) - (b.x + b.cx);
+        let dy = a.y - b.y;
+        // chevauchement des boites d'etiquette : combien elles se penetrent en x et y
+        const ox = (a.halfW + b.halfW) - Math.abs(dx);
+        const oy = (2 * GRAPH_HALF_H) - Math.abs(dy);
+        const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+        let ux = dx / dist, uy = dy / dist;
+        // repulsion de base (Fruchterman-Reingold)
+        let force = (k * k) / dist;
+        // si les deux etiquettes se recouvrent, forte poussee supplementaire,
+        // surtout sur l'axe le moins penetre (les separer proprement)
+        if (ox > 0 && oy > 0) {
+          force += (k * k) / dist * 3;
+          if (ox < oy) { ux = (dx >= 0 ? 1 : -1); uy = 0; }   // separer horizontalement
+          else { ux = 0; uy = (dy >= 0 ? 1 : -1); }           // ou verticalement
+          force += Math.min(ox, oy) * 1.6;
+        }
+        a.fx += ux * force; a.fy += uy * force;
+        b.fx -= ux * force; b.fy -= uy * force;
       }
     }
     edges.forEach(e => {
@@ -3225,15 +3824,60 @@ function layoutGraph(nodes, edges, w, h) {
       const lim = Math.min(mag, temp);
       n.x += (n.fx / mag) * lim;
       n.y += (n.fy / mag) * lim;
-      n.x = Math.max(24, Math.min(w - 24, n.x));
-      n.y = Math.max(24, Math.min(h - 24, n.y));
+      n.x = Math.max(24, Math.min(w - n.halfW * 2 - 8, n.x));
+      n.y = Math.max(20, Math.min(h - 20, n.y));
     });
+  }
+
+  // Passe finale de desempilement : les forces placent bien la structure
+  // globale, mais laissent parfois deux etiquettes qui se touchent encore.
+  // On les separe directement, par balayages successifs, jusqu'a ce qu'il n'en
+  // reste plus (ou 60 balayages max). Cible le probleme exact des libelles qui
+  // "se mangent", de facon deterministe.
+  const maxPass = nodes.length > 100 ? 140 : 60;
+  for (let pass = 0; pass < maxPass; pass++) {
+    let bouge = false;
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j];
+        const dx = (a.x + a.cx) - (b.x + b.cx);
+        const dy = a.y - b.y;
+        const ox = (a.halfW + b.halfW + 6) - Math.abs(dx);   // +6 px de marge
+        const oy = (2 * GRAPH_HALF_H + 2) - Math.abs(dy);
+        if (ox > 0 && oy > 0) {
+          bouge = true;
+          // separer sur l'axe le moins penetre : deplacement minimal, moins
+          // destructeur pour la lisibilite des liens
+          if (ox <= oy) {
+            const push = (ox / 2 + 0.5) * (dx >= 0 ? 1 : -1);
+            a.x += push; b.x -= push;
+          } else {
+            const push = (oy / 2 + 0.5) * (dy >= 0 ? 1 : -1);
+            a.y += push; b.y -= push;
+          }
+        }
+      }
+    }
+    // re-borner apres deplacement : l'etiquette (rayon + texte a droite) doit
+    // tenir entiere, d'ou la marge droite = 2*halfW.
+    nodes.forEach(n => {
+      n.x = Math.max(24, Math.min(w - n.halfW * 2 - 8, n.x));
+      n.y = Math.max(20, Math.min(h - 20, n.y));
+    });
+    if (!bouge) break;
   }
 }
 
 let graphView = null;
+let graphFullView = null;
 function graphSetViewBox(svg) {
   svg.setAttribute('viewBox', graphView.x + ' ' + graphView.y + ' ' + graphView.w + ' ' + graphView.h);
+  // au-dela d'un certain dezoom (la vue montre beaucoup plus large que l'ecran),
+  // les libelles deviennent illisibles : on ne garde que les points.
+  if (graphFullView && svg) {
+    const ratio = graphView.w / graphFullView.w;
+    svg.classList.toggle('labels-caches', ratio > 1.35);
+  }
 }
 
 function renderGraph() {
@@ -3246,9 +3890,16 @@ function renderGraph() {
     holder.innerHTML = '<div class="muted">Aucun article à représenter.</div>';
     return;
   }
-  const W = 900, H = 560;
+  // Surface adaptee a la densite : chaque etiquette a besoin de sa place. Sous
+  // ~50 articles, 900x560 suffit ; au-dela, on agrandit pour eviter que les
+  // libelles debordent ou se tassent. Le zoom (molette) et le deplacement
+  // (glisser) permettent de circuler ; "Recentrer" revient a la vue complete.
+  const facteur = Math.max(1, nodes.length / 45);
+  const W = Math.max(900, Math.ceil(Math.sqrt(facteur) * 940));
+  const H = Math.max(560, Math.ceil(Math.sqrt(facteur) * 600));
   layoutGraph(nodes, edges, W, H);
   graphView = { x: 0, y: 0, w: W, h: H };
+  graphFullView = { x: 0, y: 0, w: W, h: H };
 
   const svgNS = 'http://www.w3.org/2000/svg';
   const parts = [];
@@ -3262,7 +3913,7 @@ function renderGraph() {
     parts.push('<g class="' + cls + '" data-node="' + n.id + '" transform="translate(' + n.x + ',' + n.y + ')">' +
       '<title>' + esc(n.ref) + ' - ' + esc(n.titre) + (n.degre === 0 ? ' (isolé)' : '') + '</title>' +
       '<circle r="' + rayon + '"></circle>' +
-      '<text x="' + (rayon + 4) + '" y="4">' + esc(n.titre.length > 28 ? n.titre.slice(0, 27) + '…' : n.titre) + '</text>' +
+      '<text x="' + (rayon + 4) + '" y="4">' + esc(graphLabelText(n)) + '</text>' +
       '</g>');
   });
   holder.innerHTML = '<svg class="graph-svg" viewBox="0 0 ' + W + ' ' + H + '" xmlns="' + svgNS + '"></svg>';
@@ -3301,7 +3952,7 @@ function renderGraph() {
   window.addEventListener('mouseup', () => { drag = null; });
 
   document.getElementById('btn-graph-reset').onclick = () => {
-    graphView = { x: 0, y: 0, w: W, h: H };
+    graphView = { x: graphFullView.x, y: graphFullView.y, w: graphFullView.w, h: graphFullView.h };
     graphSetViewBox(svg);
   };
 }
@@ -3460,6 +4111,7 @@ async function renderDocumentPage(doc) {
   }
   if (canWrite()) actions += '<button class="btn secondary small" id="btn-doc-edit">Modifier la fiche</button> ';
   if (isAdmin()) actions += '<button class="btn danger small" id="btn-doc-del">Mettre à la corbeille</button> ';
+  actions += favoriButtonHtml('document', doc.id) + ' ';
   actions += '<button class="btn secondary small" id="btn-back-list">Retour à la liste</button>';
 
   view.innerHTML = '<div class="article-view doc-view">' +
@@ -3499,6 +4151,8 @@ async function renderDocumentPage(doc) {
   if (ed) ed.addEventListener('click', () => startDocEdit(DOCUMENTS.find(d => d.id === doc.id) || doc));
   const del = document.getElementById('btn-doc-del');
   if (del) del.addEventListener('click', async () => { await deleteDoc(doc.id); closeView(); });
+  wireFavoriButton();
+  recordRecent('document', doc.id);
   view.querySelectorAll('[data-tag]').forEach(chip => {
     chip.addEventListener('click', () => browseTag(chip.dataset.tag).catch(e => alert(e.message)));
   });
@@ -3773,10 +4427,11 @@ document.getElementById('btn-close-revisions').addEventListener('click', () => {
 document.getElementById('btn-save-settings').addEventListener('click', async () => {
   const titre = document.getElementById('set-title').value.trim();
   if (!titre) { alert('Le titre est obligatoire'); return; }
+  const commentsEnabled = document.getElementById('set-comments').checked;
   try {
-    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ title: titre }) });
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ title: titre, commentsEnabled }) });
     await loadSettings();
-    alert('Titre enregistré.');
+    alert('Réglages enregistrés.');
   } catch (e) { alert(e.message); }
 });
 document.getElementById('btn-new-backup').addEventListener('click', async () => {

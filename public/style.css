@@ -53,36 +53,121 @@ main { padding: 20px; }
 
 .cat-item {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: 6px;
   cursor: pointer;
   color: var(--text-muted);
+  transition: background 0.12s ease, color 0.12s ease;
 }
 .cat-item:hover { background: rgba(59, 130, 246, 0.12); color: var(--text-color); }
 .cat-item.active { background: var(--primary-color); color: #fff; }
 .cat-item.drag-over { outline: 2px dashed var(--primary-color); outline-offset: -2px; }
+.cat-item .cat-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .cat-item .count {
   background: var(--bg-color);
   border-radius: 10px;
   padding: 1px 8px;
   font-size: 0.75rem;
+  flex: none;
+  margin-left: 6px;
 }
 .cat-item.active .count { background: rgba(255, 255, 255, 0.25); color: #fff; }
+
+/* Chevron de depliage (Notion/Obsidian) : bouton rond au survol, triangle SVG
+   qui tourne de 90° a l'ouverture plutot que de basculer entre "+" et "-". */
+.branch-toggle {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  border-radius: 4px;
+  width: 20px; height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin-right: 2px;
+  cursor: pointer;
+  flex: none;
+}
+.branch-toggle:hover { background: rgba(148, 163, 184, 0.2); color: var(--text-color); }
+.cat-item.active .branch-toggle { color: #fff; }
+.cat-item.active .branch-toggle:hover { background: rgba(255, 255, 255, 0.22); }
+.branch-toggle .tree-chevron { transition: transform 0.14s ease; }
+.branch-toggle.is-open .tree-chevron { transform: rotate(90deg); }
+.branch-spacer { display: inline-block; width: 20px; flex: none; }
+
+/* Fil d'Ariane de la zone de contenu (equivalent du chemin de categories de
+   Notion en haut d'une page) */
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 1.05rem;
+}
+.crumb-link {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font: inherit;
+}
+.crumb-link:hover { color: var(--primary-color); background: rgba(59, 130, 246, 0.1); }
+.crumb-sep { color: var(--text-muted); opacity: 0.5; }
+.crumb-current { font-weight: 600; color: var(--text-color); padding: 2px 5px; }
+.crumb-count { color: var(--text-muted); font-size: 0.85rem; margin-left: 6px; }
+
+/* Vignettes de sous-categories (equivalent des sous-pages listees par Notion) */
+.subcat-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 18px 0;
+}
+.subcat-tile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-color);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  color: var(--text-color);
+  font: inherit;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.subcat-tile:hover { border-color: var(--primary-color); background: rgba(59, 130, 246, 0.08); }
+.subcat-name { font-weight: 500; }
+.subcat-count {
+  background: var(--card-bg);
+  border-radius: 10px;
+  padding: 1px 8px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
 
 .article-row {
   border-left: 3px solid var(--border);
   background: var(--bg-color);
-  border-radius: 6px;
-  padding: 10px 14px;
-  margin-bottom: 8px;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 10px;
   cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.08s ease;
 }
-.article-row:hover { border-left-color: var(--primary-color); }
+.article-row:hover { border-left-color: var(--primary-color); transform: translateX(2px); }
 .article-row.pinned { border-left-color: var(--yellow); }
 .article-row .title { font-weight: 600; }
-.article-row .meta { color: var(--text-muted); font-size: 0.8rem; margin-top: 3px; }
+.article-row .meta { color: var(--text-muted); font-size: 0.82rem; margin-top: 5px; }
 
 .badge {
   display: inline-block;
@@ -110,13 +195,14 @@ main { padding: 20px; }
   align-items: center;
   background: var(--bg-color);
   border-left: 3px solid var(--gray);
-  border-radius: 6px;
-  padding: 10px 14px;
-  margin-bottom: 8px;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 10px;
   flex-wrap: wrap;
+  transition: border-color 0.12s ease, transform 0.08s ease;
 }
 .doc-row .title { font-weight: 600; }
-.doc-row .meta { color: var(--text-muted); font-size: 0.8rem; margin-top: 3px; }
+.doc-row .meta { color: var(--text-muted); font-size: 0.82rem; margin-top: 5px; }
 
 .cat-line {
   display: flex;
@@ -165,10 +251,24 @@ main { padding: 20px; }
 }
 .article-content code { background: var(--bg-color); border-radius: 4px; padding: 1px 5px; }
 .article-content blockquote {
+  position: relative;
   border-left: 3px solid var(--primary-color);
+  background: rgba(59, 130, 246, 0.05);
   margin: 8px 0;
-  padding: 4px 12px;
-  color: var(--text-muted);
+  padding: 8px 16px 8px 40px;
+  border-radius: 0 6px 6px 0;
+  font-style: italic;
+}
+.article-content blockquote:before {
+  content: "\201C";
+  position: absolute;
+  left: 10px;
+  top: 2px;
+  font-size: 2rem;
+  font-style: normal;
+  line-height: 1;
+  color: var(--primary-color);
+  opacity: 0.35;
 }
 
 /* Mise en page de la page de lecture : largeur de confort + sommaire qui suit
@@ -350,6 +450,46 @@ mark {
 }
 .backlinks .sum-item a { font-weight: 600; }
 
+/* ---- Commentaires (activables, brief 3d) ---- */
+.comments-section {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  max-width: 750px;
+}
+.comments-section h2 { margin: 0 0 10px 0; font-size: 1rem; }
+.comment-row {
+  background: var(--bg-color);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+.comment-meta { color: var(--text-muted); font-size: 0.8rem; margin-bottom: 4px; }
+.comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.comment-del {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0 2px;
+}
+.comment-del:hover { color: var(--red); }
+.comment-form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.comment-input {
+  background: var(--bg-color);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-color);
+  padding: 8px 10px;
+  font: inherit;
+  min-height: 60px;
+  resize: vertical;
+}
+.comment-form .btn { align-self: flex-end; }
+
 /* ---- Navigation : fil d'Ariane, sommaire d'article, arborescence ---- */
 .breadcrumb {
   font-size: 0.82rem;
@@ -376,22 +516,6 @@ mark {
 .toc .toc-l2 { padding-left: 14px; }
 .toc .toc-l3 { padding-left: 28px; }
 .toc .toc-l4 { padding-left: 42px; }
-
-.branch-toggle {
-  background: transparent;
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  border-radius: 3px;
-  width: 16px; height: 16px;
-  line-height: 1;
-  font-size: 0.72rem;
-  padding: 0;
-  margin-right: 6px;
-  cursor: pointer;
-  flex: none;
-}
-.branch-toggle:hover { color: var(--primary-color); border-color: var(--primary-color); }
-.branch-spacer { display: inline-block; width: 22px; flex: none; }
 
 /* ---- Sommaire general ---- */
 .sum-cat { margin-bottom: 14px; }
@@ -473,7 +597,7 @@ mark {
 #article-view .article-view > h1:first-child,
 #article-view h1 { margin-top: 4px; }
 .doc-row[data-doc-row] { cursor: pointer; }
-.doc-row[data-doc-row]:hover { border-left-color: var(--primary-color); }
+.doc-row[data-doc-row]:hover { border-left-color: var(--primary-color); transform: translateX(2px); }
 
 /* ---- Edition dans la page (remplace les fenetres modales) ---- */
 .edit-actions {
@@ -788,6 +912,10 @@ mark {
 .graph-edge { stroke: var(--border); stroke-width: 1.2; }
 .graph-node circle { fill: var(--primary-color); stroke: var(--bg-color); stroke-width: 1.5; }
 .graph-node text { fill: var(--text-muted); font-size: 10px; pointer-events: none; }
+/* Quand on est trop dezoome, les libelles se chevaucheraient : on ne montre que
+   les points. Ils reviennent des qu'on zoome, ou au survol d'un noeud. */
+.graph-svg.labels-caches .graph-node text { opacity: 0; transition: opacity .12s; }
+.graph-svg.labels-caches .graph-node:hover text { opacity: 1; }
 .graph-node { cursor: pointer; }
 .graph-node:hover circle { fill: var(--text-main); }
 .graph-node:hover text { fill: var(--text-main); }
@@ -806,15 +934,17 @@ mark {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 2px 4px 2px 26px;
-  border-radius: 6px;
+  padding: 4px 4px 4px 26px;
+  border-radius: 8px;
+  transition: background 0.12s ease;
 }
 .block:hover { background: rgba(59, 130, 246, 0.06); }
 .block.drag-over { outline: 2px dashed var(--primary-color); outline-offset: -2px; }
+.block.dragging { opacity: 0.4; }
 .block-handle {
   position: absolute;
   left: 2px;
-  top: 4px;
+  top: 5px;
   width: 18px;
   text-align: center;
   color: var(--text-muted);
@@ -822,8 +952,10 @@ mark {
   opacity: 0;
   user-select: none;
   font-size: 0.85rem;
+  transition: opacity 0.12s ease, color 0.12s ease;
 }
 .block:hover .block-handle { opacity: 1; }
+.block-handle:hover { color: var(--primary-color); }
 .block-del {
   position: absolute;
   right: 2px;
@@ -838,38 +970,125 @@ mark {
   opacity: 0;
   font-size: 0.95rem;
   line-height: 1;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
 .block:hover .block-del { opacity: 1; }
 .block-del:hover { background: var(--red); color: #fff; }
 .block-body { flex: 1; min-width: 0; padding-right: 22px; }
 .block-body-liste { display: flex; align-items: baseline; gap: 8px; }
 
-.block-content { outline: none; line-height: 1.6; padding: 2px 0; }
+/* Typographie de redaction confortable : un cran au-dessus du corps de page
+   (15px), interlignage genereux - c'est un espace d'ecriture, pas une liste. */
+.block-content { outline: none; line-height: 1.7; padding: 4px 2px; font-size: 1rem; }
 .block-content:empty:before { content: attr(data-placeholder); color: var(--text-muted); }
-.bt-titre1 { font-size: 1.3rem; font-weight: 600; }
-.bt-titre2 { font-size: 1.15rem; font-weight: 600; }
-.bt-titre3 { font-size: 1.05rem; font-weight: 600; }
+.bt-titre1 { font-size: 1.35rem; font-weight: 600; }
+.bt-titre2 { font-size: 1.18rem; font-weight: 600; }
+.bt-titre3 { font-size: 1.06rem; font-weight: 600; }
+
+/* Citation elegante : grand guillemet decoratif en filigrane plutot qu'un
+   simple filet colore - signe typographique ordinaire (U+201C), pas une
+   icone au sens des conventions §2.1. */
 .bt-citation {
+  position: relative;
   border-left: 3px solid var(--primary-color);
-  padding: 2px 12px;
-  color: var(--text-muted);
+  background: rgba(59, 130, 246, 0.05);
+  padding: 8px 16px 8px 40px;
+  border-radius: 0 6px 6px 0;
+  color: var(--text-color);
   font-style: italic;
 }
+.bt-citation:before {
+  content: "\201C";
+  position: absolute;
+  left: 10px;
+  top: 2px;
+  font-size: 2rem;
+  font-style: normal;
+  line-height: 1;
+  color: var(--primary-color);
+  opacity: 0.35;
+}
+
 .bt-code {
   font-family: Consolas, 'Courier New', monospace;
+  font-size: 0.92rem;
   background: var(--bg-color);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--gray);
   border-radius: 6px;
-  padding: 8px 10px;
+  padding: 10px 14px;
   white-space: pre-wrap;
+  line-height: 1.55;
 }
-.bt-encadre { border-left: 3px solid var(--primary-color); background: var(--bg-color); padding: 6px 12px; border-radius: 4px; }
-.bt-encadre-avertissement { border-left-color: var(--orange); }
+
+/* Encadres credibles : fond teinte de la couleur semantique (pas juste le
+   fond neutre du reste de la page) + pastille SVG plutot qu'un simple filet -
+   meme registre visuel qu'un encadre d'avertissement GitHub/Notion. */
+.bt-encadre {
+  position: relative;
+  border-left: 3px solid var(--primary-color);
+  background: rgba(59, 130, 246, 0.08);
+  padding: 10px 14px 10px 38px;
+  border-radius: 0 6px 6px 0;
+}
+.bt-encadre-avertissement { border-left-color: var(--orange); background: rgba(249, 115, 22, 0.08); }
+/* Pastille en ::before (purement decorative, jamais dans le DOM editable donc
+   jamais enregistree avec l'article) : SVG inline en data URI, tolere par les
+   conventions §2.1 (icone au tracé vectoriel, pas un emoji). Deux tracés fixes
+   (info bleu, avertissement orange) plutot qu'un currentColor + masque, plus
+   simple pour deux variantes connues d'avance. */
+.bt-encadre:before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 13px;
+  width: 16px;
+  height: 16px;
+  background-repeat: no-repeat;
+  background-size: contain;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='%233b82f6'/%3E%3Crect x='11' y='10' width='2' height='7' fill='white'/%3E%3Crect x='11' y='6' width='2' height='2' fill='white'/%3E%3C/svg%3E");
+}
+.bt-encadre-avertissement:before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 L22 20 L2 20 Z' fill='%23f97316'/%3E%3Crect x='11' y='9' width='2' height='6' fill='white'/%3E%3Crect x='11' y='16' width='2' height='2' fill='white'/%3E%3C/svg%3E");
+}
 .bt-puce { color: var(--text-muted); flex: none; }
 .bt-puce-num { min-width: 1.4em; }
 
-.block-image .block-body img { max-width: 100%; display: block; border-radius: 6px; }
-.block-image-tools, .block-table-tools { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+/* --- Bloc image : cadre, legende, reglages de taille et d'alignement ---- */
+.block-image-figure { margin: 0; }
+.block-image-figure img { display: block; border-radius: 6px; }
+.block-image-caption {
+  outline: none;
+  font-size: 0.85rem;
+  font-style: italic;
+  color: var(--text-muted);
+  text-align: center;
+  margin-top: 4px;
+  padding: 2px 0;
+}
+.block-image-caption:empty:before {
+  content: attr(data-placeholder);
+  color: var(--text-muted);
+  font-style: normal;
+}
+.block-image-tools { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.block-table-tools { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.block-btn-group { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.block-btn-group button {
+  background: var(--card-bg);
+  color: var(--text-muted);
+  border: none;
+  border-right: 1px solid var(--border);
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+.block-btn-group button:last-child { border-right: none; }
+.block-btn-group button:hover { background: rgba(59, 130, 246, 0.12); color: var(--text-color); }
+.block-btn-group button.active { background: var(--primary-color); color: #fff; }
+
 .block-table table { border-collapse: collapse; width: 100%; }
 .block-table th, .block-table td {
   border: 1px solid var(--border);

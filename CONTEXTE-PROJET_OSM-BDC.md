@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.15.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.24.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -819,22 +819,34 @@ La fiche article expose un bouton « Versions » : liste des versions, **compara
 version actuelle, et restauration — laquelle archive d'abord la version courante, donc
 rien n'est jamais perdu. Les versions sont détruites avec la purge de l'article.
 
-### Sauvegardes périodiques automatiques (v3)
+### Sauvegardes périodiques automatiques (v3, binaires inclus depuis v8.17)
 `<OSM_DATA_DIR>/backups/backup-<horodatage>.json` contenant `{state, groups, history,
-users}`. Déclenchement : au démarrage si la dernière sauvegarde date de plus de 24 h,
-puis vérification horaire (`scheduledMaintenance()`). Rotation : `BACKUP_KEEP` fichiers
-(14 par défaut). Sauvegarde manuelle et restauration depuis l'onglet Administration ;
-toute restauration crée d'abord une **sauvegarde de sécurité** de l'état courant et le
-nom de fichier est validé (anti-traversal).
-**Limite assumée et documentée** : les fichiers binaires (pièces jointes, documents
-déposés) ne sont **pas** dans la sauvegarde JSON — ils restent dans `attachments/` et
-`documents/`. Une restauration seule peut donc laisser des références vers des fichiers
-absents si le répertoire de données a été perdu ; la sauvegarde du répertoire complet
-reste nécessaire (voir §7).
+users}`, **accompagné depuis v8.17** d'un répertoire jumeau
+`backup-<horodatage>-fichiers/` (copie de `attachments/` et `documents/` au moment de
+la sauvegarde — `makeFullBackup()`, `server.js`). Déclenchement : au démarrage si la
+dernière sauvegarde date de plus de 24 h, puis vérification horaire
+(`scheduledMaintenance()`). Rotation : `BACKUP_KEEP` fichiers (14 par défaut, gérée par
+`common/backup.js` pour le JSON ; le répertoire jumeau devenu orphelin après rotation
+est supprimé côté OSM-BDC, `pruneOrphanFileSnapshots()`). Sauvegarde manuelle et
+restauration depuis l'onglet Administration ; toute restauration ou tout import crée
+d'abord une **sauvegarde de sécurité complète** (fichiers compris) de l'état courant, et
+le nom de fichier est validé (anti-traversal).
+
+Restauration des binaires **non destructive** : ajoute ou remplace par nom, n'efface
+jamais un fichier présent sur le disque absent de la sauvegarde restaurée. Sauvegardes
+antérieures à v8.17 (sans répertoire jumeau) : restaurables pour leurs métadonnées
+seulement, signalé au client (`avecFichiers` / `filesRestored`) plutôt que silencieux.
+Voir `AUDIT-STABILITE-1.0.md` (point 1.1) pour le détail du risque qui a motivé cette
+correction et l'historique §6 point 19 (v8.17) pour son détail technique.
 
 ### Historique (audit log)
 `history.json`, 2000 dernières entrées `{date, user, action, itemId, ref, titre,
-details}`. Actions : creation, modification (avec liste des champs), suppression,
+categoryId, details}`. `categoryId` (depuis v8.18) gèle la catégorie de l'article ou
+du document au moment de l'action — sert à filtrer `GET /api/history` par accès même
+après purge de l'élément, quand il n'est plus retrouvable dans `state` (voir
+« Contrôle d'accès » plus bas et `AUDIT-STABILITE-1.0.md` 2.1) ; absent (`null`) sur
+les entrées sans élément (catégorie, groupe, paramètres, import) et sur celles écrites
+avant v8.18. Actions : creation, modification (avec liste des champs), suppression,
 import_markdown, piece_jointe, retrait_piece_jointe, doc_ajout, doc_modification,
 doc_suppression, categorie_creation/modification/suppression,
 groupe_creation/modification/suppression, import, compte_creation/modification/
@@ -845,9 +857,12 @@ révisions (voir ci-dessus) ; l'audit log ne trace que le fait qu'une modificati
 lieu et quels champs.
 
 ### Export / import JSON (admin)
-Export complet `{exportedAt, state, groups, history}`. À l'import : sauvegarde de
-sécurité `bdc-avant-import-<ts>.json`, ré-assainissement et re-rendu de tous les
-contenus, restrictions conservées.
+Export complet `{exportedAt, state, groups, history}` — **métadonnées uniquement**,
+jamais les fichiers déposés (voir « Sauvegardes » ci-dessus) ; l'interface et la
+confirmation d'import le rappellent explicitement depuis v8.17. À l'import : sauvegarde
+de sécurité complète (fichiers compris, même mécanisme que la restauration — plus
+l'ancien `bdc-avant-import-<ts>.json`, métadonnées seules et hors rotation),
+ré-assainissement et re-rendu de tous les contenus, restrictions conservées.
 
 ---
 
@@ -859,8 +874,8 @@ osm-bdc/
 │                          fichier, CSRF, categories/groupes et controle d'acces,
 │                          articles (HTML/Markdown), documents, pieces jointes,
 │                          historique, export/import
-├── package.json           deps : express, express-session, session-file-store,
-│                          marked, sanitize-html ; script "start"
+├── package.json           deps : express, express-session, marked, sanitize-html,
+│                          pdf-parse (depuis v8.20) ; script "start"
 ├── Dockerfile             node:lts-alpine, npm install --omit=dev, utilisateur non-root,
 │                          PORT=3000, OSM_DATA_DIR=/data, HEALTHCHECK (wget login.html)
 ├── docker-compose.yml     port 3005:3000, montage ./data:/data (bind mount)
@@ -880,9 +895,10 @@ osm-bdc/
     ├── attachments/       pièces jointes d'articles (<articleId>-<ts>-<nom_assaini>)
     ├── documents/         fichiers de la bibliothèque (<docId>-<ts>-<nom_assaini>)
     ├── revisions/         versions d'articles (<articleId>.json, 30 dernières)
-    ├── backups/           sauvegardes automatiques backup-<horodatage>.json
-    ├── sessions/          sessions persistantes (session-file-store)
-    └── bdc-avant-import-<ts>.json   sauvegardes de sécurité avant import
+    ├── doctext/           texte extrait des documents PDF (<docId>.txt, depuis v8.20)
+    ├── backups/           backup-<horodatage>.json + backup-<horodatage>-fichiers/
+    │                      (copie de attachments/, documents/ et doctext/, depuis v8.17)
+    └── sessions/          sessions persistantes (session-file-store)
 ```
 
 - Architecture imposée par la suite (Express, pas de framework front, pas d'étape de
@@ -1088,8 +1104,12 @@ Pages : `/` et `/index.html` (session), `/login.html` (public).
 
 ```jsonc
 {
-  "meta": { "title": "Wiki interne", "version": 4, "counterArt": 12, "counterDoc": 3, "counterTpl": 6 },
+  "meta": { "title": "Wiki interne", "version": 4, "counterArt": 12, "counterDoc": 3, "counterTpl": 6,
+            "commentsEnabled": false },
   // meta.title = titre affiche, propre a l'instance (defaut : env APP_TITLE ou OSM-BDC)
+  // meta.commentsEnabled (v8.23, absent = false) : bascule globale du fil de
+  // discussion, reglee dans l'onglet Administration ; simple champ optionnel,
+  // aucune migration necessaire (meme raisonnement que article.dateRevue).
   "templates": [
     { "id": 1, "nom": "Procédure d'exploitation", "description": "Mode opératoire pas à pas",
       "format": "markdown", "contenu": "## Objet\n\n..." }
@@ -1114,7 +1134,13 @@ Pages : `/` et `/index.html` (session), `/login.html` (public).
     "updatedAt": "...", "updatedBy": "Administrateur",
     "deleted": false, "deletedAt": null, "deletedBy": null,   // corbeille (v3)
     "attachments": [{ "file": "<id>-<ts>-annexe.pdf", "name": "annexe.pdf",
-                      "size": 12345, "by": "...", "at": "..." }]
+                      "size": 12345, "by": "...", "at": "..." }],
+    "comments": [{ "id": 1758000000001, "username": "lecteur", "by": "Lecteur",
+                   "at": "...", "texte": "Procédure périmée, à revoir." }]
+    // comments (v8.23) : absent ou [] si aucun commentaire ou fonctionnalite
+    // desactivee. username sert au controle "auteur ou admin" a la suppression,
+    // by est le nom affiche. Purges avec l'article (purgeArticle), pas de
+    // fichier annexe a gerer - contrairement aux pieces jointes.
   }],
   "documents": [{
     "id": 1753034000007, "ref": "DOC-0001",
@@ -1128,7 +1154,9 @@ Pages : `/` et `/index.html` (session), `/login.html` (public).
 
 `revisions/<articleId>.json` : `[{ rev, at, by, titre, format, contenu, contenuHtml }]`,
 la plus récente en tête, 30 conservées ; `rev` est incrémental et jamais réutilisé.
-`backups/backup-<ts>.json` : `{ createdAt, reason, state, groups, history }`.
+`backups/backup-<ts>.json` : `{ createdAt, reason, state, groups, history }`, accompagné
+depuis v8.17 de `backups/backup-<ts>-fichiers/{attachments,documents}/` (copie des
+binaires au moment de la sauvegarde).
 `groups.json` : `[{ "id": 1753034000009, "name": "RSSI", "members": ["rssi1"] }]`.
 Les comptes ne sont plus stockés ici depuis la v8 : voir OSM-ANNUAIRE
 (`annuaire.json`, champ `roles["osm-bdc"]`).
@@ -1137,6 +1165,22 @@ Les comptes ne sont plus stockés ici depuis la v8 : voir OSM-ANNUAIRE
 Règles : `contenuHtml` est TOUJOURS ce qui est affiché (jamais `contenu` directement,
 sauf dans l'éditeur) ; il est recalculé par le serveur à chaque écriture et à l'import.
 Les références `ART-` / `DOC-` ne sont jamais réutilisées.
+
+### Garantie de migration, format gelé pour la 1.0 (depuis v8.19)
+`SCHEMA_VERSION = 4` (`server.js`) : version de schéma que **ce** code sait lire et
+migrer. `meta.version` supérieure = fichier ou import écrit par une version plus
+récente d'OSM-BDC ; démarrage refusé (fichier) ou import rejeté à 400 (`POST
+/api/import`) plutôt que de charger une forme non comprise — symétrique du refus déjà
+en place pour un `bdc.json` illisible (voir « Sauvegardes » plus haut). Les trois
+migrations ci-dessous vivent dans une seule paire de fonctions pures,
+`migrateStateObject()` / `migrateHistoryEntries()` (aucun `saveState`/`saveHistory` à
+l'intérieur) : le **même** chemin est emprunté au démarrage (sur `bdc.json` chargé) et
+par `POST /api/import` (sur le `state` reçu), pour qu'un état marqué « v4 » le soit
+réellement dans les deux cas — avant v8.19, l'import forçait `meta.version = 4` sans
+exécuter la chaîne, un JSON v1/v2/v3 importé se retrouvait étiqueté v4 sans en avoir la
+forme (`AUDIT-STABILITE-1.0.md`, points 1.4 et 3). Règle pour la suite : ne jamais
+modifier une migration déjà livrée ci-dessous, ajouter le palier suivant
+(`SCHEMA_VERSION` → `+1`) le jour où le schéma change encore.
 
 ### Migration v3 → v4 (automatique au démarrage, testée)
 Détection : `meta.version < 4`. Ajout de `state.templates` avec les trois modèles
@@ -1506,6 +1550,442 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     (`GET /api/osm-summary` côté dashboard, `ALLOW_PRIVATE_NET` et jeton activés
     temporairement pour la vérification puis retirés) : indicateurs live corrects.
 
+18. **v8.16 — remise à niveau, correctif du chevauchement des étiquettes du graphe.**
+    Reçu comme correctif de référence (`osm-bdc-REFERENCE.zip`, brief « OSM-BDC 1.0 »),
+    aligné ici (`public/index.html`, `public/style.css`, `tests/test-front.js`) après
+    vérification (nombre d'occurrences des quatre marqueurs du correctif dans
+    `index.html`, présence du test dédié). `graphNodeHalfW` calcule désormais la
+    demi-largeur réelle de chaque étiquette (au lieu d'une valeur fixe) ; une passe
+    finale de désempilement déterministe (balayages successifs, jusqu'à 140 pour les
+    graphes de plus de 100 nœuds) sépare les étiquettes qui se touchent encore après
+    la simulation par forces ; `graphFullView` détecte un dézoom important et masque
+    les étiquettes des nœuds trop tassés (`labels-caches`), qui reviennent au zoom ou
+    au survol.
+
+    Tests : nouveau cas front « graphe : aucune etiquette ne se chevauche ». `npm test` :
+    145 conventions (1 avertissement non bloquant préexistant, sans lien), 151 API,
+    119 front.
+
+19. **v8.17 — chantier « OSM-BDC 1.0 », phase 2a : sauvegarde et restauration
+    intègres (priorité absolue de `AUDIT-STABILITE-1.0.md`, phase 1 du même
+    chantier).** Jusqu'ici, l'export JSON et les sauvegardes/restaurations internes ne
+    portaient jamais les pièces jointes ni les documents déposés — documenté dans
+    `common/backup.js` mais jamais dans l'interface. Une restauration plus ancienne
+    que l'état courant pouvait donc orpheliner des fichiers déjà déposés, ou
+    réintroduire une référence vers un fichier qui n'existait plus sur le disque :
+    c'est le mécanisme exact de la perte réelle de PDF et d'images qui a motivé
+    l'audit.
+
+    Sauvegarde et restauration (manuelles, automatiques toutes les 24 h, et sécurité
+    avant restauration ou import) copient désormais aussi `attachments/` et
+    `documents/` dans un répertoire jumeau `backup-<horodatage>-fichiers/`
+    (`makeFullBackup`, `server.js`), avec une rotation alignée sur celle des
+    sauvegardes JSON (`common/backup.js`, **non modifié** : la rotation des binaires
+    se fait côté OSM-BDC, en repérant les répertoires jumeaux devenus orphelins après
+    rotation du JSON). La restauration des binaires est **non destructive** : elle
+    ajoute ou remplace par nom, n'efface jamais un fichier déjà présent sur le disque
+    qui ne serait pas dans la sauvegarde restaurée. Les sauvegardes antérieures à
+    cette version (sans répertoire jumeau) restent restaurables pour leurs
+    métadonnées ; le client en est informé (`avecFichiers` dans `GET /api/backups`,
+    `filesRestored` dans la réponse de restauration) plutôt que de laisser croire à
+    une restauration complète qui ne le serait pas.
+
+    Deux corrections opportunistes de la même famille, faible coût, incluses dans
+    cette itération (voir `AUDIT-STABILITE-1.0.md` 1.2 et 1.3) : un `bdc.json`
+    présent mais illisible (JSON corrompu — copie de disque interrompue, restauration
+    partielle) fait désormais **refuser le démarrage** avec un message explicite, au
+    lieu de réinitialiser silencieusement une base vide en laissant tous les fichiers
+    déposés orphelins et invisibles ; l'écriture des pièces jointes et des documents
+    passe désormais par un fichier temporaire puis `rename` (`writeBinaryAtomic`),
+    même principe que `common/atomic.js` pour le JSON.
+
+    Hors périmètre de cette phase, renvoyé à la phase 2c (voir l'audit, points 1.4 et
+    3) : `/api/import` continue de forcer `meta.version = 4` sans repasser par la
+    chaîne de migration du démarrage. L'import JSON lui-même reste volontairement
+    limité aux métadonnées (l'export ne portera les fichiers que si une phase
+    ultérieure y ajoute une vraie archive), mais bénéficie désormais lui aussi d'une
+    sauvegarde de sécurité complète (fichiers compris) avant d'écraser l'état courant,
+    au lieu de l'ancien fichier `bdc-avant-import-<ts>.json` (métadonnées seules,
+    hors rotation).
+
+    Tests : cycle complet ajouté à `tests/test-api.sh` — sauvegarde complète, perte
+    simulée des répertoires `attachments/`/`documents/`, restauration, vérification
+    du contenu binaire retrouvé (9 cas), plus la sauvegarde de sécurité de l'import
+    vérifiée fichiers compris (1 cas, remplace l'ancien test sur
+    `bdc-avant-import-*.json`). `npm test` : 146 conventions (1 avertissement non
+    bloquant préexistant, sans lien), 160 API, 119 front. Non vérifié en navigateur :
+    les textes de confirmation et le tableau des sauvegardes ont changé côté client,
+    mais `tests/test-front.js` ne couvre pas l'onglet d'administration.
+
+20. **v8.18 — chantier « OSM-BDC 1.0 », phase 2b : fermer la fuite de titres des
+    éléments purgés (`AUDIT-STABILITE-1.0.md`, point 2.1).** `GET /api/history`
+    filtrait par accès en retrouvant l'article ou le document dans `state` — une fois
+    purgé, il n'y était plus, et le filtre retombait sur « visible par tous » (le code
+    le documentait lui-même : `// contenu supprime : limite connue`). Dès qu'un
+    élément restreint à un groupe était purgé — manuellement ou automatiquement après
+    `TRASH_RETENTION_DAYS` — son titre devenait lisible par n'importe quel compte
+    authentifié.
+
+    Chaque entrée d'historique gèle désormais la `categoryId` de l'article ou du
+    document au moment de l'action (`addHistory`, tous les appels avec un élément non
+    nul — pas seulement au moment de la purge), au lieu de ne la connaître que par une
+    recherche live dans `state`. `GET /api/history` s'appuie sur cette valeur gelée
+    quand l'élément n'est plus retrouvable (purgé) ; tant qu'il l'est encore (corbeille
+    ou contenu vivant), le comportement live existant est inchangé. Limite résiduelle
+    assumée, non corrigible rétroactivement : les entrées écrites avant cette version
+    n'ont pas de `categoryId` gelé et restent visibles pour un élément déjà purgé à
+    cette date — seules les purges **postérieures** à v8.18 sont protégées. Périmètre
+    volontairement limité à ce que le brief demandait (éléments purgés) : le nom d'une
+    catégorie restreinte mais vide, elle, supprimable et déjà non filtré dans
+    l'historique aujourd'hui, est une fuite voisine mais distincte, non traitée ici —
+    signalée pour une itération future plutôt que corrigée hors périmètre.
+
+    Tests : 5 cas ajoutés à `tests/test-api.sh` (article et document, restreints au
+    groupe RSSI comme le reste de la suite de contrôle d'accès, purgés puis vérifiés
+    absents de l'historique pour un non-membre, toujours visibles pour un membre et
+    pour l'admin). `npm test` : 146 conventions (1 avertissement non bloquant
+    préexistant, sans lien), 165 API, 119 front.
+
+21. **v8.19 — chantier « OSM-BDC 1.0 », phase 2c : garantie de migration, format
+    gelé pour la 1.0 (`AUDIT-STABILITE-1.0.md`, points 1.4 et 3).** Deux failles dans
+    la chaîne de migration v1→v2→v3→v4, existante et testée depuis longtemps mais
+    jamais formalisée comme un engagement : `POST /api/import` forçait
+    `meta.version = 4` sans jamais exécuter cette chaîne — un export ancien importé se
+    retrouvait étiqueté « v4 » sans en avoir la forme (catégories en chaînes non
+    converties, pas de corbeille, pas de modèles) ; et rien n'empêchait de charger ou
+    d'importer un schéma **plus récent** que ce que ce code sait comprendre, risquant
+    de mal interpréter silencieusement une forme inconnue.
+
+    Les trois migrations, jusqu'ici trois blocs `if` en tête de fichier agissant
+    directement sur les variables globales `state`/`history`, sont devenues deux
+    fonctions pures `migrateStateObject()` / `migrateHistoryEntries()` (sans
+    `saveState`/`saveHistory` à l'intérieur), appelées à la fois au démarrage (sur
+    `bdc.json` chargé) et par `/api/import` (sur le `state` reçu) — un seul chemin de
+    vérité au lieu de deux implémentations qui auraient pu diverger. Nouvelle
+    constante `SCHEMA_VERSION = 4` : un `bdc.json` ou un import avec `meta.version`
+    supérieure fait désormais refuser le démarrage (même mécanisme que le refus déjà
+    en place pour un fichier illisible, v8.17) ou rejeter l'import à 400, plutôt que
+    de charger une forme non comprise par ce code.
+
+    Tests : `tests/test-api.sh` étendu — import v1 (catégorie en chaîne, sans version)
+    vérifié effectivement migré (catégorie recréée, article rattaché, modèles de page
+    par défaut posés) plutôt que simplement accepté (4 cas) ; import d'un schéma futur
+    rejeté à 400 (1 cas) ; **test explicite demandé par l'audit** — un `bdc.json` v4
+    minimal écrit à la main (pas produit par le code) démarre sans la moindre
+    migration et retrouve son contenu intact, sur un serveur jetable dédié (2 cas) ;
+    un `bdc.json` de schéma futur (`meta.version: 99`) fait refuser le démarrage,
+    vérifié par sondage du journal plutôt qu'un délai fixe (2 cas, la première version
+    avec un délai fixe s'est révélée intermittente sous charge — juste après le
+    serveur jetable précédent de la même suite — et corrigée avant d'être considérée
+    fiable). `npm test` : 146 conventions (1 avertissement non bloquant préexistant,
+    sans lien), 174 API, 119 front.
+
+22. **v8.20 — chantier « OSM-BDC 1.0 », phase 3a : navigation (refonte) et
+    recherche plein texte dans les PDF déposés.** Deux volets indépendants du
+    brief, tous deux dans l'onglet « Articles et documents ».
+
+    **Navigation.** L'arborescence de catégories (barre latérale) et la zone de
+    contenu étaient fonctionnelles mais frustes : indentation seule pour marquer
+    la hiérarchie, bascule de dépliage en texte brut (`+`/`-`), titre de liste en
+    une ligne sans fil d'Ariane cliquable, aucune façon de voir ou d'atteindre les
+    sous-catégories depuis la zone de contenu. Refonte visuelle et de navigation,
+    sans toucher au modèle de données :
+    - Chevron de dépliage en SVG inline (`currentColor`, toléré par les
+      conventions §2.1 — un triangle qui tourne de 90°, pas un caractère `+`/`-`)
+      à la place du texte, avec un vrai bouton (zone cliquable ronde, retour au
+      survol). Un second bloc CSS `.branch-toggle`/`.branch-spacer` dupliqué et
+      obsolète, plus bas dans `style.css`, court-circuitait silencieusement le
+      premier par ordre de cascade — supprimé au passage (dette trouvée en
+      écrivant le style, pas demandée par le brief).
+    - Fil d'Ariane cliquable dans la zone de contenu (`selectCategory()`, point
+      d'entrée commun à la barre latérale, au fil d'Ariane et aux nouvelles
+      vignettes, pour que les trois restent synchronisés plutôt que de risquer
+      de diverger) : chaque ancêtre navigue directement, le niveau courant reste
+      en texte non cliquable.
+    - Vignettes de sous-catégories directes affichées en haut de la zone de
+      contenu quand une catégorie réelle est sélectionnée (équivalent des
+      sous-pages listées par Notion) : une seconde façon de descendre dans
+      l'arborescence sans repasser par la colonne de gauche.
+    - Espacement et retour visuel au survol affinés sur les lignes d'article et
+      de document (`.article-row`, `.doc-row`) et sur les lignes de catégorie
+      (`.cat-item`), troncature avec points de suite sur les noms de catégorie
+      trop longs.
+
+    Vérifié en navigateur : arborescence à trois niveaux (Sécurité >
+    PSSI > Charte utilisateur), dépliage/repliage, clic sur une vignette de
+    sous-catégorie, clic sur chaque niveau du fil d'Ariane, ouverture d'un
+    article — tout synchronisé entre barre latérale et zone de contenu.
+
+    **Recherche plein texte dans les PDF.** Jusqu'ici `GET /api/search` ne
+    portait, pour un document, que sur son nom, sa référence, sa description et
+    ses tags — jamais le texte du PDF lui-même. Extraction à l'import
+    (`POST /api/documents`, PDF uniquement) via `pdf-parse@1.1.4` — bibliothèque
+    JS pure : seule version de `pdf-parse` sans dépendance native (les 2.x
+    entraînent `@napi-rs/canvas`, un module natif, exclu par les conventions ;
+    la ligne 1.x reste à une seule dépendance transitive, `node-ensure`, elle
+    aussi pure JS, aucun `binding.gyp` ni artefact `.node`, vérifié
+    explicitement avant l'ajout). Extraction tolérante à l'échec : un PDF
+    scanné en image, protégé ou corrompu reste déposé normalement, seule sa
+    recherche en texte intégral est indisponible pour lui — jamais de blocage
+    du dépôt pour cette seule raison.
+
+    Texte extrait stocké **hors** de `bdc.json`, dans `<OSM_DATA_DIR>/doctext/
+    <docId>.txt` (un fichier par document, écriture atomique comme le reste des
+    binaires depuis v8.17) : même raisonnement que `revisions/`, un contenu
+    potentiellement volumineux par élément n'a rien à faire dans l'état relu et
+    réécrit en entier à chaque sauvegarde. `doc.texteExtrait` (booléen, dans
+    `bdc.json`) indique seulement si l'extraction a réussi, pour éviter une
+    lecture disque sur les documents qui ne sont pas des PDF ou dont
+    l'extraction a échoué. `doctext/` rejoint `attachments/` et `documents/`
+    dans les sauvegardes complètes (`makeFullBackup`, v8.17) et leur
+    restauration ; purgé avec le document (`purgeDocument`).
+
+    `GET /api/search` : la recherche documentaire suit désormais exactement le
+    même schéma « champs + `correspond()` + `trouve` » que la recherche
+    d'articles (déjà en place), au lieu d'un simple filtre sur une liste de
+    champs concaténés — un champ `contenu` (texte extrait) s'ajoute à
+    `nom`/`référence`/`description`/`tags`, et la réponse porte désormais
+    `champ` (quel champ a matché) comme pour les articles. Contrôle d'accès
+    inchangé : le filtre par catégorie s'applique **avant** la lecture du texte
+    extrait, un document restreint reste invisible même si son contenu
+    correspond à la recherche. Côté client, la ligne de résultat affiche
+    « trouvé dans le texte du document » quand c'est le cas (`runSearch()`),
+    et l'ancien avertissement statique « la recherche ne couvre pas le texte
+    des PDF » — devenu faux — est retiré.
+
+    Tests : `tests/test-api.sh` étendu — PDF réel (généré hors ligne via
+    LibreOffice puis Ghostscript essayé sans succès sur cette version ancienne
+    de pdf.js embarquée par `pdf-parse`, LibreOffice retenu ; encodé en base64,
+    embarqué dans le script comme les autres fixtures binaires) déposé dans la
+    catégorie restreinte PSSI existante, recherché par un mot présent
+    uniquement dans son texte (jamais dans son nom, pour ne pas fausser le test
+    — premier essai découvert en échec pour cette raison précise, corrigé) :
+    extraction confirmée, `champ: 'contenu'` confirmé, invisible au non-membre,
+    visible au membre (4 cas) ; PDF illisible (fixture existante, pas un vrai
+    PDF) toujours accepté au dépôt, extraction non marquée réussie (2 cas).
+    `npm test` : 146 conventions (1 avertissement non bloquant préexistant,
+    sans lien), 180 API, 119 front. Vérifié en navigateur bout en bout : dépôt
+    d'un PDF réel, recherche d'un terme présent uniquement dans son
+    texte, résultat affiché avec l'extrait et la mention « trouvé dans le texte
+    du document ».
+
+23. **v8.21 — chantier « OSM-BDC 1.0 », phase 3b : rendre l'éditeur riche
+    désirable.** Diagnostic du brief confirmé en lisant le code : l'éditeur par
+    blocs était déjà fonctionnellement riche (13 types de blocs) mais sans soin
+    visuel — encadrés et citation réduits à un simple filet de couleur,
+    placeholders limités au nom du type de bloc, aucune donnée de placement
+    d'image, aucune protection contre le collage de HTML source. Quatre volets,
+    tous côté client (`public/index.html`, `public/style.css`), aucun n'a
+    nécessité de toucher `lib/common/sanitize.js` : `figure`/`figcaption` et
+    l'ensemble des propriétés CSS utilisées (`width`, `float`, `margin`,
+    `text-align`) étaient déjà dans la liste blanche du sanitizer — préparé à
+    l'avance, jamais exploité jusqu'ici.
+
+    **Soin visuel.** Encadrés info/avertissement : fond teinté de la couleur
+    sémantique (au lieu du fond neutre commun à toute la page) et pastille SVG
+    en `::before` (cercle bleu ou triangle orange, en data URI CSS — jamais
+    dans le DOM éditable, donc jamais enregistrée avec l'article : la lecture
+    publiée garde le style existant, inchangé). Citation : grand guillemet
+    décoratif en filigrane (`\201C`, signe typographique ordinaire, pas une
+    icône au sens des conventions §2.1), fond teinté, coin arrondi — porté
+    aussi dans `.article-content blockquote` (lecture publiée) puisque c'est du
+    CSS pur, sans risque, pour ne pas laisser un écart entre ce qui s'écrit et
+    ce qui se lit. Bloc de code : filet de couleur, interlignage resserré.
+    Placeholders : phrase engageante propre à chaque type de bloc
+    (`BLOCK_PLACEHOLDERS`) plutôt que le seul nom du type, déjà utilisé par le
+    menu `/` (`BLOCK_LABELS`, inchangé, un menu de commandes reste court).
+    Glisser-déposer : le bloc soulevé s'atténue (`opacity`) pendant le
+    déplacement.
+
+    **Images : taille, placement, légende — stockés sur le bloc, pas dans une
+    chaîne de style opaque.** `b.data` gagne trois champs (`width`, `align`,
+    `caption`) ; le style CSS final (`imageFigureStyle()`) est toujours
+    *recalculé* à partir d'eux, jamais conservé tel quel. Rendu final en
+    `<figure style="…"><img …><figcaption>…</figcaption></figure>` — le
+    couple largeur/alignement porte sur le `<figure>` englobant, l'`<img>`
+    remplit toujours son cadre à 100 %. Trois tailles nommées (petite 25 %,
+    moyenne 50 %, pleine largeur 100 %, pas un pourcentage libre — demande
+    explicite du brief) et quatre placements (aucun, gauche, centre, droite),
+    en groupes de boutons segmentés. `htmlToBlocks()` relit aussi bien cette
+    forme que l'ancienne (`<img style="…">` nu ou dans un `<p>`, sans
+    `<figure>`) via `parseImageStyle()` : aucune perte à l'ouverture d'un
+    article déjà déposé avant ce chantier.
+
+    **Collage propre : jamais le HTML source dans l'éditeur.** Un
+    `paste` délégué sur `#f-contenu` intercepte tout collage dans un bloc de
+    texte, une légende d'image ou une cellule de tableau, et n'accepte que
+    `text/plain` du presse-papiers — jamais `text/html` (balises `<o:p>`,
+    styles `mso-*`, polices imposées d'un copier-coller Word ou d'une page
+    web). Insertion à la main via l'API Selection/Range (`range.deleteContents()`
+    puis `range.insertNode()`), **jamais `document.execCommand`** — dette
+    déjà soldée par le chantier 3 de la refonte visuelle (v8.5-v8.6, voir
+    plus haut) et qu'il ne s'agissait pas de rouvrir. Un bloc de code garde
+    les retours à la ligne du texte collé tels quels (`white-space: pre-wrap`
+    les respecte) ; un bloc de texte ordinaire les traduit en `<br>` — un
+    document multi-paragraphes collé reste un seul bloc, choix assumé plutôt
+    que de tenter une découpe automatique en plusieurs blocs (hors périmètre
+    du brief).
+
+    Tests : `tests/test-front.js` étendu — redimensionnement et placement
+    d'une image (le style attendu est désormais sur le `<figure>`, pas sur
+    l'`<img>` : le test existant, écrit avant ce chantier, a dû être corrigé
+    en conséquence plutôt que simplement complété), légende éditée puis relue,
+    bascule progressive d'une image existante en `<figure>` avec taille/
+    alignement/légende reconnus (2 cas ajoutés à la suite de fixtures « Article
+    existant riche » déjà en place), collage propre dans un bloc de texte
+    (aucune balise du presse-papiers, retours à la ligne traduits en `<br>`)
+    et dans un bloc de code (retours à la ligne conservés tels quels) — 8 cas
+    au total. `npm test` : 146 conventions (1 avertissement non bloquant
+    préexistant, sans lien), 180 API (inchangé, aucune route serveur
+    modifiée), 123 front. Vérifié en navigateur bout en bout : citation,
+    encadrés info/avertissement et bloc de code affichés avec leur nouveau
+    soin visuel ; image déposée puis redimensionnée (petite), centrée, puis
+    alignée à gauche avec légende — habillage de texte confirmé jusque dans
+    la page publiée de l'article, citation elle aussi confirmée avec son
+    guillemet décoratif dans la même page.
+
+24. **v8.22 — chantier « OSM-BDC 1.0 », phase 3c : export Markdown d'un
+    article (anti-enfermement).** L'export ne portait jusqu'ici que sur le PDF
+    et le JSON complet (admin) ; l'import Markdown existait, pas l'export.
+    Nouveau bouton « Exporter en Markdown » sur la fiche d'un article, à côté
+    de « Exporter en PDF ». **Purement côté client, aucune route serveur** :
+    tout ce qu'il faut est déjà dans le navigateur au moment où l'article est
+    ouvert.
+
+    Format Markdown source (`article.contenu`) : passe-plat direct, seules les
+    références internes `[[ART-0007]]`/`[[ART-0007|libellé]]` sont résolues en
+    lien lisible hors de l'outil (`[libellé](#ART-0007)`) — jusqu'ici cette
+    résolution n'existait qu'à l'affichage (`contenuHtml`), jamais dans le
+    texte source exporté.
+
+    Format éditeur riche : conversion du DOM **réellement affiché à l'écran**
+    (`#article-body`, après `decorateContent()` — liens internes déjà résolus
+    vers le titre actuel de leur cible, exactement ce que lit l'utilisateur),
+    jamais une ré-analyse d'une chaîne HTML : même principe que
+    `htmlToBlocks()`, un vrai parcours DOM plutôt qu'une regex sur du HTML —
+    leçon déjà retenue par le sanitizer serveur, pas question de la perdre à
+    l'export. Couverture : titres, gras/italique/souligné/barré/code en ligne,
+    liens, listes, citations (`>`), tableaux Markdown, blocs de code
+    (```` ``` ````), images avec légende (`![alt](src)` + légende en italique
+    sous l'image). Encadrés info/avertissement : aucun équivalent Markdown
+    natif pour un bloc coloré — rendus en citation avec un intitulé en gras
+    (`> **Avertissement :** …`), seule représentation lisible sans perte totale
+    de l'information « ceci est mis en avant ». Le titre de l'article est
+    toujours ajouté en tête (`# Titre`) : un fichier `.md` exporté doit rester
+    un document complet et autonome hors de l'outil, pas un fragment.
+
+    Tests : `tests/test-front.js` étendu — 9 cas sur l'article « Article
+    existant riche » déjà utilisé par la bascule progressive (titre, niveau de
+    titre, gras/lien, liste, tableau, image+légende, encadré en citation) et
+    sur un article Markdown construit pour le test (référence interne résolue,
+    avec et sans libellé explicite). `npm test` : 146 conventions (1
+    avertissement non bloquant préexistant, sans lien), 180 API (inchangé),
+    132 front. Vérifié en navigateur sur un article réellement rédigé pendant
+    la phase 3b (citation, deux encadrés, bloc de code, image alignée avec
+    légende, paragraphe de suite) : conversion fidèle confirmée dans la
+    console, bouton d'export cliqué sans erreur applicative.
+
+25. **v8.23 — chantier « OSM-BDC 1.0 », phase 3d : commentaires (activables).**
+    Fil de discussion simple, append-only, horodaté avec auteur, en bas de
+    chaque article. Désactivé par défaut, bascule globale dans l'onglet
+    Administration (`state.meta.commentsEnabled`, nouveau réglage à côté du
+    titre — un simple champ optionnel, absent = faux, aucune migration de
+    schéma nécessaire, même raisonnement que `article.dateRevue` en v8.12).
+
+    Stockage directement sur l'article (`article.comments[]`, dans `bdc.json`)
+    plutôt qu'un fichier séparé : ce sont de petits enregistrements texte, pas
+    des fichiers — même famille que les métadonnées de pièces jointes déjà en
+    ligne, à la différence de `revisions/`/`doctext/` (contenu potentiellement
+    volumineux par élément, hors de `bdc.json` depuis les phases précédentes).
+    Purgés automatiquement avec l'article (`purgeArticle` filtre déjà tout
+    l'objet), déjà couverts par les sauvegardes complètes (v8.17) sans aucun
+    changement à `makeFullBackup`.
+
+    **Ouverture délibérée de l'écriture, garde-fous en contrepartie** (brief) :
+    tout compte authentifié peut commenter, y compris en lecture seule — un
+    lecteur d'astreinte doit pouvoir signaler une procédure périmée sans
+    attendre un rédacteur. Le commentaire hérite du contrôle d'accès de
+    l'article (`findArticle()`, déjà en place, réutilisé tel quel : invisible
+    à qui ne voit pas l'article, sur le même critère `canSeeCategory`).
+    Assainissement dédié (`sanitizeCommentText`) : un commentaire est toujours
+    du texte brut, jamais du HTML — les chevrons sont retirés à l'écriture
+    (défense en profondeur ; l'affichage échappe de toute façon systématiquement
+    via `esc()`), jamais une regex de détection de balises, même leçon déjà
+    retenue par `sanitizeHtml()`. Suppression réservée à l'auteur (comparaison
+    sur `username`, pas sur le nom affiché) ou à un administrateur.
+    `addHistory()` et l'écriture atomique déjà en place sont réutilisées telles
+    quelles (`commentaire_ajout`/`commentaire_suppression`), aucun mécanisme
+    nouveau.
+
+    Tests : `tests/test-api.sh` étendu — 14 cas : désactivé par défaut et
+    404 sur les trois routes, activation par l'admin, un compte en lecture
+    seule commente un article non restreint (assainissement du texte vérifié),
+    un membre commente un article restreint, un non-membre reçoit 404 en
+    lecture et en écriture, suppression refusée à un tiers non admin (403),
+    acceptée pour l'auteur puis pour un admin sur un autre commentaire,
+    entrées d'historique tracées. `tests/test-front.js` étendu — 9 cas :
+    case à cocher décochée par défaut dans l'onglet Administration, activation
+    via l'interface, apparition de la section commentaires sur un article,
+    publication (auteur/texte affichés, champ vidé après envoi), bouton de
+    suppression proposé à l'auteur, retrait effectif, disparition de la
+    section une fois désactivée. `npm test` : 146 conventions (1 avertissement
+    non bloquant préexistant, sans lien), 194 API, 141 front. Vérifié en
+    navigateur : case à cocher et bandeau explicatif dans Réglages, section
+    « Commentaires » affichée sur un article réel avec auteur et horodatage
+    corrects après publication — la suppression elle-même passe par un
+    `confirm()` natif (même convention que toutes les autres actions
+    destructrices de l'outil), qui bloque l'automatisation du navigateur comme
+    n'importe quel autre bouton de suppression déjà présent ; sa mécanique est
+    déjà entièrement vérifiée par les tests automatisés ci-dessus.
+
+26. **v8.24 — chantier « OSM-BDC 1.0 », phase 3e : favoris personnels et
+    récemment consultés.** Bouton « Ajouter aux favoris » / « Retirer des
+    favoris » dans la barre d'actions de chaque article et de chaque document,
+    et deux nouveaux panneaux dans le Sommaire (« Mes favoris »,
+    « Récemment consultés ») qui affichent les libellés réels en résolvant
+    l'identifiant contre les listes déjà chargées côté client.
+
+    Nouveau fichier `data/prefs.json`, un enregistrement par utilisateur
+    (`{favoris: [{type, id}], recents: [{type, id}]}`), lu/écrit avec
+    `readJSON`/`writeJSON` (mêmes primitives atomiques que `state.json` et
+    `history.json`). **Délibérément hors de `addHistory()`** : consulter ou
+    marquer un article n'est pas un acte de rédaction ni de sécurité, et le
+    journal d'audit est visible des administrateurs — y faire apparaître les
+    habitudes de lecture de chacun serait une fuite de vie privée sans aucune
+    utilité pour la traçabilité que le journal sert par ailleurs (même logique
+    que le choix, en v8.17, de ne pas mêler sauvegardes et audit). Couvert par
+    les sauvegardes complètes (`makeFullBackup`/`getSnapshot`) sans changement
+    à leur mécanique, comme tout fichier `data/*.json` déjà en place.
+
+    Accès contrôlé par un nouveau `canAccessContent(user, type, id)`, qui
+    délègue à `canSeeCategory()` déjà en place : impossible de mettre en
+    favori ou de faire apparaître dans les « récents » un contenu auquel on
+    n'a pas accès (404, même convention que le reste de l'outil). Ajout de
+    favori idempotent ; retrait silencieux si l'entrée est déjà absente.
+    « Récemment consulté » s'enregistre automatiquement à l'ouverture d'une
+    fiche article ou document, sans action explicite de l'utilisateur — c'est
+    le sens même de la fonctionnalité — plafonné à 15 entrées les plus
+    récentes, dédupliquées (une réouverture remonte l'entrée en tête plutôt
+    que de la dupliquer).
+
+    Tests : `tests/test-api.sh` étendu — 13 cas : listes vides par défaut,
+    type invalide (400), contenu inexistant (404), article restreint refusé à
+    un non-membre, favori ajouté par un compte en lecture seule sur un
+    contenu non restreint, idempotence, favori d'un document par un membre du
+    groupe restreint, favoris bien privés (invisibles à un autre compte),
+    retrait, absence de doublon sur une page revisitée, contrôle d'accès
+    hérité sur les « récents », puis un aller-retour sauvegarde/restauration
+    confirmant que `prefs.json` fait bien partie de l'instantané. `tests/
+    test-front.js` étendu — 6 cas : bouton présent et proposant l'ajout au
+    départ, bascule après clic, apparition dans les deux panneaux du
+    Sommaire, enregistrement automatique du « récent » sans bouton dédié,
+    état du bouton correct après rechargement de la fiche, retrait de la
+    liste après bascule inverse. `npm test` : 146 conventions, 207 API,
+    147 front, tous au vert. Vérifié en navigateur : connexion réelle,
+    bouton « Ajouter aux favoris » basculé sans déclencher de fenêtre
+    native, article retrouvé dans « Mes favoris » et « Récemment consultés »
+    sur le Sommaire.
+
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
 motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit figurer au
@@ -1550,15 +2030,23 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
 5. **Recherche dans les PDF** : la recherche plein texte couvre les articles mais pas
    le texte contenu dans les documents déposés. Nécessiterait une extraction à
    l'import (bibliothèque JS pure à évaluer, pas de dépendance native).
-6. **Sauvegarde des fichiers binaires** : les sauvegardes automatiques ne contiennent
-   que le JSON (contenus et métadonnées). Les pièces jointes et documents déposés
-   restent uniquement dans `attachments/` et `documents/`. Prévoir soit une archive
-   incluant les fichiers, soit une consigne de sauvegarde du répertoire complet
-   (documentée dans le README, mais non automatisée).
-7. Limite connue du filtrage d'historique : les entrées d'éléments **purgés**
-   ne peuvent plus être rattachées à une catégorie et restent visibles (titre
-   compris) pour tous les utilisateurs authentifiés. Les éléments en corbeille, eux,
-   restent correctement filtrés (ils existent encore avec leur `categoryId`).
+6. ~~**Sauvegarde des fichiers binaires**~~ — **fait en v8.17** : les sauvegardes
+   (automatiques, manuelles, de sécurité) incluent désormais une copie de
+   `attachments/` et `documents/` ; voir §3 « Sauvegardes périodiques automatiques »
+   et l'historique §6 point 19. L'export/import JSON (admin, distinct des sauvegardes
+   internes) reste volontairement métadonnées seules — signalé explicitement dans
+   l'interface plutôt que corrigé, faute de format d'archive dans le périmètre de
+   cette phase.
+7. ~~Limite connue du filtrage d'historique~~ — **fait en v8.18** : chaque entrée
+   d'historique gèle désormais la `categoryId` de l'article/document concerné au
+   moment de l'action (`addHistory`), pas seulement au moment de la purge. `GET
+   /api/history` s'appuie sur cette valeur gelée quand l'élément n'est plus
+   retrouvable dans `state` (purgé), au lieu de considérer l'entrée visible par
+   défaut. Limite résiduelle assumée, non corrigible rétroactivement : les entrées
+   déjà écrites avant cette version n'ont pas de `categoryId` gelé et restent
+   filtrées comme avant (visibles) pour un élément déjà purgé à cette date — seules
+   les purges **postérieures** à v8.18 sont protégées. Voir `AUDIT-STABILITE-1.0.md`
+   (point 2.1) et l'historique §6 point 20.
 8. **Raccordement à la suite OSM (prochain chantier annoncé par le propriétaire)** :
    commencer par les liens croisés (OSM-BDC dans l'objet `OUTILS` d'OSM-GRC, lien
    retour vers le tableau de bord dans l'en-tête d'OSM-BDC, port 3005 reporté dans
@@ -1578,8 +2066,6 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
    fait en v8.5) ; date de revue par article (v8.12, indicateur de contenu périmé
    posé explicitement par l'auteur, sur le modèle simplifié des pastilles
    d'échéance d'OSM-INCIDENT).
-
----
 
 ## 8. Comment tester
 

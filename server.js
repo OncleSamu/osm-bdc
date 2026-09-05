@@ -13,6 +13,12 @@ const { marked } = require('marked');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+// Extraction de texte des PDF deposes (recherche plein texte, phase 3a du
+// brief 1.0) : bibliotheque JS pure choisie precisement pour l'absence de
+// dependance native - contrairement aux versions 2.x de pdf-parse, qui
+// entrainent @napi-rs/canvas (module natif). Fixee a la ligne 1.x (portee par
+// le "^" du package.json, qui ne franchit jamais seul une version majeure).
+const pdfParse = require('pdf-parse');
 
 // Logique commune a la suite (chantier 1) : voir CLAUDE.md pour la regle de
 // recopie (sync-common.sh). Ne pas modifier ces fichiers ici, remonter tout
@@ -66,16 +72,23 @@ const FILES = {
   state: path.join(DATA_DIR, 'bdc.json'),
   users: path.join(DATA_DIR, 'users.json'),
   groups: path.join(DATA_DIR, 'groups.json'),
-  history: path.join(DATA_DIR, 'history.json')
+  history: path.join(DATA_DIR, 'history.json'),
+  prefs: path.join(DATA_DIR, 'prefs.json')
 };
 const ATTACH_DIR = path.join(DATA_DIR, 'attachments');
 const DOC_DIR = path.join(DATA_DIR, 'documents');
 const SESSION_DIR = path.join(DATA_DIR, 'sessions');
 const REVISION_DIR = path.join(DATA_DIR, 'revisions');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
+// Texte extrait des documents PDF (un .txt par document, cle = id) : cache de
+// recherche derive du fichier depose dans DOC_DIR, tenu a l'ecart de bdc.json
+// pour ne pas alourdir chaque lecture/ecriture de l'etat avec un contenu
+// potentiellement volumineux - meme raisonnement que REVISION_DIR.
+const DOCTEXT_DIR = path.join(DATA_DIR, 'doctext');
 
 const MAX_ATTACH_SIZE = 5 * 1024 * 1024;   // pieces jointes d'article : 5 Mo (comme la suite)
 const MAX_DOC_SIZE = 20 * 1024 * 1024;     // documents de la bibliotheque : 20 Mo
+const PDF_TEXT_MAX_CHARS = 500000;         // texte extrait garde pour la recherche (meme ordre que /api/preview)
 const HISTORY_MAX = 2000;
 // PASSWORD_MIN (common/auth.js) : plus appliquee ici, la creation et la
 // modification des comptes se font desormais dans OSM-ANNUAIRE. Reference
@@ -86,6 +99,14 @@ const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const TRASH_RETENTION_DAYS = parseInt(process.env.TRASH_RETENTION_DAYS || '30', 10);
 const ARTICLE_STATUS = ['brouillon', 'publie', 'archive'];
 const ARTICLE_FORMATS = ['html', 'markdown'];
+// Version de schema que CE code sait lire et migrer (AUDIT-STABILITE-1.0.md,
+// point 3 : garantie de migration figee pour la 1.0). Un bdc.json ou un import
+// avec meta.version superieure appartient a un code plus recent que celui-ci -
+// le lire quand meme risquerait de mal interpreter une forme inconnue plutot
+// que de migrer une forme connue. Faire evoluer le schema : ajouter une
+// migration SCHEMA_VERSION -> SCHEMA_VERSION+1 dans migrateStateObject, puis
+// incrementer cette constante - jamais modifier une migration deja livree.
+const SCHEMA_VERSION = 4;
 
 // ---------------------------------------------------------------------------
 // Persistance : fichiers JSON, ecritures atomiques (tmp + rename)
@@ -97,6 +118,7 @@ fs.mkdirSync(DOC_DIR, { recursive: true });
 fs.mkdirSync(SESSION_DIR, { recursive: true });
 fs.mkdirSync(REVISION_DIR, { recursive: true });
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
+fs.mkdirSync(DOCTEXT_DIR, { recursive: true });
 
 function newId() { return Date.now() + Math.floor(Math.random() * 1000); }
 
@@ -197,6 +219,20 @@ function defaultTemplates() {
   ];
 }
 
+// AUDIT-STABILITE-1.0.md point 1.2 : readJSON confond "fichier absent" (premier
+// lancement, legitime) et "fichier present mais illisible" (JSON corrompu -
+// copie de disque interrompue, restauration partielle, edition manuelle ratee).
+// Les deux cas ne doivent pas produire le meme comportement : repartir sur une
+// base neuve en silence ferait passer un incident pour un premier demarrage,
+// alors que tous les fichiers deposes (attachments/, documents/) resteraient
+// sur disque, desormais orphelins et invisibles.
+if (fs.existsSync(FILES.state) && readJSON(FILES.state, null) === null) {
+  console.error('[OSM-BDC] ' + FILES.state + ' est present mais illisible (JSON invalide).');
+  console.error('[OSM-BDC] Démarrage refusé : ceci ressemble à un incident (fichier tronqué ou');
+  console.error('[OSM-BDC] corrompu), pas à une première installation. Restaurer ce fichier depuis');
+  console.error('[OSM-BDC] une sauvegarde (' + BACKUP_DIR + ') ou le corriger avant de relancer.');
+  process.exit(1);
+}
 let state = readJSON(FILES.state, null);
 if (!state) {
   state = {
@@ -214,6 +250,18 @@ if (!state) {
     templates: defaultTemplates()
   };
   writeJSON(FILES.state, state);
+}
+// AUDIT-STABILITE-1.0.md point 3 : symetrique du refus ci-dessus pour un
+// fichier illisible - un bdc.json d'un schema PLUS RECENT que celui-ci sait
+// migrer appartient a une version future du code. Le charger quand meme
+// risquerait de tronquer silencieusement une forme inconnue plutot que de
+// refuser une situation non prevue.
+if (state.meta.version > SCHEMA_VERSION) {
+  console.error('[OSM-BDC] ' + FILES.state + ' est en version de schema ' + state.meta.version +
+    ', superieure a celle que ce code sait lire (' + SCHEMA_VERSION + ').');
+  console.error('[OSM-BDC] Démarrage refusé : ce fichier a probablement été écrit par une version');
+  console.error('[OSM-BDC] plus récente d\'OSM-BDC. Mettre à jour le code avant de relancer.');
+  process.exit(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -274,10 +322,41 @@ function themePartage() {
 
 let groups = readJSON(FILES.groups, []);
 let history = readJSON(FILES.history, []);
+// Preferences personnelles (favoris, recemment consultes - brief 3e) : objet
+// cle par nom de compte, jamais partage entre utilisateurs (contrairement a
+// groups/history). Comptes geres par OSM-ANNUAIRE (chantier 4 option A) : ce
+// fichier ne fait que memoriser des choix de lecture, jamais un profil complet.
+let prefs = readJSON(FILES.prefs, {});
 
 function saveState() { writeJSON(FILES.state, state); }
 function saveGroups() { writeJSON(FILES.groups, groups); }
 function saveHistory() { writeJSON(FILES.history, history); }
+function savePrefs() { writeJSON(FILES.prefs, prefs); }
+
+function userPrefs(username) {
+  if (!prefs[username]) prefs[username] = { favoris: [], recents: [] };
+  return prefs[username];
+}
+
+const PREF_TYPES = ['article', 'document'];
+const RECENTS_MAX = 15;
+
+// Meme principe que findArticle/findDocument (existant, deja utilise et deja
+// vu au demarrage) : un favori ou un "recemment consulte" hors de portee de
+// l'utilisateur ne doit jamais pouvoir etre enregistre, meme si la donnee
+// reste privee - meme discipline que le controle d'acces herite par les
+// commentaires (v8.23).
+function canAccessContent(user, type, id) {
+  if (type === 'article') {
+    const a = state.articles.find(x => x.id === id);
+    return !!a && !a.deleted && canSeeCategory(user, a.categoryId);
+  }
+  if (type === 'document') {
+    const d = state.documents.find(x => x.id === id);
+    return !!d && !d.deleted && canSeeCategory(user, d.categoryId);
+  }
+  return false;
+}
 
 function addHistory(user, action, item, details) {
   history.unshift({
@@ -287,67 +366,99 @@ function addHistory(user, action, item, details) {
     itemId: item ? item.id : null,
     ref: item ? item.ref : null,
     titre: item ? (item.titre || item.name) : null,
+    // Restriction geleé au moment de l'action (AUDIT-STABILITE-1.0.md 2.1) :
+    // permet a /api/history de continuer a filtrer par acces meme apres que
+    // l'article ou le document ait ete purge et ne soit plus retrouvable dans
+    // state.articles/state.documents. Ne concerne que les entrees liees a un
+    // article/document (item non nul) ; les entrees categorie/groupe/parametres
+    // (item nul) sont inchangees.
+    categoryId: item ? (item.categoryId || null) : null,
     details: details || ''
   });
   if (history.length > HISTORY_MAX) history = history.slice(0, HISTORY_MAX);
   saveHistory();
 }
 
-// --- Migration v1 -> v2 ------------------------------------------------------
-// v1 : meta.counter + meta.categories (chaines) + articles.categorie (chaine),
-//      pas de documents, pas de format, historique avec champ articleId.
-if (!state.meta.version || state.meta.version < 2) {
-  console.log('[OSM-BDC] Migration du modèle v1 vers v2');
-  const map = {};
-  state.categories = (state.meta.categories || []).map(name => {
-    const cat = { id: newId() + Object.keys(map).length, name, parentId: null, groupIds: [] };
-    map[name] = cat.id;
-    return cat;
-  });
-  delete state.meta.categories;
-  state.meta.counterArt = state.meta.counter || 0;
-  delete state.meta.counter;
-  state.meta.counterDoc = 0;
-  state.documents = [];
-  (state.articles || []).forEach(a => {
-    if (a.categorie && !map[a.categorie]) {
-      const cat = { id: newId() + Object.keys(map).length, name: a.categorie, parentId: null, groupIds: [] };
-      map[a.categorie] = cat.id;
-      state.categories.push(cat);
-    }
-    a.categoryId = a.categorie ? map[a.categorie] : null;
-    delete a.categorie;
-    a.format = 'html';
-    a.contenuHtml = a.contenu || '';
-  });
-  history.forEach(h => {
+// ---------------------------------------------------------------------------
+// Migrations de schema (v1 -> v4 = SCHEMA_VERSION)
+// ---------------------------------------------------------------------------
+// Fonctions pures (aucun saveState/saveHistory ici) : le meme chemin est
+// emprunte au demarrage (sur bdc.json charge depuis disque) et par
+// /api/import (sur le state recu dans la requete), pour qu'un etat marque
+// "v4" le soit reellement dans les deux cas plutot que juste etiquete comme
+// tel (AUDIT-STABILITE-1.0.md, points 1.4 et 3 : garantie de migration figee
+// pour la 1.0). Ne jamais modifier une migration deja livree ici : le jour ou
+// le schema change encore, ajouter le prochain palier (SCHEMA_VERSION -> +1)
+// a la suite et incrementer SCHEMA_VERSION.
+
+function migrateHistoryEntries(list) {
+  (list || []).forEach(h => {
+    // v1 : champ articleId, remplace par itemId (generalise a tout element).
     if (h.articleId !== undefined) { h.itemId = h.articleId; delete h.articleId; }
   });
-  state.meta.version = 2;
-  saveState();
-  saveHistory();
+  return list;
 }
 
-// --- Migration v2 -> v3 : corbeille (soft-delete) ----------------------------
-if (state.meta.version < 3) {
-  console.log('[OSM-BDC] Migration du modèle v2 vers v3 (corbeille)');
-  (state.articles || []).forEach(a => {
-    if (a.deleted === undefined) { a.deleted = false; a.deletedAt = null; a.deletedBy = null; }
-  });
-  (state.documents || []).forEach(d => {
-    if (d.deleted === undefined) { d.deleted = false; d.deletedAt = null; d.deletedBy = null; }
-  });
-  state.meta.version = 3;
-  saveState();
+function migrateStateObject(s, historyList) {
+  s.meta = s.meta || {};
+
+  // v1 -> v2 : meta.counter + meta.categories (chaines) + articles.categorie
+  // (chaine), pas de documents, pas de format, historique avec champ articleId.
+  if (!s.meta.version || s.meta.version < 2) {
+    console.log('[OSM-BDC] Migration du modèle v1 vers v2');
+    const map = {};
+    s.categories = (s.meta.categories || []).map(name => {
+      const cat = { id: newId() + Object.keys(map).length, name, parentId: null, groupIds: [] };
+      map[name] = cat.id;
+      return cat;
+    });
+    delete s.meta.categories;
+    s.meta.counterArt = s.meta.counter || 0;
+    delete s.meta.counter;
+    s.meta.counterDoc = 0;
+    s.documents = Array.isArray(s.documents) ? s.documents : [];
+    (s.articles || []).forEach(a => {
+      if (a.categorie && !map[a.categorie]) {
+        const cat = { id: newId() + Object.keys(map).length, name: a.categorie, parentId: null, groupIds: [] };
+        map[a.categorie] = cat.id;
+        s.categories.push(cat);
+      }
+      a.categoryId = a.categorie ? map[a.categorie] : null;
+      delete a.categorie;
+      a.format = 'html';
+      a.contenuHtml = a.contenu || '';
+    });
+    migrateHistoryEntries(historyList);
+    s.meta.version = 2;
+  }
+
+  // v2 -> v3 : corbeille (soft-delete).
+  if (s.meta.version < 3) {
+    console.log('[OSM-BDC] Migration du modèle v2 vers v3 (corbeille)');
+    (s.articles || []).forEach(a => {
+      if (a.deleted === undefined) { a.deleted = false; a.deletedAt = null; a.deletedBy = null; }
+    });
+    (s.documents || []).forEach(d => {
+      if (d.deleted === undefined) { d.deleted = false; d.deletedAt = null; d.deletedBy = null; }
+    });
+    s.meta.version = 3;
+  }
+
+  // v3 -> v4 : modeles de page.
+  if (s.meta.version < 4) {
+    console.log('[OSM-BDC] Migration du modèle v3 vers v4 (modèles de page)');
+    if (!Array.isArray(s.templates)) s.templates = defaultTemplates();
+    s.meta.counterTpl = s.templates.length;
+    s.meta.version = 4;
+  }
+
+  return s;
 }
 
-// --- Migration v3 -> v4 : modeles de page -------------------------------------
-if (state.meta.version < 4) {
-  console.log('[OSM-BDC] Migration du modèle v3 vers v4 (modèles de page)');
-  if (!Array.isArray(state.templates)) state.templates = defaultTemplates();
-  state.meta.counterTpl = state.templates.length;
-  state.meta.version = 4;
-  saveState();
+{
+  const versionAvant = state.meta.version;
+  migrateStateObject(state, history);
+  if (state.meta.version !== versionAvant) { saveState(); saveHistory(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -498,20 +609,98 @@ function deleteRevisions(articleId) {
 }
 
 // ---------------------------------------------------------------------------
+// Texte extrait des documents PDF (recherche plein texte)
+// ---------------------------------------------------------------------------
+// Un fichier texte brut par document (DOCTEXT_DIR/<docId>.txt), jamais de JSON
+// ici : c'est du texte, pas une structure. doc.texteExtrait (bdc.json) indique
+// seulement si l'extraction a reussi, pour eviter une lecture disque inutile
+// sur les documents qui ne sont pas des PDF ou dont l'extraction a echoue.
+
+function docTextFile(docId) {
+  return path.join(DOCTEXT_DIR, String(parseInt(docId, 10)) + '.txt');
+}
+
+function readDocText(docId) {
+  try { return fs.readFileSync(docTextFile(docId), 'utf8'); } catch (e) { return ''; }
+}
+
+function writeDocTextAtomic(docId, texte) {
+  const full = docTextFile(docId);
+  const tmp = full + '.tmp';
+  fs.writeFileSync(tmp, texte, 'utf8');
+  fs.renameSync(tmp, full);
+}
+
+function deleteDocText(docId) {
+  try { fs.unlinkSync(docTextFile(docId)); } catch (e) { /* deja absent */ }
+}
+
+// ---------------------------------------------------------------------------
 // Sauvegardes periodiques automatiques
 // ---------------------------------------------------------------------------
-// Un fichier backup-<horodatage>.json par sauvegarde, contenant l'etat complet
-// (articles, documents, categories), les groupes, les comptes et l'audit log.
-// ATTENTION : les FICHIERS binaires (pieces jointes et documents deposes) ne
-// sont pas inclus - ils restent sur disque dans attachments/ et documents/.
-// Sauvegarder le repertoire de donnees complet reste donc necessaire.
-
-// common/backup.js (implementation de reference) : rotation par BACKUP_KEEP.
+// Un fichier backup-<horodatage>.json par sauvegarde (etat complet : articles,
+// documents, categories, groupes, comptes, historique), ROTATION par
+// BACKUP_KEEP geree par common/backup.js (implementation de reference, non
+// modifiee ici). A cote de ce fichier, un repertoire jumeau
+// backup-<horodatage>-fichiers/ contient une copie des pieces jointes et des
+// documents deposes au moment de la sauvegarde (AUDIT-STABILITE-1.0.md,
+// point 1.1 : un JSON seul ne protegeait jamais les binaires, une restauration
+// pouvait donc orpheliner ou casser des fichiers deja deposes). C'est
+// makeFullBackup ci-dessous qui associe les deux ; ne jamais appeler
+// makeBackup() directement ailleurs dans ce fichier.
 const { backupList, makeBackup, lastBackupAge } = buildBackupManager({
   dir: BACKUP_DIR,
   keep: BACKUP_KEEP,
-  getSnapshot: () => ({ state, groups, history })
+  getSnapshot: () => ({ state, groups, history, prefs })
 });
+
+function filesDirFor(jsonFile) {
+  return path.join(BACKUP_DIR, jsonFile.replace(/\.json$/, '') + '-fichiers');
+}
+
+// Ecriture atomique d'un binaire (AUDIT-STABILITE-1.0.md point 1.3), meme
+// principe que writeJSON (common/atomic.js) : fichier temporaire puis rename,
+// jamais d'ecriture directe sur le fichier final.
+function writeBinaryAtomic(fullPath, buffer) {
+  const tmp = fullPath + '.tmp';
+  fs.writeFileSync(tmp, buffer);
+  fs.renameSync(tmp, fullPath);
+}
+
+// Copie non destructive : ecrase les fichiers de meme nom, n'efface jamais
+// rien de present dans destDir qui ne serait pas dans srcDir.
+function copyDirInto(srcDir, destDir) {
+  fs.mkdirSync(destDir, { recursive: true });
+  if (!fs.existsSync(srcDir)) return;
+  fs.cpSync(srcDir, destDir, { recursive: true, force: true, errorOnExist: false });
+}
+
+// Supprime les repertoires -fichiers dont la sauvegarde JSON correspondante a
+// ete evincee par la rotation (common/backup.js ne connait pas ces
+// repertoires jumeaux, la rotation des binaires se fait donc ici).
+function pruneOrphanFileSnapshots() {
+  const survivants = new Set(backupList().map(b => b.file));
+  let entries;
+  try { entries = fs.readdirSync(BACKUP_DIR); } catch (e) { return; }
+  entries.filter(e => e.endsWith('-fichiers')).forEach(dir => {
+    const jsonFile = dir.replace(/-fichiers$/, '') + '.json';
+    if (!survivants.has(jsonFile)) {
+      try { fs.rmSync(path.join(BACKUP_DIR, dir), { recursive: true, force: true }); } catch (e) { /* deja absent */ }
+    }
+  });
+}
+
+// Sauvegarde complete : etat (JSON, via makeBackup) + binaires (repertoire
+// jumeau). A utiliser partout dans ce fichier a la place de makeBackup seul.
+function makeFullBackup(reason) {
+  const jsonFile = makeBackup(reason);
+  const dest = filesDirFor(jsonFile);
+  copyDirInto(ATTACH_DIR, path.join(dest, 'attachments'));
+  copyDirInto(DOC_DIR, path.join(dest, 'documents'));
+  copyDirInto(DOCTEXT_DIR, path.join(dest, 'doctext'));
+  pruneOrphanFileSnapshots();
+  return jsonFile;
+}
 
 // Purge automatique de la corbeille au-dela de la retention configuree.
 function purgeOldTrash() {
@@ -541,6 +730,7 @@ function purgeArticle(article) {
 
 function purgeDocument(doc) {
   try { fs.unlinkSync(path.join(DOC_DIR, path.basename(doc.file))); } catch (e) { /* deja absent */ }
+  deleteDocText(doc.id);
   state.documents = state.documents.filter(d => d.id !== doc.id);
 }
 
@@ -550,7 +740,7 @@ function scheduledMaintenance() {
   try {
     purgeOldTrash();
     if (lastBackupAge() >= BACKUP_INTERVAL_MS) {
-      const file = makeBackup('automatique');
+      const file = makeFullBackup('automatique');
       console.log('[OSM-BDC] Sauvegarde automatique : ' + file);
     }
   } catch (e) {
@@ -954,13 +1144,33 @@ app.get('/api/search', (req, res) => {
     .filter(d => !f.tag || (d.tags || []).some(t => t.toLowerCase() === f.tag))
     .filter(d => !f.auteur || String(d.by || '').toLowerCase().includes(f.auteur))
     .filter(d => !limite || new Date(d.updatedAt || d.at).getTime() >= limite)
-    .filter(d => q.length < 2 ||
-      correspond([d.name, d.ref, d.description, (d.tags || []).join(' ')].join(' \n ')))
-    .map(d => ({
-      id: d.id, ref: d.ref, name: d.name, categoryId: d.categoryId,
-      size: d.size, description: d.description, vue: fileKind(d.name).vue,
-      extrait: termes.principal ? extractSnippet(d.description, termes.principal, 200) : (d.description || '')
-    }));
+    .map(d => {
+      // Texte extrait (PDF, AUDIT-STABILITE-1.0.md / brief 3a) lu a la demande,
+      // uniquement pour les documents ou l'extraction a reussi - jamais de
+      // lecture disque inutile pour le reste de la bibliotheque.
+      const texte = d.texteExtrait ? readDocText(d.id) : '';
+      const champs = [
+        { nom: 'nom', valeur: d.name },
+        { nom: 'reference', valeur: d.ref },
+        { nom: 'description', valeur: d.description || '' },
+        { nom: 'tags', valeur: (d.tags || []).join(' ') },
+        { nom: 'contenu', valeur: texte }
+      ];
+      const global = champs.map(x => x.valeur).join(' \n ');
+      if (q.length >= 2 && !correspond(global)) return null;
+      const trouve = q.length >= 2
+        ? (champs.find(x => correspond(String(x.valeur))) || { nom: 'description' })
+        : { nom: 'filtre' };
+      return {
+        id: d.id, ref: d.ref, name: d.name, categoryId: d.categoryId,
+        size: d.size, description: d.description, vue: fileKind(d.name).vue,
+        champ: trouve.nom,
+        extrait: termes.principal
+          ? extractSnippet(String(trouve.valeur || d.description || ''), termes.principal, 200)
+          : (d.description || '')
+      };
+    })
+    .filter(Boolean);
 
   res.json({ q, filtres: f, termes: { requis: termes.requis, exclus: termes.exclus }, articles, documents });
 });
@@ -1071,16 +1281,22 @@ app.delete('/api/categories/:id', requireAdmin, (req, res) => {
 // il ne doit pas imposer son nom de code a ses utilisateurs.
 
 app.get('/api/settings', (req, res) => {
-  res.json({ title: state.meta.title || APP_TITLE });
+  res.json({ title: state.meta.title || APP_TITLE, commentsEnabled: commentsEnabled() });
 });
 
 app.put('/api/settings', requireAdmin, (req, res) => {
-  const titre = String((req.body || {}).title || '').trim().slice(0, 80);
+  const body = req.body || {};
+  const titre = String(body.title || '').trim().slice(0, 80);
   if (!titre) return res.status(400).json({ error: 'Titre requis' });
   state.meta.title = titre;
+  let detail = 'Titre : ' + titre;
+  if (body.commentsEnabled !== undefined) {
+    state.meta.commentsEnabled = !!body.commentsEnabled;
+    detail += ', commentaires : ' + (state.meta.commentsEnabled ? 'activés' : 'désactivés');
+  }
   saveState();
-  addHistory(req.session.user.username, 'reglages', null, 'Titre : ' + titre);
-  res.json({ title: state.meta.title });
+  addHistory(req.session.user.username, 'reglages', null, detail);
+  res.json({ title: state.meta.title, commentsEnabled: commentsEnabled() });
 });
 
 // --- Modeles de page ------------------------------------------------------------
@@ -1594,7 +1810,7 @@ app.post('/api/articles/:id/attachments', requireWrite, (req, res) => {
   if (buffer.length > MAX_ATTACH_SIZE) return res.status(400).json({ error: 'Fichier trop volumineux (5 Mo maximum)' });
   const safeName = String(name).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
   const file = article.id + '-' + Date.now() + '-' + safeName;
-  fs.writeFileSync(path.join(ATTACH_DIR, file), buffer);
+  writeBinaryAtomic(path.join(ATTACH_DIR, file), buffer);
   const att = {
     file, name: String(name).slice(0, 200), size: buffer.length,
     by: req.session.user.displayName || req.session.user.username,
@@ -1643,6 +1859,120 @@ app.get('/api/articles/:id/images', (req, res) => {
                  url: '/api/attachments/' + encodeURIComponent(a.file) })));
 });
 
+// --- Commentaires (activables, brief 1.0 phase 3d) ------------------------------
+// Fil de discussion simple, append-only, stocke directement sur l'article
+// (article.comments[]) : ce sont de petits enregistrements texte, pas des
+// fichiers - meme famille que les metadonnees de pieces jointes deja en ligne
+// dans bdc.json, pas la meme famille que revisions/doctext (contenu potentiellement
+// volumineux, ceux-la vivent hors de bdc.json). Purges automatiquement avec
+// l'article (purgeArticle filtre tout l'objet, comments compris, aucun fichier
+// annexe a nettoyer). Desactives par defaut (state.meta.commentsEnabled absent
+// = false) : simple champ optionnel, pas de migration de schema necessaire
+// (meme raisonnement que article.dateRevue, v8.12).
+function commentsEnabled() { return !!state.meta.commentsEnabled; }
+
+const COMMENT_MAX_LENGTH = 2000;
+// Assainissement dedie (AUDIT-STABILITE-1.0.md, meme exigence que le contenu
+// d'article) : un commentaire est TOUJOURS du texte brut, jamais du HTML - les
+// chevrons sont retires a l'ecriture (defense en profondeur, la lecture passe
+// de toute facon par un echappement HTML systematique cote client), jamais une
+// regex de detection de balises (lecon deja retenue par sanitizeHtml).
+function sanitizeCommentText(texte) {
+  return String(texte || '').replace(/[<>]/g, '').replace(/\r\n/g, '\n').trim().slice(0, COMMENT_MAX_LENGTH);
+}
+
+app.get('/api/articles/:id/comments', (req, res) => {
+  if (!commentsEnabled()) return res.status(404).json({ error: 'Commentaires désactivés' });
+  const article = findArticle(req, res);
+  if (!article) return;
+  res.json(article.comments || []);
+});
+
+app.post('/api/articles/:id/comments', (req, res) => {
+  if (!commentsEnabled()) return res.status(404).json({ error: 'Commentaires désactivés' });
+  const article = findArticle(req, res);
+  if (!article) return;
+  const texte = sanitizeCommentText((req.body || {}).texte);
+  if (!texte) return res.status(400).json({ error: 'Commentaire vide' });
+  const commentaire = {
+    id: newId(),
+    username: req.session.user.username,
+    by: req.session.user.displayName || req.session.user.username,
+    at: new Date().toISOString(),
+    texte
+  };
+  article.comments = article.comments || [];
+  article.comments.push(commentaire);
+  saveState();
+  addHistory(req.session.user.username, 'commentaire_ajout', article, texte.slice(0, 100));
+  res.json(commentaire);
+});
+
+app.delete('/api/articles/:id/comments/:commentId', (req, res) => {
+  if (!commentsEnabled()) return res.status(404).json({ error: 'Commentaires désactivés' });
+  const article = findArticle(req, res);
+  if (!article) return;
+  const cid = parseInt(req.params.commentId, 10);
+  const idx = (article.comments || []).findIndex(c => c.id === cid);
+  if (idx === -1) return res.status(404).json({ error: 'Commentaire introuvable' });
+  const commentaire = article.comments[idx];
+  if (commentaire.username !== req.session.user.username && req.session.user.role !== 'admin') {
+    return res.status(403).json({ error: 'Suppression réservée à l’auteur ou à un administrateur' });
+  }
+  article.comments.splice(idx, 1);
+  saveState();
+  addHistory(req.session.user.username, 'commentaire_suppression', article, commentaire.texte.slice(0, 100));
+  res.json({ ok: true });
+});
+
+// --- Preferences personnelles : favoris et recemment consultes (brief 3e) -------
+// "Epingle" (article.epingle) reste editorial, global, pose par un redacteur
+// pour tout le monde - ce qui suit est l'oppose : personnel, prive, sans le
+// moindre effet pour les autres comptes. Articles ET documents, tous deux de
+// vraies destinations de navigation dans cet outil.
+
+app.get('/api/prefs', (req, res) => {
+  res.json(userPrefs(req.session.user.username));
+});
+
+app.put('/api/prefs/favoris/:type/:id', (req, res) => {
+  const type = req.params.type;
+  const id = parseInt(req.params.id, 10);
+  if (!PREF_TYPES.includes(type)) return res.status(400).json({ error: 'Type invalide' });
+  if (!canAccessContent(req.session.user, type, id)) return res.status(404).json({ error: 'Contenu introuvable' });
+  const p = userPrefs(req.session.user.username);
+  if (!p.favoris.some(f => f.type === type && f.id === id)) p.favoris.unshift({ type, id });
+  savePrefs();
+  res.json(p);
+});
+
+app.delete('/api/prefs/favoris/:type/:id', (req, res) => {
+  const type = req.params.type;
+  const id = parseInt(req.params.id, 10);
+  const p = userPrefs(req.session.user.username);
+  p.favoris = p.favoris.filter(f => !(f.type === type && f.id === id));
+  savePrefs();
+  res.json(p);
+});
+
+// Enregistre une consultation ("recemment consultes") : la aussi hors de toute
+// ecriture de contenu, disponible a tout compte authentifie, y compris en
+// lecture seule - simple trace de navigation personnelle.
+app.post('/api/prefs/recent', (req, res) => {
+  const body = req.body || {};
+  const type = String(body.type || '');
+  const id = parseInt(body.id, 10);
+  if (!PREF_TYPES.includes(type) || !canAccessContent(req.session.user, type, id)) {
+    return res.status(404).json({ error: 'Contenu introuvable' });
+  }
+  const p = userPrefs(req.session.user.username);
+  p.recents = p.recents.filter(r => !(r.type === type && r.id === id));
+  p.recents.unshift({ type, id });
+  p.recents = p.recents.slice(0, RECENTS_MAX);
+  savePrefs();
+  res.json(p);
+});
+
 // --- Bibliotheque documentaire (PDF et autres) --------------------------------
 
 function findDocument(req, res, includeDeleted) {
@@ -1663,7 +1993,7 @@ app.get('/api/documents', (req, res) => {
     .map(d => ({ ...d, vue: fileKind(d.name).vue })));
 });
 
-app.post('/api/documents', requireWrite, (req, res) => {
+app.post('/api/documents', requireWrite, async (req, res) => {
   const { name, dataBase64, categoryId, description, tags } = req.body || {};
   if (!name || !dataBase64) return res.status(400).json({ error: 'Nom et contenu requis' });
   const cid = categoryId ? parseInt(categoryId, 10) : null;
@@ -1680,7 +2010,7 @@ app.post('/api/documents', requireWrite, (req, res) => {
   const id = newId();
   const safeName = String(name).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
   const file = id + '-' + Date.now() + '-' + safeName;
-  fs.writeFileSync(path.join(DOC_DIR, file), buffer);
+  writeBinaryAtomic(path.join(DOC_DIR, file), buffer);
   const doc = {
     id,
     ref: 'DOC-' + String(state.meta.counterDoc).padStart(4, '0'),
@@ -1694,8 +2024,22 @@ app.post('/api/documents', requireWrite, (req, res) => {
     at: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     updatedBy: req.session.user.displayName || req.session.user.username,
-    deleted: false, deletedAt: null, deletedBy: null
+    deleted: false, deletedAt: null, deletedBy: null,
+    texteExtrait: false
   };
+  // Extraction a l'import (recherche plein texte, AUDIT-STABILITE-1.0.md /
+  // brief 3a) : PDF uniquement, echec tolere - un PDF scanne en image, protege
+  // ou corrompu reste depose normalement, seule la recherche dans son texte
+  // est indisponible pour lui.
+  if (fileKind(doc.name).ext === '.pdf') {
+    try {
+      const extrait = await pdfParse(buffer);
+      const texte = String(extrait.text || '').trim().slice(0, PDF_TEXT_MAX_CHARS);
+      if (texte) { writeDocTextAtomic(id, texte); doc.texteExtrait = true; }
+    } catch (e) {
+      console.warn('[OSM-BDC] Extraction de texte impossible pour « ' + doc.name + ' » : ' + e.message);
+    }
+  }
   state.documents.push(doc);
   saveState();
   addHistory(req.session.user.username, 'doc_ajout', doc);
@@ -1818,11 +2162,12 @@ app.delete('/api/trash/documents/:id', requireAdmin, (req, res) => {
 // --- Sauvegardes (admin) -------------------------------------------------------
 
 app.get('/api/backups', requireAdmin, (req, res) => {
-  res.json({ keep: BACKUP_KEEP, intervalHours: BACKUP_INTERVAL_MS / 3600000, backups: backupList() });
+  const backups = backupList().map(b => ({ ...b, avecFichiers: fs.existsSync(filesDirFor(b.file)) }));
+  res.json({ keep: BACKUP_KEEP, intervalHours: BACKUP_INTERVAL_MS / 3600000, backups });
 });
 
 app.post('/api/backups', requireAdmin, (req, res) => {
-  const file = makeBackup('manuelle (' + req.session.user.username + ')');
+  const file = makeFullBackup('manuelle (' + req.session.user.username + ')');
   addHistory(req.session.user.username, 'sauvegarde', null, file);
   res.json({ ok: true, file });
 });
@@ -1836,15 +2181,29 @@ app.post('/api/backups/restore', requireAdmin, (req, res) => {
   if (!data || !data.state || !Array.isArray(data.state.articles)) {
     return res.status(400).json({ error: 'Sauvegarde illisible ou incomplète' });
   }
-  // sauvegarde de securite de l'etat courant AVANT d'ecraser
-  const safety = makeBackup('avant restauration de ' + file);
+  // sauvegarde de securite de l'etat courant AVANT d'ecraser (binaires compris)
+  const safety = makeFullBackup('avant restauration de ' + file);
+  // restauration des binaires AVANT l'etat : copie non destructive (ajoute et
+  // ecrase par nom, n'efface jamais un fichier deja present) - voir
+  // AUDIT-STABILITE-1.0.md point 1.1. Sauvegardes anterieures a cette
+  // correction : pas de repertoire jumeau, binaires non couverts, signale au
+  // client plutot que de faire echouer la restauration.
+  const filesDir = filesDirFor(file);
+  const filesRestored = fs.existsSync(filesDir);
+  if (filesRestored) {
+    copyDirInto(path.join(filesDir, 'attachments'), ATTACH_DIR);
+    copyDirInto(path.join(filesDir, 'documents'), DOC_DIR);
+    copyDirInto(path.join(filesDir, 'doctext'), DOCTEXT_DIR);
+  }
   state = data.state;
   saveState();
   if (Array.isArray(data.groups)) { groups = data.groups; saveGroups(); }
   if (Array.isArray(data.history)) { history = data.history.slice(0, HISTORY_MAX); saveHistory(); }
+  if (data.prefs && typeof data.prefs === 'object') { prefs = data.prefs; savePrefs(); }
   addHistory(req.session.user.username, 'restauration_sauvegarde', null,
-    file + ' (sauvegarde de sécurité : ' + safety + ')');
-  res.json({ ok: true, restored: file, safety });
+    file + ' (sauvegarde de sécurité : ' + safety + ')' +
+    (filesRestored ? '' : ' — binaires non couverts par cette sauvegarde (antérieure à leur inclusion)'));
+  res.json({ ok: true, restored: file, safety, filesRestored });
 });
 
 // --- Rapport d'entretien de la base ---------------------------------------------
@@ -1931,7 +2290,12 @@ app.get('/api/history', (req, res) => {
       if (art) return canSeeCategory(user, art.categoryId);
       const doc = state.documents.find(d => d.id === h.itemId);
       if (doc) return canSeeCategory(user, doc.categoryId);
-      return true; // contenu supprime : limite connue, voir CONTEXTE-PROJET
+      // Element purge, plus retrouvable dans state : retombe sur la
+      // restriction gelee au moment de l'action (AUDIT-STABILITE-1.0.md 2.1).
+      // Entrees ecrites avant cette correction : categoryId absent, donc
+      // undefined -> canSeeCategory le traite comme public (limite connue,
+      // ne peut pas etre reconstituee retroactivement).
+      return canSeeCategory(user, h.categoryId);
     });
   }
   res.json(items.slice(0, limit));
@@ -1950,8 +2314,24 @@ app.post('/api/import', requireAdmin, (req, res) => {
   if (!incoming || !Array.isArray(incoming.articles) || !incoming.meta) {
     return res.status(400).json({ error: 'Export OSM-BDC attendu ({state:{meta, articles}})' });
   }
-  const backup = path.join(DATA_DIR, 'bdc-avant-import-' + Date.now() + '.json');
-  writeJSON(backup, state);
+  // Garantie de migration (AUDIT-STABILITE-1.0.md, point 3) : refuser un
+  // schema plus recent que celui que ce code sait lire, symetrique du refus
+  // de demarrage sur un bdc.json trop recent.
+  if (incoming.meta.version > SCHEMA_VERSION) {
+    return res.status(400).json({ error: 'Format plus récent que celui compris par ce serveur ' +
+      '(schéma ' + incoming.meta.version + ' > ' + SCHEMA_VERSION + ')' });
+  }
+  // sauvegarde de securite AVANT d'ecraser, binaires compris (meme mecanisme
+  // que la restauration) : l'import lui-meme reste limite aux metadonnees
+  // (l'export ne contient jamais les fichiers, AUDIT-STABILITE-1.0.md 1.1),
+  // mais ce qui est deja depose sur cette instance est desormais protege par
+  // une vraie sauvegarde complete avant d'etre remplace.
+  const safety = makeFullBackup('avant import (' + req.session.user.username + ')');
+  // Chaine de migration (AUDIT-STABILITE-1.0.md, point 1.4) : un import d'un
+  // export ancien (categories en chaines, pas de corbeille, pas de modeles de
+  // page) suit desormais exactement le meme chemin qu'un chargement depuis
+  // disque, au lieu d'etre simplement etiquete "v4" sans en avoir la forme.
+  migrateStateObject(incoming, Array.isArray(body.history) ? body.history : []);
   incoming.categories = Array.isArray(incoming.categories) ? incoming.categories : [];
   incoming.documents = Array.isArray(incoming.documents) ? incoming.documents : [];
   incoming.templates = Array.isArray(incoming.templates) ? incoming.templates : defaultTemplates();
@@ -1961,14 +2341,14 @@ app.post('/api/import', requireAdmin, (req, res) => {
     a.contenuHtml = renderContent(a.format, a.contenu);
     a.resume = stripHtml(a.contenuHtml).slice(0, 200);
   });
-  incoming.meta.version = 4;
   state = incoming;
   saveState();
   if (Array.isArray(body.groups)) { groups = body.groups; saveGroups(); }
   if (Array.isArray(body.history)) { history = body.history.slice(0, HISTORY_MAX); saveHistory(); }
   addHistory(req.session.user.username, 'import', null,
-    incoming.articles.length + ' article(s), ' + incoming.documents.length + ' document(s)');
-  res.json({ ok: true, articles: state.articles.length, documents: state.documents.length });
+    incoming.articles.length + ' article(s), ' + incoming.documents.length + ' document(s)' +
+    ' (sauvegarde de sécurité : ' + safety + ')');
+  res.json({ ok: true, articles: state.articles.length, documents: state.documents.length, safety });
 });
 
 // --- Utilisateurs (admin) -----------------------------------------------------

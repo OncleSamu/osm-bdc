@@ -134,6 +134,11 @@ function placerCurseurFin(win, el) {
     '<ul><li>Premier point</li><li>Second point</li></ul>' +
     '<table style="width:100%"><thead><tr><th>Colonne 1</th><th>Colonne 2</th></tr></thead>' +
     '<tbody><tr><td>a</td><td>b</td></tr></tbody></table>' +
+    // Image en <figure> (forme ecrite par ce chantier, brief 3b) : verifie que la
+    // bascule progressive relit aussi bien ses propres exports qu'un vieux contenu.
+    '<figure style="width:50%;float:left;margin:0 16px 8px 0">' +
+    '<img src="/api/attachments/x.png" alt="Capture" style="width:100%;max-width:100%;height:auto">' +
+    '<figcaption>Une légende existante</figcaption></figure>' +
     '<div style="border-left:3px solid #3b82f6;background-color:#0f172a;padding:8px 12px;border-radius:4px">' +
     '<b style="color:#3b82f6">Information</b><br>À compléter.</div>';
   await call('/api/articles', {
@@ -556,30 +561,110 @@ function placerCurseurFin(win, el) {
   blocImage.querySelector('[data-imgsize="50"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(100);
   blocImage = [...doc.querySelectorAll('#f-contenu .block')].find(b => b.dataset.type === 'image');
+  // La taille choisie (brief 3b) vit sur le <figure> englobant, pas sur l'<img> qui
+  // remplit toujours son cadre a 100% - voir imageFigureStyle()/parseImageStyle().
   check('image : redimensionnement a 50%',
-    /width:\s*50%/.test(blocImage.querySelector('img').getAttribute('style')));
+    /width:\s*50%/.test(blocImage.querySelector('figure').getAttribute('style')));
+  blocImage.querySelector('[data-imgalign="centre"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(100);
+  blocImage = [...doc.querySelectorAll('#f-contenu .block')].find(b => b.dataset.type === 'image');
+  check('image : placement au centre', /margin:\s*0 auto/.test(blocImage.querySelector('figure').getAttribute('style')));
+  const legende = blocImage.querySelector('.block-image-caption');
+  legende.textContent = 'Une légende de test';
+  legende.dispatchEvent(new win.Event('input', { bubbles: true }));
+  await wait(100);
 
   const nbAvantSuppression = doc.querySelectorAll('#f-contenu .block').length;
   blocImage.querySelector('.block-del').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(100);
   check('bloc : suppression', doc.querySelectorAll('#f-contenu .block').length === nbAvantSuppression - 1);
 
+  // --- collage propre : jamais le HTML source (Word, page web) dans l'editeur ----
+  win.BlockEditor.mount('<p></p>');
+  await wait(100);
+  const blocColle = doc.querySelector('#f-contenu .block-content');
+  const rangeColle = doc.createRange();
+  rangeColle.selectNodeContents(blocColle);
+  win.getSelection().removeAllRanges();
+  win.getSelection().addRange(rangeColle);
+  const evenementColle = new win.Event('paste', { bubbles: true, cancelable: true });
+  evenementColle.clipboardData = {
+    getData: (type) => type === 'text/plain' ? 'Ligne un\nLigne deux' :
+      '<p class="MsoNormal" style="mso-margin-top-alt:auto">Ligne un<o:p></o:p></p><p>Ligne deux</p>'
+  };
+  blocColle.dispatchEvent(evenementColle);
+  await wait(100);
+  check('collage propre : texte brut insere, aucune balise du presse-papiers',
+    blocColle.innerHTML === 'Ligne un<br>Ligne deux', blocColle.innerHTML);
+
+  // Dans un bloc de code, les retours a la ligne restent des \n litteraux (white-space:
+  // pre-wrap), pas des <br> - meme convention que la frappe normale dans ce bloc.
+  win.BlockEditor.mount('<pre><code></code></pre>');
+  await wait(100);
+  const blocCodeColle = doc.querySelector('#f-contenu .block-content');
+  const rangeCode = doc.createRange();
+  rangeCode.selectNodeContents(blocCodeColle);
+  win.getSelection().removeAllRanges();
+  win.getSelection().addRange(rangeCode);
+  const evenementColleCode = new win.Event('paste', { bubbles: true, cancelable: true });
+  evenementColleCode.clipboardData = { getData: (type) => type === 'text/plain' ? 'ligne(1)\nligne(2)' : '' };
+  blocCodeColle.dispatchEvent(evenementColleCode);
+  await wait(100);
+  check('collage propre : retours a la ligne litteraux dans un bloc de code',
+    blocCodeColle.textContent === 'ligne(1)\nligne(2)', JSON.stringify(blocCodeColle.textContent));
+
   // --- bascule progressive : un article HTML existant s'ouvre sans perte ---------
   $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(300);
   goTo(win, doc, 'Article existant riche');
   await wait(700);
+
+  // --- export Markdown d'un article HTML (anti-enfermement, brief 3c) ------------
+  // win.ARTICLES (declare avec let dans public/index.html) n'est pas expose sur
+  // window (contrairement aux fonctions et a "var BlockEditor") : les donnees
+  // necessaires au test passent par l'API directement plutot que par le
+  // scope interne de la page.
+  check('page article : bouton d\'export Markdown present', !!$('#btn-export-md'));
+  const mdRiche = win.buildArticleMarkdown({ format: 'html', titre: 'Article existant riche' });
+  check('export Markdown : titre en tete', mdRiche.startsWith('# Article existant riche\n\n'), mdRiche.slice(0, 60));
+  check('export Markdown : titre converti en ##', /^## Vue d.ensemble$/m.test(mdRiche), mdRiche);
+  check('export Markdown : gras et lien conserves', mdRiche.includes('**gras**') && mdRiche.includes('[un lien](https://ssi.gouv.fr)'), mdRiche);
+  check('export Markdown : liste a puces', mdRiche.includes('- Premier point\n- Second point'), mdRiche);
+  check('export Markdown : tableau', /\|\s*Colonne 1\s*\|\s*Colonne 2\s*\|/.test(mdRiche) && mdRiche.includes('| a | b |'), mdRiche);
+  check('export Markdown : image et legende (figure)',
+    mdRiche.includes('![Capture](/api/attachments/x.png)') && mdRiche.includes('*Une légende existante*'), mdRiche);
+  check('export Markdown : encadre en citation avec intitule',
+    /^> \*\*Information :\*\*/m.test(mdRiche) && mdRiche.includes('> À compléter.'), mdRiche);
+
+  // Source deja Markdown : passe-plat + reference interne [[REF]] resolue en
+  // lien lisible hors de l'outil (elle ne l'est sinon qu'a l'affichage,
+  // jamais dans le texte source - voir MD_INTERNAL_LINK_RE).
+  const cibleArticle = (await call('/api/articles')).find(a => a.titre === 'Article cible');
+  const mdSource = win.buildArticleMarkdown({
+    format: 'markdown', titre: 'Export brut',
+    contenu: 'Un lien vers [[' + cibleArticle.ref + ']] et un [[' + cibleArticle.ref + '|libellé choisi]].'
+  });
+  check('export Markdown (source Markdown) : reference interne resolue en lien',
+    mdSource.includes('[' + cibleArticle.titre + '](#' + cibleArticle.ref + ')') &&
+    mdSource.includes('[libellé choisi](#' + cibleArticle.ref + ')'), mdSource);
+
   $('#btn-edit-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(400);
   const typesOuverts = [...doc.querySelectorAll('#f-contenu .block')].map(b => b.dataset.type);
   check('bascule progressive : article existant decoupe en blocs reconnus',
-    typesOuverts.join(',') === 'titre1,paragraphe,liste-puce,liste-puce,tableau,encadre-info',
+    typesOuverts.join(',') === 'titre1,paragraphe,liste-puce,liste-puce,tableau,image,encadre-info',
     typesOuverts.join(','));
   check('bascule progressive : lien conserve dans le paragraphe',
     /href="https:\/\/ssi\.gouv\.fr"/.test(doc.querySelectorAll('#f-contenu .block')[1].querySelector('.block-content').innerHTML));
   check('bascule progressive : aller-retour sans perte (cellules du tableau)',
     win.BlockEditor.getHtml().includes('<td>a</td>') && win.BlockEditor.getHtml().includes('<td>b</td>'),
     win.BlockEditor.getHtml());
+  const blocImageExistant = [...doc.querySelectorAll('#f-contenu .block')].find(b => b.dataset.type === 'image');
+  check('bascule progressive : taille/alignement/legende d’une image existante reconnus',
+    !!blocImageExistant &&
+    blocImageExistant.querySelector('[data-imgsize="50"]').classList.contains('active') &&
+    blocImageExistant.querySelector('[data-imgalign="gauche"]').classList.contains('active') &&
+    blocImageExistant.querySelector('.block-image-caption').textContent.trim() === 'Une légende existante');
 
   // --- export PDF ---------------------------------------------------------------
   $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -703,6 +788,29 @@ function placerCurseurFin(win, el) {
     /\d+ article\(s\), \d+ lien\(s\), \d+ isolé\(s\)/.test(txt('#graph-totals')), txt('#graph-totals'));
   check('graphe : svg rendu avec au moins un article et un lien',
     doc.querySelectorAll('.graph-node').length >= 2 && doc.querySelectorAll('.graph-edge').length >= 1);
+  // non-regression : les etiquettes des noeuds ne doivent pas se chevaucher.
+  // On mesure les boites d'etiquette (position du noeud + demi-largeur du libelle)
+  // et on verifie qu'aucune paire ne se penetre a la fois en x et en y.
+  {
+    const gnodes = [...doc.querySelectorAll('.graph-node')].map(g => {
+      const tr = /translate\(([-\d.]+),([-\d.]+)\)/.exec(g.getAttribute('transform')) || [0, 0, 0];
+      const texte = (g.querySelector('text') || {}).textContent || '';
+      const rayon = g.classList.contains('graph-node-epingle') ? 9 : 6;
+      const halfW = (rayon + 4 + texte.length * 6.2) / 2;
+      return { x: parseFloat(tr[1]), y: parseFloat(tr[2]), halfW, cx: halfW - rayon };
+    });
+    let chevauchements = 0;
+    for (let i = 0; i < gnodes.length; i++) {
+      for (let j = i + 1; j < gnodes.length; j++) {
+        const a = gnodes[i], b = gnodes[j];
+        const ox = (a.halfW + b.halfW) - Math.abs((a.x + a.cx) - (b.x + b.cx));
+        const oy = 22 - Math.abs(a.y - b.y);
+        if (ox > 0 && oy > 0) chevauchements++;
+      }
+    }
+    check('graphe : aucune etiquette ne se chevauche', chevauchements === 0,
+      chevauchements + ' paire(s) en chevauchement');
+  }
 
   const noeud = $('.graph-node');
   noeud.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
@@ -729,6 +837,71 @@ function placerCurseurFin(win, el) {
   await wait(800);
   check('entretien : un element ouvre directement l\'article concerne',
     $('.tab-btn[data-tab="contenu"]').classList.contains('active') && estVisible(win, $('#article-view')));
+
+  // --- commentaires (activables, brief 3d) ---------------------------------------
+  doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  check('reglages : case Commentaires presente et decochee par defaut',
+    !!$('#set-comments') && $('#set-comments').checked === false);
+  $('#set-comments').checked = true;
+  $('#btn-save-settings').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('reglages : commentaires actives (API)', (await call('/api/settings')).commentsEnabled === true);
+
+  goTo(win, doc, 'Article cible');
+  await wait(700);
+  check('article : section commentaires affichee une fois actives', estVisible(win, $('#comments-section')));
+  await wait(300); // chargement asynchrone de la liste (loadComments)
+  check('article : aucun commentaire au depart', /Aucun commentaire/.test(txt('#comments-list')));
+
+  $('#comment-text').value = 'Ligne un\nLigne deux';
+  $('#btn-comment-send').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('commentaire publie : auteur et texte affiches',
+    /Administrateur/.test(txt('#comments-list')) && $('#comments-list').innerHTML.includes('Ligne un<br>Ligne deux'),
+    txt('#comments-list'));
+  check('commentaire publie : champ de saisie vide apres envoi', $('#comment-text').value === '');
+
+  const btnDel = $('#comments-list [data-comment-del]');
+  check('commentaire : bouton de suppression propose a l\'auteur (admin)', !!btnDel);
+  btnDel.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('commentaire retire de la liste apres suppression', /Aucun commentaire/.test(txt('#comments-list')));
+
+  // Desactivation : la section disparait a la reouverture de l'article.
+  doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  $('#set-comments').checked = false;
+  $('#btn-save-settings').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  goTo(win, doc, 'Article cible');
+  await wait(700);
+  check('article : section commentaires absente une fois desactivees', !$('#comments-section'));
+
+  // --- favoris et "recemment consultes" personnels (brief 3e) --------------------
+  // "Article cible" est deja ouvert (goTo juste au-dessus) : recordRecent() a du
+  // etre appele automatiquement par renderView(), sans aucune action explicite.
+  check('article : bouton favori present, propose l\'ajout au depart',
+    !!$('#btn-favori') && txt('#btn-favori') === 'Ajouter aux favoris');
+  $('#btn-favori').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  check('article : bouton favori bascule apres ajout', txt('#btn-favori') === 'Retirer des favoris');
+
+  doc.querySelector('.tab-btn[data-tab="sommaire"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(700);
+  check('sommaire : favori personnel affiche', /Article cible/.test(txt('#summary-favoris')));
+  check('sommaire : consultation enregistree automatiquement, sans bouton dedie',
+    /Article cible/.test(txt('#summary-perso-recent')));
+
+  goTo(win, doc, 'Article cible');
+  await wait(700);
+  check('article : bouton favori reflete l\'etat au rechargement de la fiche',
+    txt('#btn-favori') === 'Retirer des favoris');
+  $('#btn-favori').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  doc.querySelector('.tab-btn[data-tab="sommaire"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(700);
+  check('sommaire : favori retire de la liste apres bascule', !/Article cible/.test(txt('#summary-favoris')));
 
   console.log('\nResultat : ' + pass + ' reussis, ' + fail + ' echoues');
   if (erreurs.length) console.log('Messages captures : ' + erreurs.join(' | '));
