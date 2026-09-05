@@ -257,6 +257,23 @@ check "apres restauration : contenu de la piece jointe intact" preuve \
 check "apres restauration : contenu du document intact" ok "$(curl -s -b $JAR $B/api/documents/$DOC/file | python3 -c "
 import sys;c=sys.stdin.read();print('ok' if c.startswith('%PDF-1.4') else 'ko')")"
 
+# --- Couverture ciblee phase 5 (AUDIT-STABILITE-1.0.md 1.1, scenario 2) : restaurer
+# une sauvegarde plus ANCIENNE que l'etat courant ne doit jamais detruire de fichier
+# depose depuis - seulement le rendre provisoirement invisible depuis l'application
+# (l'etat restaure ne le reference plus), recuperable via la sauvegarde de securite
+# automatique prise juste avant la restauration (copyDirInto est non destructive). ---
+OLDBK=$(A -X POST $B/api/backups | python3 -c "import sys,json;print(json.load(sys.stdin)['file'])")
+NEWFILE=$(A -X POST $B/api/articles/$ART/attachments -d "{\"name\":\"apres-sauvegarde.txt\",\"dataBase64\":\"$PJ\"}" | python3 -c "import sys,json;print(json.load(sys.stdin)['file'])")
+check "avant restauration : piece jointe deposee apres la sauvegarde -> 200" 200 "$(code -b $JAR $B/api/attachments/$NEWFILE)"
+RESTORE_OLD=$(A -X POST $B/api/backups/restore -d "{\"file\":\"$OLDBK\"}")
+SAFETY_OLD=$(echo "$RESTORE_OLD" | python3 -c "import sys,json;print(json.load(sys.stdin)['safety'])")
+check "restauration d'une sauvegarde plus ancienne : fichier depose depuis toujours present sur disque" ok \
+  "$([ -f "$DATA/attachments/$NEWFILE" ] && echo ok || echo ko)"
+check "... mais devenu invisible depuis l'application (etat restaure ne le referencant plus)" 404 \
+  "$(code -b $JAR $B/api/attachments/$NEWFILE)"
+check "... recuperable via la sauvegarde de securite automatique prise juste avant" ok \
+  "$([ -f "$DATA/backups/${SAFETY_OLD%.json}-fichiers/attachments/$NEWFILE" ] && echo ok || echo ko)"
+
 # --- Images dans les articles -------------------------------------------------------
 PNG=$(python3 -c "import base64;print(base64.b64encode(bytes.fromhex('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082')).decode())")
 IMGART=$(A -X POST $B/api/articles -d '{"titre":"Procedure avec images","format":"html","statut":"publie","contenu":"<p>vide</p>"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
@@ -797,6 +814,96 @@ check "schema trop recent : message de refus dans le journal" 1 "$(grep -c 'Dém
 check "schema trop recent : page inaccessible (demarrage refuse)" "000" "$(code $B4/login.html 2>/dev/null)"
 kill $SRV4 2>/dev/null
 rm -rf "$DATA4" "$ANNUAIRE_DATA4"
+
+# --- Couverture ciblee phase 5 (AUDIT-STABILITE-1.0.md 1.2) : bdc.json present mais
+# illisible (JSON invalide - copie interrompue, restauration partielle, edition ratee)
+# doit refuser le demarrage, pas repartir en silence sur une base neuve (ce qui
+# rendrait attachments/ et documents/ orphelins et invisibles sans le signaler). ------
+DATA5=$(mktemp -d)
+PORT5=$((PORT + 4))
+B5="http://127.0.0.1:$PORT5"
+printf '{"meta": tronque au milieu du fichier' > "$DATA5/bdc.json"
+ANNUAIRE_DATA5=$(mktemp -d)
+ANNUAIRE_FILE5="$ANNUAIRE_DATA5/annuaire.json"
+echo '{"users":[]}' > "$ANNUAIRE_FILE5"
+OSM_DATA_DIR="$DATA5" OSM_ANNUAIRE_FILE="$ANNUAIRE_FILE5" SESSION_SECRET=test PORT=$PORT5 node server.js > "$DATA5/log" 2>&1 &
+SRV5=$!
+for i in $(seq 1 20); do grep -q 'Démarrage refusé' "$DATA5/log" 2>/dev/null && break; sleep 0.3; done
+check "bdc.json illisible : message de refus dans le journal" 1 "$(grep -c 'Démarrage refusé' "$DATA5/log")"
+check "bdc.json illisible : distingue explicitement l'incident d'une premiere installation" 1 \
+  "$(grep -c 'est present mais illisible' "$DATA5/log")"
+check "bdc.json illisible : page inaccessible (demarrage refuse)" "000" "$(code $B5/login.html 2>/dev/null)"
+kill $SRV5 2>/dev/null
+rm -rf "$DATA5" "$ANNUAIRE_DATA5"
+
+# --- Couverture ciblee phase 5 (AUDIT-STABILITE-1.0.md 2.1, declencheur automatique) :
+# la purge automatique de la corbeille (purgeOldTrash(), au-dela de TRASH_RETENTION_DAYS,
+# executee sans aucune action humaine au demarrage et chaque heure) doit continuer a
+# proteger le titre des elements restreints dans l'historique, exactement comme la
+# purge manuelle deja testee plus haut - et ne purger que ce qui a reellement depasse
+# le delai de retention, jamais un element plus recent. ------------------------------
+DATA6=$(mktemp -d)
+PORT6=$((PORT + 5))
+B6="http://127.0.0.1:$PORT6"
+DATE_ANCIENNE=$(date -u -d "40 days ago" +"%Y-%m-%dT%H:%M:%S.000Z")
+DATE_RECENTE=$(date -u -d "5 days ago" +"%Y-%m-%dT%H:%M:%S.000Z")
+cat > "$DATA6/bdc.json" << EOF
+{
+  "meta": {"title": "OSM-BDC", "version": 4, "counterArt": 2, "counterDoc": 0, "counterTpl": 0},
+  "categories": [{"id": 100, "name": "Secret", "parentId": null, "groupIds": [1]}],
+  "articles": [
+    {
+      "id": 200, "ref": "ART-0200", "titre": "Secret ancien",
+      "format": "markdown", "contenu": "x", "contenuHtml": "<p>x</p>",
+      "categoryId": 100, "tags": [], "attachments": [],
+      "deleted": true, "deletedAt": "$DATE_ANCIENNE", "deletedBy": "admin",
+      "statut": "publie", "epingle": false,
+      "updatedAt": "$DATE_ANCIENNE", "updatedBy": "admin"
+    },
+    {
+      "id": 201, "ref": "ART-0201", "titre": "Secret recent",
+      "format": "markdown", "contenu": "x", "contenuHtml": "<p>x</p>",
+      "categoryId": 100, "tags": [], "attachments": [],
+      "deleted": true, "deletedAt": "$DATE_RECENTE", "deletedBy": "admin",
+      "statut": "publie", "epingle": false,
+      "updatedAt": "$DATE_RECENTE", "updatedBy": "admin"
+    }
+  ],
+  "documents": [],
+  "templates": []
+}
+EOF
+cat > "$DATA6/groups.json" << 'EOF'
+[{"id": 1, "name": "RSSI", "members": ["rssi1"]}]
+EOF
+cat > "$DATA6/history.json" << EOF
+[{"date": "$DATE_ANCIENNE", "user": "admin", "action": "creation", "itemId": 200, "ref": "ART-0200", "titre": "Secret ancien", "categoryId": 100, "details": ""}]
+EOF
+ANNUAIRE_DATA6=$(mktemp -d)
+ANNUAIRE_FILE6="$ANNUAIRE_DATA6/annuaire.json"
+echo '{"users":[]}' > "$ANNUAIRE_FILE6"
+ANNUAIRE_FILE="$ANNUAIRE_FILE6" seed_compte "admin" "Administrateur" "admin" "ChangeMoi123!"
+ANNUAIRE_FILE="$ANNUAIRE_FILE6" seed_compte "exterieur" "Exterieur au groupe" "redacteur" "12345678"
+OSM_DATA_DIR="$DATA6" OSM_ANNUAIRE_FILE="$ANNUAIRE_FILE6" SESSION_SECRET=test PORT=$PORT6 node server.js > "$DATA6/log" 2>&1 &
+SRV6=$!
+for i in $(seq 1 20); do curl -s -o /dev/null "$B6/login.html" && break; sleep 0.3; done
+sleep 0.5   # scheduledMaintenance() est appelee au demarrage, avant meme d'ecrire son propre journal
+check "purge automatique au demarrage : element trop ancien purge de la corbeille" ok \
+  "$(curl -s -X POST $B6/login -H 'Content-Type: application/json' -c "$DATA6/j.admin" -d '{"username":"admin","password":"ChangeMoi123!"}' -o /dev/null -w '%{http_code}' | grep -q 200 && \
+     curl -s -b "$DATA6/j.admin" $B6/api/trash | python3 -c "import sys,json;d=json.load(sys.stdin);print('ok' if not any(a['id']==200 for a in d.get('articles',[])) else 'ko')")"
+check "purge automatique au demarrage : element encore dans le delai de retention conserve" ok \
+  "$(curl -s -b "$DATA6/j.admin" $B6/api/trash | python3 -c "import sys,json;d=json.load(sys.stdin);print('ok' if any(a['id']==201 for a in d.get('articles',[])) else 'ko')")"
+J6=$(mktemp); curl -s -o /dev/null -c $J6 -X POST $B6/login -H 'Content-Type: application/json' -d '{"username":"exterieur","password":"12345678"}'
+check "purge automatique : titre de l'element restreint purge invisible pour un non-membre" ok \
+  "$(curl -s -b $J6 $B6/api/history | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print('ok' if not any(h.get('titre')=='Secret ancien' for h in d) else 'ko')")"
+check "purge automatique : titre toujours visible pour l'admin" ok \
+  "$(curl -s -b "$DATA6/j.admin" $B6/api/history | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print('ok' if any(h.get('titre')=='Secret ancien' for h in d) else 'ko')")"
+kill $SRV6 2>/dev/null
+rm -rf "$DATA6" "$ANNUAIRE_DATA6" "$J6"
 
 rm -f "$JR" "$JT" "$JL"
 echo ""

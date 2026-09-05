@@ -9,7 +9,9 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.27.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.28 — version stable 1.0** (chantier « OSM-BDC 1.0 » soldé,
+> phases 0 à 5). Voir §0 pour le résumé version par version et la promesse de
+> compatibilité 1.x qui l'accompagne (§5). Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -101,6 +103,75 @@
 > « Date de revue dépassée » s'y ajoute, sans toucher à l'existant. Pastille colorée
 > (dépassée / à revoir sous 30 jours / planifiée) sur la ligne de liste et la fiche
 > article. Voir « Rapport d'entretien » plus bas pour le détail.
+
+## 0. Changelog (résumé, version par version)
+
+Résumé condensé, une ligne par version — le détail (motifs, arbitrages, bogues
+trouvés, décompte des tests) reste au §6 « Historique des décisions », qui ne change
+pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
+
+- **v1** — base de connaissance minimale : éditeur riche, articles/catégories/tags,
+  rôles admin/rédacteur/lecture, socle de sécurité de départ.
+- **v2** — rédaction Markdown (au choix par article), import de documentation (PDF…),
+  catégories/sous-catégories avec accès restreint par groupe.
+- **v3** — durcissement « protection du contenu » : corbeille, versions d'articles,
+  sauvegardes périodiques.
+- **v4** — aperçu de rendu, recherche plein texte, liens internes `[[...]]`,
+  typographie, navigation.
+- **v5** — images dans les articles, consultation des documents dans le navigateur,
+  une page par contenu (adresse partageable).
+- **v6** — barre d'outils de rédaction repensée, tableaux, placement des images,
+  export PDF d'un article. **v6.1** : deux régressions corrigées.
+- **v7** — modèles de page, recherche avancée, rapport d'entretien. **v7.1** :
+  positionnement wiki généraliste. **v7.2** : durcissement final, installation,
+  déploiement Docker validé en conditions réelles.
+- **v8** — comptes retrofités vers l'annuaire partagé OSM-ANNUAIRE (chantier suite
+  4A), `bcryptjs` retiré. **v8.1** : charte graphique extraite vers `osm-theme.css`
+  (chantier 2, implémentation de référence). **v8.2** : auth/session/csrf/ratelimit/
+  atomic/http/sanitize/backup/exchange extraits vers `common/` (chantier 1, vague
+  1/3, implémentation de référence).
+- **v8.3 à v8.6** — refonte visuelle en trois chantiers : page d'accueil et pages de
+  lecture resserrées (v8.3) ; circulation par les liens, autocomplétion `[[`, vue
+  graphe, page par tag (v8.4) ; éditeur par blocs, fin de `document.execCommand`
+  (v8.5) ; vérification visuelle des trois en navigateur réel, un vrai bogue trouvé
+  et corrigé (texte perdu entre blocs) (v8.6).
+- **v8.7** — OIDC (chantier suite 4C), OSM-ANNUAIRE devient aussi fournisseur
+  d'identité, OSM-BDC premier client (pilote), désactivé par défaut.
+- **v8.8** — barre d'outils permanente de l'éditeur par blocs (police, taille,
+  couleur, surlignage), `/` devient un raccourci optionnel.
+- **v8.9** — brouillon sauvegardé automatiquement (client uniquement), mise en forme
+  dans les cellules de tableau.
+- **v8.10** — export PDF d'une branche entière (catégorie + sous-catégories).
+- **v8.11** — glisser-déposer d'un article vers une catégorie de la barre latérale.
+- **v8.12** — date de revue par article (rappel de relecture posé par l'auteur).
+- **v8.13, v8.14** — « OSM-ANNUAIRE gère les autres » (chantier suite 5, pilote) :
+  activer/désactiver l'outil, thème visuel partagé ; premier jet du thème corrigé
+  après relecture (v8.14).
+- **v8.15** — intégration du contrat suite OSM (chantier 6) : widgets OSM-DASHBOARD,
+  `GET /api/osm-summary`.
+- **v8.16** — correctif du chevauchement des étiquettes de la vue graphe.
+- **v8.17 à v8.19** — brief « OSM-BDC 1.0 », phases 2a à 2c : sauvegarde et
+  restauration intègres, binaires compris (v8.17) ; fermeture de la fuite de titres
+  des éléments purgés dans l'historique (v8.18) ; garantie de migration, schéma gelé
+  à 4 pour la 1.0 (v8.19).
+- **v8.20 à v8.27** — brief « OSM-BDC 1.0 », phases 3a à 4 : navigation (refonte) et
+  recherche plein texte dans les PDF (v8.20) ; éditeur riche plus soigné, images,
+  collage propre (v8.21) ; export Markdown d'un article (v8.22) ; commentaires
+  activables (v8.23) ; favoris personnels et récemment consultés (v8.24) ; raccourcis
+  clavier (v8.25) ; cohérence des deux éditeurs, un vrai défaut corrigé (doublon de
+  `<h1>`) (v8.26) ; non-buts assumés de la 1.0, écrits noir sur blanc (v8.27).
+- **v8.28** — brief « OSM-BDC 1.0 », phase 5 (durcissement de finition, ce chantier) :
+  couverture de test ciblée sur les scénarios de perte de données et de fuite d'accès
+  de l'audit initial, revue des confirmations sur les opérations destructrices (aucun
+  défaut trouvé), ce changelog et la promesse de compatibilité 1.x (§5). **OSM-BDC
+  entre en version stable 1.0.**
+
+*Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
+ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre
+entrée numérotée séparée au §6 en leur temps — signalé ici plutôt que comblé
+rétroactivement : le détail exact des arbitrages et des décomptes de tests de cette
+période n'est pas reconstituable avec certitude après coup. Les entrées §6
+correspondantes existent bien pour tout le reste (v1 à v8.3, puis v8.13 et suivantes).
 
 ## 1. Position dans la suite et conformité
 
@@ -1182,6 +1253,38 @@ forme (`AUDIT-STABILITE-1.0.md`, points 1.4 et 3). Règle pour la suite : ne jam
 modifier une migration déjà livrée ci-dessous, ajouter le palier suivant
 (`SCHEMA_VERSION` → `+1`) le jour où le schéma change encore.
 
+### Promesse de compatibilité 1.x (depuis v8.28, brief « OSM-BDC 1.0 », phase 5)
+
+Engagement formel envers quiconque exploite une instance OSM-BDC 1.x : ce qui suit ne
+casse jamais silencieusement d'une version 1.x à l'autre.
+
+- **`SCHEMA_VERSION = 4` est le plancher garanti de la ligne 1.x.** Toute évolution de
+  forme après la 1.0 est une migration explicite `v4 → v5`, jamais une modification
+  rétroactive de la forme v4 elle-même (voir « Garantie de migration » ci-dessus).
+  Testé : `tests/test-api.sh` vérifie qu'un `bdc.json` v4 minimal écrit à la main
+  démarre sans la moindre migration et se recharge sans perte.
+- **La chaîne de migrations reste toujours cumulative et rejouée automatiquement au
+  démarrage.** Une base 1.0 abandonnée puis reprise sur une version 1.x ultérieure
+  démarre sans intervention manuelle, quel que soit le nombre de versions d'écart —
+  `/api/import` emprunte le même chemin que le démarrage (v8.19), aucun raccourci.
+- **La forme contractuelle documentée ci-dessus** (article, document, catégorie,
+  groupe) reste stable : un champ peut être **ajouté** (toujours optionnel, absent =
+  comportement par défaut inchangé — même discipline que `dateRevue`, `comments`,
+  `meta.commentsEnabled`), jamais renommé ni retiré sans migration dédiée et sans
+  franchir une version majeure (2.0).
+- **Les routes `/api/*` et leurs contrats de réponse documentés en §4** restent
+  stables pour toute la ligne 1.x, avec la même règle qu'au point précédent : ajout
+  possible, jamais de renommage ni de retrait silencieux d'un champ déjà exposé.
+- **Un `bdc.json` d'un schéma plus récent que le code qui le lit fait refuser le
+  démarrage** (message explicite dans le journal), plutôt que de charger une forme
+  partiellement comprise — symétrique du refus déjà en place pour un fichier illisible
+  (`AUDIT-STABILITE-1.0.md`, point 1.2 ; `tests/test-api.sh` couvre les deux refus).
+
+**Hors promesse**, explicitement : les détails d'implémentation interne (noms de
+fonctions, organisation des fichiers, contenu des modules `lib/common/`, qui suivent
+leur propre cycle décrit dans `CLAUDE.md` de la suite) ; tout comportement non
+documenté dans ce fichier ; les non-buts assumés de la 1.0 (§7 bis).
+
 ### Migration v3 → v4 (automatique au démarrage, testée)
 Détection : `meta.version < 4`. Ajout de `state.templates` avec les trois modèles
 fournis et de `meta.counterTpl`, puis `meta.version = 4`. Aucun article ni document
@@ -2117,6 +2220,49 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     Aucun test à écrire ni à faire tourner (rien n'a changé dans le
     comportement de l'outil) ; `npm test` revérifié malgré tout par prudence,
     inchangé : 146 conventions, 207 API, 163 front.
+
+30. **v8.28 — chantier « OSM-BDC 1.0 », phase 5 : durcissement de finition.
+    OSM-BDC entre en version stable 1.0.** Trois volets du brief.
+
+    **Couverture de test ciblée sur l'audit de phase 1** (`AUDIT-STABILITE-1.0.md`),
+    trois lacunes réelles trouvées et comblées, aucun changement de code applicatif :
+    (1) le refus de démarrage sur un `bdc.json` illisible (point 1.2, corrigé en
+    v8.17) n'avait jamais eu son propre test — seul le refus symétrique « schéma trop
+    récent » l'avait ; (2) le scénario précis du point 1.1 où une restauration plus
+    ancienne rend un fichier déposé depuis invisible côté application sans jamais le
+    détruire sur disque (copie non destructive) n'était pas exercé, seul le scénario
+    de perte totale + restauration complète l'était ; (3) le déclencheur
+    **automatique** de la fuite de titres (point 2.1) — la purge planifiée
+    (`purgeOldTrash()`, sans action humaine, au démarrage et chaque heure) — n'avait
+    jamais été exercé, seule la purge manuelle l'avait été : vérifié que la même
+    protection s'applique, et que seul un élément réellement au-delà du délai de
+    rétention est purgé. `tests/test-api.sh` : +10 cas (3 serveurs jetables
+    supplémentaires, même patron que les tests de migration déjà en place).
+
+    **Revue des confirmations sur les opérations destructrices** (restauration,
+    purge, suppression de catégorie) : aucun défaut trouvé, les trois étaient déjà
+    exactes et à jour — la confirmation de restauration distingue déjà sauvegarde
+    avec/sans binaires (v8.17), celle d'import précise déjà son périmètre
+    métadonnées-seules (v8.17), les confirmations de purge citent déjà ce qui est
+    détruit, la politique de rétention de la corbeille est déjà affichée en tête de
+    l'onglet. Une revue qui confirme plutôt qu'elle ne corrige reste une revue,
+    conservée ici pour mémoire plutôt que silencieusement refaite au prochain
+    chantier.
+
+    **Documentation transformée en version stable + changelog + promesse de
+    compatibilité 1.x** : nouveau §0 (changelog condensé, une ligne par version, de
+    v1 à v8.28 — le §6 ci-dessous garde le détail complet, rôle inchangé) et nouvelle
+    section « Promesse de compatibilité 1.x » au §5, qui formalise ce que
+    `AUDIT-STABILITE-1.0.md` (§3.2) appelait déjà de ses vœux : schéma gelé à 4,
+    migrations toujours cumulatives et automatiques, forme contractuelle et contrat
+    d'API stables pour toute la ligne 1.x (ajout possible, jamais de renommage ni de
+    retrait silencieux). Contradiction interne trouvée et signalée en écrivant le
+    changelog, non comblée rétroactivement : les versions v8.4 à v8.12 n'ont jamais eu
+    leur propre entrée numérotée au §6, narrées seulement dans le paragraphe
+    d'introduction — le détail exact de leurs arbitrages n'est pas reconstituable avec
+    certitude après coup (voir la note en fin de §0).
+
+    `npm test` : 146 conventions, 218 API, 163 front, tous au vert.
 
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
