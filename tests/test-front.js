@@ -80,6 +80,15 @@ function placerCurseurFin(win, el) {
   sel.addRange(range);
 }
 
+function placerCurseurDebut(win, el) {
+  const range = win.document.createRange();
+  range.selectNodeContents(el);
+  range.collapse(true);
+  const sel = win.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
 (async function main() {
   const srv = spawn('node', ['server.js'], {
     env: { ...process.env, OSM_DATA_DIR: DATA, OSM_ANNUAIRE_FILE: ANNUAIRE_FILE, PORT: String(PORT), SESSION_SECRET: 'test' },
@@ -902,6 +911,66 @@ function placerCurseurFin(win, el) {
   doc.querySelector('.tab-btn[data-tab="sommaire"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(700);
   check('sommaire : favori retire de la liste apres bascule', !/Article cible/.test(txt('#summary-favoris')));
+
+  // --- raccourcis clavier (brief 3f) ----------------------------------------------
+  goTo(win, doc, 'Article cible');
+  await wait(700);
+  $('#btn-edit-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(400);
+  $('#f-format').value = 'html';
+  $('#f-format').dispatchEvent(new win.Event('change', { bubbles: true }));
+  await wait(200);
+
+  let contenuUn = doc.querySelector('#f-contenu .block .block-content');
+  contenuUn.textContent = 'Premier bloc';
+  contenuUn.dispatchEvent(new win.Event('input', { bubbles: true }));
+  $('#btn-be-add-end').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(150);
+  let blocsNav = [...doc.querySelectorAll('#f-contenu .block .block-content')];
+  const contenuDeux = blocsNav[blocsNav.length - 1];
+  contenuDeux.textContent = 'Second bloc';
+  contenuDeux.dispatchEvent(new win.Event('input', { bubbles: true }));
+
+  placerCurseurDebut(win, contenuDeux);
+  contenuDeux.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+  await wait(150);
+  check('fleche haut : caret en debut de bloc, focus part sur le bloc precedent',
+    doc.activeElement === doc.querySelectorAll('#f-contenu .block .block-content')[0]);
+
+  const contenuUnApres = doc.querySelectorAll('#f-contenu .block .block-content')[0];
+  placerCurseurFin(win, contenuUnApres);
+  contenuUnApres.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  await wait(150);
+  check('fleche bas : caret en fin de bloc, focus part sur le bloc suivant',
+    doc.activeElement === doc.querySelectorAll('#f-contenu .block .block-content')[1]);
+
+  const contenuMef = doc.querySelectorAll('#f-contenu .block .block-content')[1];
+  const rangeGras = doc.createRange();
+  rangeGras.selectNodeContents(contenuMef);
+  win.getSelection().removeAllRanges();
+  win.getSelection().addRange(rangeGras);
+  contenuMef.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true }));
+  win.getSelection().removeAllRanges();   // jsdom n'implemente pas Range.getBoundingClientRect : evite
+                                           // que le debounce de la mini-barre flottante (60ms) ne plante
+                                           // sur une selection encore en place, sans rapport avec 3f.
+  await wait(150);
+  check('Ctrl+B : gras applique sur la selection sans passer par execCommand',
+    !!contenuMef.querySelector('strong'), contenuMef.innerHTML);
+
+  const rangeItalique = doc.createRange();
+  rangeItalique.selectNodeContents(contenuMef.querySelector('strong'));
+  win.getSelection().removeAllRanges();
+  win.getSelection().addRange(rangeItalique);
+  contenuMef.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'i', ctrlKey: true, bubbles: true, cancelable: true }));
+  win.getSelection().removeAllRanges();
+  await wait(150);
+  check('Ctrl+I : italique applique sur une selection deja en gras',
+    !!contenuMef.querySelector('em'), contenuMef.innerHTML);
+
+  doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+  await wait(2500);   // enregistrement + rechargement des listes + rendu de la page
+  check('Ctrl+S : enregistrement puis retour sur la page de l\'article, comme le bouton',
+    !estVisible(win, $('#edit-panel')) && estVisible(win, $('#article-view')));
 
   console.log('\nResultat : ' + pass + ' reussis, ' + fail + ' echoues');
   if (erreurs.length) console.log('Messages captures : ' + erreurs.join(' | '));

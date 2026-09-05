@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.24.** Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : v8.25.** Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -1985,6 +1985,56 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
     bouton « Ajouter aux favoris » basculé sans déclencher de fenêtre
     native, article retrouvé dans « Mes favoris » et « Récemment consultés »
     sur le Sommaire.
+
+27. **v8.25 — chantier « OSM-BDC 1.0 », phase 3f : raccourcis clavier
+    (confort d'écriture).** Portée du brief : au minimum Ctrl+S (enregistrer),
+    Ctrl+B/Ctrl+I (gras/italique), et une navigation clavier de base — le
+    code n'avait jusque-là qu'Entrée (scission de bloc) et le menu `/`.
+
+    Ctrl+B/Ctrl+I délégués sur `#f-contenu` (même point d'écoute que le
+    collage propre de la phase 3b), pour couvrir en un seul endroit un bloc
+    de texte et une cellule de tableau (`td`/`th`, contenteditable
+    individuellement) sans dupliquer l'écoute — réutilisent `toggleMark()`
+    tel quel (v8.5), donc les mêmes exclusions qu'elle : sans effet dans un
+    bloc de code, sans effet sur un curseur simple sans texte sélectionné.
+    Navigation clavier de base : flèche Haut en tout début de bloc déplace le
+    focus en fin du bloc précédent, flèche Bas en toute fin de bloc le
+    déplace en début du bloc suivant — nouveau `isCaretAtEnd()`, symétrique
+    d'`isCaretAtStart()` déjà en place (v8.5, utilisé par la fusion au Retour
+    arrière), et mêmes `focusBlockStart()`/`focusBlockEnd()` déjà en place.
+    Comme la fusion au Retour arrière, ne s'applique qu'aux blocs de texte
+    voisins (`isTextType()`) : un bloc image ou tableau n'a pas de zone de
+    texte à focaliser, la flèche n'y fait alors rien de plus que son
+    comportement natif (déjà le cas avant ce chantier).
+
+    Ctrl+S global (`document`, pas un champ précis) plutôt que scopé à un
+    élément : le focus au moment de l'appui peut être n'importe où dans le
+    formulaire (bloc, cellule, champ simple, zone Markdown), et seul un
+    `preventDefault()` avant que le navigateur n'agisse empêche sa propre
+    boîte de dialogue « Enregistrer sous ». Un seul panneau d'édition visible
+    à la fois (`setView()`, v5) : le gestionnaire regarde lequel des deux
+    (`edit-panel` article, `doc-edit-panel` document) est affiché et appelle
+    la même fonction que le bouton correspondant (`saveArticle`/`saveDoc`),
+    aucun chemin nouveau.
+
+    Tests : `tests/test-front.js` étendu — 5 cas : navigation flèche Haut,
+    flèche Bas, Ctrl+B sur une sélection, Ctrl+I sur une sélection déjà en
+    gras, Ctrl+S suivi du retour sur la page de l'article comme avec le
+    bouton. Piège rencontré en écrivant ces tests, sans rapport avec le code
+    de production : jsdom n'implémente pas `Range.prototype.
+    getBoundingClientRect` (pas de moteur de mise en page) — une vraie
+    sélection laissée en place après le raccourci fait planter, 60 ms plus
+    tard, le debounce `selectionchange` de la mini-barre flottante (v8.5) qui
+    tente de calculer sa position d'affichage ; les tests précédents
+    l'évitaient par effet de bord (un `renderBlockList()` qui suit de près
+    détruit les nœuds sélectionnés, ce qui collabe la sélection). Corrigé
+    dans les tests en vidant explicitement la sélection après le raccourci —
+    sans effet en navigateur réel, où `getBoundingClientRect` existe. `npm
+    test` : 146 conventions, 207 API, 152 front, tous au vert. Vérifié en
+    navigateur réel : Ctrl+B puis Ctrl+I appliqués au clavier sur une
+    sélection dans l'éditeur riche, flèche Haut/Bas déplaçant le focus entre
+    deux blocs de texte, Ctrl+S enregistrant et revenant sur la page de
+    l'article sans déclencher la boîte de dialogue native du navigateur.
 
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur

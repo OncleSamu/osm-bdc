@@ -2193,6 +2193,16 @@ function isCaretAtStart(el) {
   return test.toString().length === 0;
 }
 
+function isCaretAtEnd(el) {
+  const sel = window.getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed) return false;
+  const range = sel.getRangeAt(0);
+  const test = range.cloneRange();
+  test.selectNodeContents(el);
+  test.setStart(range.endContainer, range.endOffset);
+  return test.toString().length === 0;
+}
+
 function nextTypeAfterEnter(type) {
   return (type === 'liste-puce' || type === 'liste-num') ? type : 'paragraphe';
 }
@@ -2474,6 +2484,21 @@ function pasteAsPlainText(e) {
 }
 document.getElementById('f-contenu').addEventListener('paste', pasteAsPlainText);
 
+// Raccourcis Ctrl+B / Ctrl+I (brief 3f) : deleguees sur #f-contenu comme le collage
+// propre ci-dessus, pour couvrir a la fois un bloc de texte et une cellule de tableau
+// sans dupliquer l'ecoute. Sans effet dans un bloc de code (memes exclusions que la
+// mini-barre flottante, voir maybeShowInlineBar) ou sans selection (toggleMark()
+// s'arrete de lui-meme sur une selection reduite a un simple curseur).
+document.getElementById('f-contenu').addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey)) return;
+  const touche = e.key.toLowerCase();
+  if (touche !== 'b' && touche !== 'i') return;
+  const cible = e.target.closest && e.target.closest('.block-content, td, th');
+  if (!cible || (cible.closest('.block') && cible.closest('.block').dataset.type === 'code')) return;
+  e.preventDefault();
+  toggleMark(touche === 'b' ? 'strong' : 'em');
+});
+
 // --- Glisser-deposer (reordonnancement) --------------------------------------------
 function wireDrag(wrapper, b) {
   const handle = wrapper.querySelector('.block-handle');
@@ -2562,6 +2587,14 @@ function wireBlockEvents() {
         } else if (e.key === 'Backspace' && isCaretAtStart(contenu)) {
           e.preventDefault();
           mergeWithPrevious(b, contenu);
+        } else if (e.key === 'ArrowUp' && isCaretAtStart(contenu)) {
+          const idx = blockIndex(b.id);
+          const prev = blocks[idx - 1];
+          if (prev && isTextType(prev.type)) { e.preventDefault(); focusBlockEnd(prev.id); }
+        } else if (e.key === 'ArrowDown' && isCaretAtEnd(contenu)) {
+          const idx = blockIndex(b.id);
+          const suivant = blocks[idx + 1];
+          if (suivant && isTextType(suivant.type)) { e.preventDefault(); focusBlockStart(suivant.id); }
         }
       });
     }
@@ -4413,6 +4446,15 @@ document.getElementById('btn-cancel-article').addEventListener('click', () => {
   else { closeView(); showList(); }
 });
 document.getElementById('btn-save-doc').addEventListener('click', saveDoc);
+// Raccourci Ctrl+S (brief 3f) : globale plutot que sur un champ precis, pour
+// intercepter avant le "Enregistrer sous" du navigateur quel que soit l'endroit du
+// formulaire ou se trouve le focus (bloc, cellule, champ simple, textarea Markdown).
+// Un seul des deux panneaux d'edition peut etre visible a la fois (setView()).
+document.addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
+  if (document.getElementById('edit-panel').style.display !== 'none') { e.preventDefault(); saveArticle(false); }
+  else if (document.getElementById('doc-edit-panel').style.display !== 'none') { e.preventDefault(); saveDoc(); }
+});
 document.getElementById('btn-cancel-doc').addEventListener('click', () => {
   if (editingDocId) openDocument(editingDocId); else showList();
 });
