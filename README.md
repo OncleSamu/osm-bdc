@@ -73,7 +73,8 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   (catégorie et sa branche, tag, auteur, statut, format, modifié depuis, type de
   contenu), utilisables seuls ou combinés à des mots-clés. Opérateurs disponibles :
   `"expression exacte"` et `-motAExclure` ; plusieurs mots sont tous exigés.
-  Ne couvre pas le texte à l'intérieur des fichiers PDF déposés.
+  Couvre aussi le texte à l'intérieur des documents PDF déposés (extraction à
+  l'import, bibliothèque JS pure, aucune dépendance native).
 - **Rapport d'entretien** : un onglet dédié signale ce qui se dégrade avec le temps —
   liens internes morts, articles publiés non relus depuis la période choisie, brouillons
   oubliés, articles quasiment vides, articles que personne ne cite, contenu sans
@@ -106,10 +107,27 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   et peut être restauré. La purge définitive est manuelle et explicite ; au-delà de la
   rétention (30 jours par défaut), la purge est automatique.
 - **Sauvegardes automatiques** : une sauvegarde complète toutes les 24 h (et au démarrage
-  si la dernière date de plus de 24 h), 14 fichiers conservés par défaut. Sauvegarde
-  manuelle et restauration en un clic depuis l'onglet Administration ; toute restauration
-  crée d'abord une sauvegarde de sécurité de l'état courant.
-- **Export / import JSON** complet (admin), avec sauvegarde de sécurité avant import.
+  si la dernière date de plus de 24 h), 14 fichiers conservés par défaut — **fichiers
+  déposés compris** (pièces jointes, documents, texte extrait des PDF), pas seulement
+  les métadonnées. Sauvegarde manuelle et restauration en un clic depuis l'onglet
+  Administration ; toute restauration crée d'abord une sauvegarde de sécurité complète
+  de l'état courant et ne supprime jamais un fichier déjà présent sur le disque.
+- **Export / import JSON** (admin) : métadonnées seules (articles, documents,
+  catégories, groupes, historique), jamais les fichiers déposés — signalé dans
+  l'interface. Utile pour migrer le contenu vers une autre instance ; pour une copie
+  complète fichiers compris, utilisez les sauvegardes ci-dessus ou une copie du
+  répertoire de données. Sauvegarde de sécurité complète créée avant tout import.
+- **Commentaires** (activables dans Administration, désactivés par défaut) : fil de
+  discussion simple sous chaque article, ouvert à tout compte authentifié y compris
+  en lecture seule, hérite du contrôle d'accès de l'article.
+- **Favoris personnels et récemment consultés** : bouton « Ajouter aux favoris » sur
+  chaque article et document, liste des dernières pages consultées — deux panneaux
+  privés sur le Sommaire, propres à chaque compte, sans effet pour les autres.
+- **Export Markdown** : le bouton « Exporter en Markdown » d'un article télécharge son
+  contenu en texte portable, quel que soit son format de rédaction d'origine.
+- **Raccourcis clavier** dans l'éditeur riche : Ctrl+S (enregistrer), Ctrl+B / Ctrl+I
+  (gras / italique sur la sélection), flèches Haut/Bas en début ou fin de bloc pour
+  circuler entre les blocs de texte.
 
 ## Lancement
 
@@ -146,11 +164,11 @@ L'application est ensuite sur `http://localhost:3005` (ou l'adresse de la machin
 hôte). Le journal attendu au premier démarrage :
 
 ```
-[OSM-BDC] Compte initial cree : admin (changez le mot de passe immediatement)
-[OSM-BDC] Serveur demarre sur le port 3000
-[OSM-BDC] Donnees : /data
-[OSM-BDC] Sauvegardes automatiques toutes les 24 h, 14 conservees
-[OSM-BDC] Retention de la corbeille : 30 jours
+[OSM-BDC] Serveur démarré sur le port 3000
+[OSM-BDC] Données : /data
+[OSM-BDC] Sauvegardes automatiques toutes les 24 h, 14 conservées
+[OSM-BDC] Rétention de la corbeille : 30 jours
+[OSM-BDC] Comptes lus depuis l'annuaire partagé : /annuaire/annuaire.json
 [OSM-BDC] Sauvegarde automatique : backup-....json
 ```
 
@@ -177,8 +195,7 @@ docker compose exec osm-bdc sh      # ouvrir un terminal dans le conteneur
 
 **Avant une mise en service réelle**, décommentez dans `docker-compose.yml` :
 `SESSION_SECRET` (une longue chaîne aléatoire, sinon les sessions ne survivent pas à un
-redémarrage), `ADMIN_PASS`, et `TRUST_PROXY=1` si vous êtes derrière un reverse proxy
-HTTPS. Ces variables ne s'appliquent qu'au **premier** démarrage pour le compte initial.
+redémarrage) et `TRUST_PROXY=1` si vous êtes derrière un reverse proxy HTTPS.
 
 ### Liste de mise en service
 
@@ -190,19 +207,25 @@ HTTPS. Ces variables ne s'appliquent qu'au **premier** démarrage pour le compte
    openssl rand -hex 32
    ```
    Sans secret fixe, chaque redémarrage du conteneur déconnecte tout le monde.
-2. **Mot de passe administrateur** : connectez-vous et changez-le immédiatement
-   (Administration, section Comptes). Tant qu'il n'est pas changé, un bandeau rouge
-   le rappelle à chaque connexion. La variable `ADMIN_PASS` ne sert qu'au tout
-   premier démarrage, avant la création du compte.
+2. **Comptes et mot de passe administrateur** : les comptes sont gérés de façon
+   centralisée dans **OSM-ANNUAIRE** (port 3007, `../osm-annuaire/data` monté en
+   lecture seule ci-dessus) — OSM-BDC n'en crée ni n'en modifie aucun localement.
+   Créez-y les comptes nominatifs (pas de compte partagé), attribuez le rôle
+   minimal nécessaire pour OSM-BDC, et changez-y le mot de passe par défaut du
+   compte administrateur : tant qu'il ne l'est pas, un bandeau rouge le rappelle à
+   chaque connexion sur OSM-BDC.
 3. **Titre de l'instance** : Administration, section Réglages (ou variable
    `APP_TITLE` au premier démarrage).
-4. **Comptes et groupes** : créez les comptes nominatifs (pas de compte partagé),
-   attribuez le rôle minimal nécessaire, puis créez les groupes et restreignez les
-   branches sensibles.
-5. **Sauvegarde côté hôte** : voir la section suivante — les sauvegardes internes ne
-   couvrent pas les fichiers déposés.
+4. **Groupes d'accès** : créez les groupes et restreignez les branches sensibles
+   (Administration, section Groupes d'accès).
+5. **Sauvegarde côté hôte** : voir la section suivante — une défense en profondeur
+   en plus des sauvegardes internes (qui couvrent déjà les fichiers déposés).
 6. **HTTPS** : l'outil parle HTTP ; en dehors d'un usage strictement local, placez-le
    derrière un reverse proxy TLS et activez `TRUST_PROXY=1` et `COOKIE_SECURE=1`.
+7. **Authentification déléguée (optionnel)** : OSM-BDC peut aussi s'authentifier via
+   OSM-ANNUAIRE en OIDC (Authorization Code + PKCE) plutôt qu'en session locale —
+   désactivé par défaut, voir `OIDC_ISSUER`/`OIDC_CLIENT_ID`/`OIDC_REDIRECT_URI`
+   ci-dessous. Sans effet sur le reste tant que `OIDC_ISSUER` n'est pas défini.
 
 Exemple de bloc nginx :
 
@@ -223,10 +246,16 @@ server {
 
 ### Sauvegarde et restauration
 
-Les sauvegardes automatiques internes (`data/backups/`, une par jour, 14 conservées)
-couvrent les articles, catégories, documents (métadonnées), modèles et groupes — mais
-**pas les fichiers binaires** (pièces jointes et documents déposés). La sauvegarde de
-référence est donc la copie du dossier `./data` complet :
+Les sauvegardes automatiques internes (`data/backups/`, une par jour, 14 conservées
+par défaut) couvrent les articles, catégories, documents, modèles, groupes,
+préférences personnelles **et les fichiers déposés** (pièces jointes, documents,
+texte extrait des PDF) — restauration en un clic depuis Administration, sauvegarde de
+sécurité complète créée automatiquement avant tout import ou restauration ; rien de
+présent sur le disque n'est jamais supprimé par une restauration.
+
+Cela reste une copie sur le **même disque** que les données vivantes : en défense en
+profondeur contre une panne ou une corruption de ce disque, copiez aussi
+régulièrement le dossier `./data` complet en dehors de la machine :
 
 ```bash
 # Sauvegarde (le serveur peut rester en marche : écritures atomiques)
@@ -241,7 +270,9 @@ docker compose up -d
 
 Placez la commande de sauvegarde dans une crontab de l'hôte et copiez l'archive hors
 de la machine. Testez une restauration au moins une fois : une sauvegarde jamais
-restaurée n'est pas une sauvegarde.
+restaurée n'est pas une sauvegarde. L'export/import JSON (Administration), à ne pas
+confondre avec les sauvegardes ci-dessus, reste volontairement limité aux métadonnées
+— voir plus haut.
 
 ### Mise à jour
 
@@ -256,10 +287,11 @@ Les migrations de données sont automatiques et journalisées au démarrage
 
 ### Sécurité : ce qui est en place
 
-- Comptes avec mots de passe hachés en **scrypt** (module `crypto` de Node, fonction
-  mémoire-dure, comparaison en temps constant, 8 caractères minimum), rôles lecture /
-  rédacteur / admin, garde-fous sur le dernier administrateur. Les comptes créés avant
-  la v7.3 sont migrés automatiquement à leur prochaine connexion, sans réinitialisation.
+- Comptes centralisés dans **OSM-ANNUAIRE** (création, mot de passe, rôle), lus par
+  OSM-BDC en lecture seule à chaque connexion — mots de passe hachés en **scrypt**
+  (module `crypto` de Node, fonction mémoire-dure, comparaison en temps constant),
+  rôles lecture / rédacteur / admin. Authentification déléguée en OIDC également
+  possible (Authorization Code + PKCE), désactivée par défaut.
 - Sessions httpOnly + SameSite, jeton **CSRF** sur toute écriture, verrouillage
   15 minutes après 5 échecs de connexion par adresse IP, alerte tant que le mot de
   passe par défaut est en service.
@@ -281,8 +313,9 @@ et antivirus sur les fichiers déposés — les documents sont stockés et servi
 quels, en téléchargement forcé pour les types à risque.
 
 
-Compte initial : `admin` / `ChangeMoi123!` (à changer immédiatement), personnalisable via
-`ADMIN_USER` / `ADMIN_PASS` au premier démarrage.
+Compte initial : celui déjà créé dans **OSM-ANNUAIRE** (par défaut `admin` /
+`ChangeMoi123!` sur une instance neuve de la suite, à changer immédiatement là-bas) —
+OSM-BDC n'en crée aucun lui-même.
 
 ### Variables d'environnement
 
@@ -291,12 +324,16 @@ Compte initial : `admin` / `ChangeMoi123!` (à changer immédiatement), personna
 | `PORT` | 3005 (3000 dans l'image Docker) | port d'écoute |
 | `APP_TITLE` | `OSM-BDC` | titre affiché au premier démarrage (modifiable ensuite dans Administration) |
 | `OSM_DATA_DIR` | `./data` (`/data` en Docker) | répertoire des données |
+| `OSM_ANNUAIRE_FILE` | *(voir docker-compose.yml)* | chemin de l'annuaire de comptes partagé (`annuaire.json`), obligatoire |
 | `SESSION_SECRET` | aléatoire | secret de session (à définir en production) |
-| `ADMIN_USER` / `ADMIN_PASS` | `admin` / `ChangeMoi123!` | compte initial (premier démarrage) |
 | `BACKUP_KEEP` | 14 | nombre de sauvegardes automatiques conservées |
 | `TRASH_RETENTION_DAYS` | 30 | jours avant purge automatique de la corbeille (0 = jamais) |
 | `TRUST_PROXY` | désactivé | `1` derrière un reverse proxy (active aussi le cookie Secure) |
 | `COOKIE_SECURE` | désactivé | `1` pour forcer le cookie Secure |
+| `COOKIE_DOMAIN` | désactivé | cookie de session partagé entre outils (chantier suite 4B) ; sans effet si absent |
+| `OSM_SESSIONS_DIR` | répertoire local | répertoire de sessions partagé, utile seulement avec `COOKIE_DOMAIN` |
+| `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_REDIRECT_URI` | désactivé | authentification déléguée à OSM-ANNUAIRE en OIDC ; sans effet si `OIDC_ISSUER` est absent |
+| `SUMMARY_TOKEN` | aucun (route refusée) | jeton exigé sur `GET /api/osm-summary` (widget OSM-DASHBOARD) |
 
 ## Rôles et groupes
 
@@ -314,7 +351,7 @@ Compte initial : `admin` / `ChangeMoi123!` (à changer immédiatement), personna
 | Restaurer depuis la corbeille, purger définitivement | non | non | oui |
 | Supprimer une catégorie (vide) | non | non | oui |
 | Créer / restaurer une sauvegarde | non | non | oui |
-| Gérer les comptes et les groupes, export / import JSON | non | non | oui |
+| Gérer les groupes d'accès, export / import JSON | non | non | oui |
 
 Les **rôles** définissent ce qu'on peut faire, les **groupes** définissent ce qu'on peut
 voir : un rédacteur ne voit et ne modifie que les branches auxquelles ses groupes lui
@@ -323,25 +360,27 @@ donnent accès.
 ## Données et sauvegarde
 
 Tout est dans `OSM_DATA_DIR` (jamais dans le code de l'application) :
-`bdc.json` (articles, documents, catégories), `users.json`, `groups.json`,
-`history.json`, `attachments/` (pièces jointes), `documents/` (bibliothèque),
-`revisions/` (versions d'articles), `backups/` (sauvegardes automatiques),
-`sessions/` (sessions persistantes). Une base d'une version antérieure est migrée
+`bdc.json` (articles, documents, catégories, modèles), `groups.json`, `history.json`,
+`prefs.json` (favoris et récemment consultés, personnel à chaque compte),
+`attachments/` (pièces jointes), `documents/` (bibliothèque), `doctext/` (texte
+extrait des PDF, pour la recherche), `revisions/` (versions d'articles), `backups/`
+(sauvegardes automatiques), `sessions/` (sessions persistantes). Les comptes ne sont
+plus stockés ici : voir OSM-ANNUAIRE. Une base d'une version antérieure est migrée
 automatiquement au démarrage.
 
-**Important** : les sauvegardes automatiques contiennent les contenus, métadonnées,
-catégories, groupes, comptes et historique — mais **pas les fichiers binaires**
-(pièces jointes et documents déposés), qui restent dans `attachments/` et `documents/`.
-Pour une sauvegarde complète, copiez tout le répertoire de données.
+**Important** : les sauvegardes automatiques couvrent tout ce qui précède, fichiers
+déposés compris. Seul l'export/import JSON (Administration) reste volontairement
+limité aux métadonnées — voir « Sauvegarde et restauration » plus haut.
 
 ## Tests
 
 ```bash
-node tests/test-conventions.js   # 40 contrôles de conformité aux conventions de la suite
-bash tests/test-api.sh    # 126 cas : auth, CSRF, XSS, Markdown, groupes, corbeille,
-                          # versions, sauvegardes, liens internes, recherche, aperçu,
-                          # images, service des fichiers
-node tests/test-front.js  # 101 cas d'interface (jsdom : npm install avant, voir ci-dessous)
+node tests/test-conventions.js   # controles de conformite aux conventions de la suite
+bash tests/test-api.sh    # cas API : auth, CSRF, XSS, Markdown, groupes, corbeille,
+                          # versions, sauvegardes (fichiers compris), liens internes,
+                          # recherche (PDF compris), commentaires, favoris, migrations
+node tests/test-front.js  # cas d'interface (jsdom : npm install avant, voir ci-dessous)
+bash tests/test-oidc.sh   # authentification deleguee a OSM-ANNUAIRE en OIDC (optionnel)
 ```
 
 `jsdom` est une dépendance de développement (`devDependencies`) : elle est installée
@@ -350,7 +389,8 @@ a pas besoin pour tourner. Le contrôle de conventions est une analyse statique 
 aucune dépendance. Il vérifie la conformité au document `CONVENTIONS-SUITE-OSM.md`
 commun à la suite (absence d'emoji, accents, ports, variables d'environnement, socle de
 sécurité, conteneurisation, intégrité du balisage). Le manifeste propre à cet outil est
-`osm-conventions.json`. `npm run test:all` enchaîne les trois suites.
+`osm-conventions.json`. `npm test` enchaîne les trois premières suites ; `npm run
+test:all` les quatre, OIDC compris.
 
 Les deux autres scripts démarrent leur propre serveur jetable sur un port et un répertoire
 temporaires, puis s'arrêtent. En local, `export no_proxy=127.0.0.1` peut être nécessaire.

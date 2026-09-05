@@ -9,9 +9,12 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : v8.28 — version stable 1.0** (chantier « OSM-BDC 1.0 » soldé,
-> phases 0 à 5). Voir §0 pour le résumé version par version et la promesse de
-> compatibilité 1.x qui l'accompagne (§5). Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : 1.0.0 — version stable, gelée** (chantier « OSM-BDC 1.0 » soldé,
+> phases 0 à 6). À partir d'ici, la numérotation suit le semver de
+> `package.json` (1.0.0, puis 1.0.1/1.1.0/2.0.0 selon la nature du changement,
+> voir la promesse de compatibilité au §5) — la série `v1` à `v8.28` ci-dessous
+> reste le repère historique, elle ne continue pas. Voir §0 pour le résumé
+> version par version. Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -160,11 +163,28 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   activables (v8.23) ; favoris personnels et récemment consultés (v8.24) ; raccourcis
   clavier (v8.25) ; cohérence des deux éditeurs, un vrai défaut corrigé (doublon de
   `<h1>`) (v8.26) ; non-buts assumés de la 1.0, écrits noir sur blanc (v8.27).
-- **v8.28** — brief « OSM-BDC 1.0 », phase 5 (durcissement de finition, ce chantier) :
-  couverture de test ciblée sur les scénarios de perte de données et de fuite d'accès
-  de l'audit initial, revue des confirmations sur les opérations destructrices (aucun
-  défaut trouvé), ce changelog et la promesse de compatibilité 1.x (§5). **OSM-BDC
-  entre en version stable 1.0.**
+- **v8.28** — brief « OSM-BDC 1.0 », phase 5 (durcissement de finition) : couverture
+  de test ciblée sur les scénarios de perte de données et de fuite d'accès de l'audit
+  initial, revue des confirmations sur les opérations destructrices (aucun défaut
+  trouvé), ce changelog et la promesse de compatibilité 1.x (§5).
+- **1.0.0** — brief « OSM-BDC 1.0 », phase 6 (gel de version, dernière du brief) :
+  couplage à la suite vérifié à jour (socle commun, `osm-theme.css`,
+  `test-conventions.js` — tous synchronisés avec la référence de la suite),
+  vérification finale des trois suites de tests, contrôle d'absence d'emoji.
+  Cohérence documentaire : deux entrées obsolètes du §7 corrigées (chantier 1
+  faussement décrit comme partiel, chantier 6 faussement décrit comme à venir —
+  tous deux soldés depuis), un écart de sécurité obsolète retiré du §1.1 (les
+  sauvegardes ne contournent plus l'absence des binaires depuis la v8.17, la ligne
+  ne l'avait jamais reflété), `README.md` entièrement remis à niveau (comptes
+  centralisés dans OSM-ANNUAIRE, OIDC, recherche PDF, sauvegardes complètes,
+  fonctionnalités 3d à 3f absentes du fichier). **Un vrai bogue trouvé et corrigé,
+  au-delà de la documentation** : le bandeau de mot de passe par défaut renvoyait
+  vers un bouton « Mot de passe » inexistant dans OSM-BDC (reliquat d'avant le
+  chantier 4 option A) — corrigé pour renvoyer vers OSM-ANNUAIRE, qui gère
+  réellement les comptes depuis la v8, exactement comme le dit déjà son propre
+  panneau Administration. **`package.json` (déjà à `1.0.0`) devient à partir d'ici
+  la référence de version de l'outil** ; la série `v1`-`v8.28` ne continue pas, voir
+  l'en-tête de ce document. **OSM-BDC est en version stable 1.0.0.**
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre
@@ -200,7 +220,16 @@ S19 (fichiers déposés et contenu utilisateur).
 |---|---|---|
 | S17 anti-SSRF | non applicable **hors OIDC actif** | l'outil ne fait aucun appel sortant par construction — écart depuis la v8.7 (chantier 4 option C) **seulement si `OIDC_ISSUER` est défini** : `common/oidc.js` appelle alors l'émetteur (`OIDC_ISSUER`, une variable d'environnement fixée par l'exploitant, jamais une entrée utilisateur) pour la découverte, le JWKS et l'échange de code — cible fixe et de confiance, pas une surface SSRF exploitable par un tiers |
 | S8 garde-fous admin | non applicable localement | gestion des comptes centralisée dans OSM-ANNUAIRE depuis le chantier 4 option A (v8) ; le garde-fou du dernier administrateur y est appliqué, plus ici |
-| Sauvegardes automatiques | ne contiennent pas les fichiers binaires | contournement documenté : la sauvegarde de référence est l'archive du dossier `data` complet (voir README) |
+
+**Écart soldé depuis la v8.17** (corrigé au passage à la 1.0, phase 6 : cette ligne
+était restée dans le tableau ci-dessus après coup) : les sauvegardes automatiques,
+manuelles et de sécurité **incluent désormais** les fichiers binaires (`attachments/`,
+`documents/`, `doctext/`), copiés à côté de l'état JSON — voir §3 « Sauvegardes
+périodiques automatiques » et l'historique §6 point 19
+(`AUDIT-STABILITE-1.0.md`, point 1.1, priorité absolue de la phase 2a du brief 1.0).
+Seul l'export/import JSON (admin, mécanisme distinct des sauvegardes internes) reste
+volontairement métadonnées seules, signalé explicitement dans son propre message de
+confirmation.
 
 **Écart soldé depuis la v8.5** : `document.execCommand`, déprécié, portait toute la
 mise en forme de l'éditeur riche (chantier alors commun avec OSM-GRC, voir §7).
@@ -2264,6 +2293,79 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
 
     `npm test` : 146 conventions, 218 API, 163 front, tous au vert.
 
+31. **1.0.0 — chantier « OSM-BDC 1.0 », phase 6 : gel de version. OSM-BDC est en
+    version stable 1.0.0.** Dernière phase du brief.
+
+    **Découplage du mouvement de la suite vérifié** : `test-conventions.js` et
+    `osm-theme.css` identiques octet pour octet à la référence de la suite
+    (`md5sum`), `common/*.js` et `public/osm-core.js` synchronisés
+    (`sync-common.sh osm-bdc --check`), aucune modification en cours dans
+    OSM-ANNUAIRE ni dans les autres outils qui imposerait une v1.1 corrective
+    immédiate (dépôts propres, derniers commits sans rapport avec le couplage
+    OIDC/annuaire/socle commun). Rien à geler qui ne le soit déjà.
+
+    **Cohérence documentaire, deux catégories de trouvailles.** Obsolescences
+    pures dans `CONTEXTE-PROJET_OSM-BDC.md`, comblées : §7 point « chantier 1
+    (osm-common), vague 1/3 » (en réalité soldé 6/6 depuis plusieurs chantiers
+    de la suite) ; §7 point « convergence CSS complète... à reprendre » (en
+    réalité une décision **définitive** du propriétaire, pas un blocage
+    temporaire) ; §7 point « raccordement à la suite OSM, prochain chantier »
+    (en réalité soldé, chantier 6, v8.15) ; numérotation dupliquée de deux
+    entrées « 8. » au passage. §1.1 : une ligne du tableau des écarts de
+    sécurité assumés (« sauvegardes automatiques ne contiennent pas les
+    fichiers binaires ») décrivait encore l'état **antérieur à la v8.17** —
+    jamais mise à jour après la correction de la phase 2a, retirée. `README.md`
+    entièrement remis à niveau : comptes locaux (§Sécurité, liste de mise en
+    service, variables d'environnement `ADMIN_USER`/`ADMIN_PASS`) alors que les
+    comptes sont centralisés dans OSM-ANNUAIRE depuis la v8 ; recherche PDF
+    donnée comme non couverte alors que livrée en v8.20 ; sauvegardes données
+    comme sans les binaires alors que corrigé en v8.17 ; fonctionnalités
+    entières absentes de la liste (commentaires, favoris/récents, export
+    Markdown, raccourcis clavier, phases 3d à 3f) ; variables d'environnement
+    réelles non documentées (`OSM_ANNUAIRE_FILE`, `OIDC_*`, `COOKIE_DOMAIN`,
+    `OSM_SESSIONS_DIR`, `SUMMARY_TOKEN`) ; journal de démarrage d'exemple
+    fabriqué (une ligne « Compte initial créé » qu'aucune version du code
+    n'a jamais écrite, le compte étant depuis la v8 entièrement géré par
+    OSM-ANNUAIRE) ; décompte de tests figé (40/126/101) remplacé par une
+    description sans chiffre, pour ne plus se désynchroniser à chaque
+    itération future.
+
+    **Un vrai bogue trouvé et corrigé, pas seulement documentaire** : le
+    bandeau « mot de passe par défaut » (`public/index.html`, affiché à
+    chaque connexion tant que le mot de passe initial n'est pas changé)
+    renvoyait vers « onglet Administration, section Comptes, bouton « Mot de
+    passe » sur votre compte » — un bouton qui n'existe plus dans OSM-BDC
+    depuis le retrofit vers OSM-ANNUAIRE (chantier 4 option A, v8). Le panneau
+    Administration lui-même dit pourtant déjà la vérité (« Gestion des comptes
+    centralisée... se gèrent désormais dans OSM-ANNUAIRE ») : seul le bandeau,
+    écrit avant le retrofit, n'avait jamais été mis à jour. Un administrateur
+    suivant l'instruction du bandeau à la lettre ne trouvait donc rien à
+    cliquer. Corrigé pour renvoyer vers OSM-ANNUAIRE (port 3007), vérifié en
+    navigateur : bandeau et panneau Administration disent désormais la même
+    chose. Aucun test ne portait sur le contenu exact de ce texte au-delà de
+    la présence du bandeau (`/Changez-le sans attendre/`) : resté vert avant
+    comme après, la régression n'aurait donc pas été détectée par la suite
+    automatisée — signalé pour information, pas comblé par un test dédié au
+    seul libellé d'un message (la présence du bandeau et son déclenchement
+    restent, eux, couverts).
+
+    **Bascule en 1.0.0** : `package.json` portait déjà cette valeur (jamais
+    incrémentée en parallèle du compteur `vN.M` de ce document, à la
+    différence d'autres outils de la suite qui font correspondre les deux) —
+    désormais intentionnel plutôt qu'accidentel. À partir d'ici, la
+    numérotation de ce document suit le semver de `package.json` et la
+    promesse de compatibilité du §5 (patch `1.0.x`, mineure `1.x.0`, majeure
+    à la prochaine rupture volontaire de compatibilité) ; la série `v1` à
+    `v8.28` ne continue pas, elle reste le repère historique de la
+    construction de l'outil jusqu'à ce gel.
+
+    Aucun test nouveau requis par cette phase au-delà de ce qui a déjà changé
+    (la correction du bandeau étant un simple texte, déjà couverte comme
+    ci-dessus) ; `npm test` : 146 conventions, 218 API, 163 front, tous au
+    vert, inchangé. Vérifié en navigateur réel : bandeau de mot de passe par
+    défaut et panneau Administration cohérents entre eux, pointant tous deux
+    vers OSM-ANNUAIRE.
+
 Les décisions transverses (dépendances, emojis, accents, architecture) ne sont plus
 consignées ici : elles vivent dans `CONVENTIONS-SUITE-OSM.md`, avec leur date et leur
 motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit figurer au
@@ -2276,17 +2378,19 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
 1. ~~Reporter le port 3005 dans le reste de la suite~~ — **fait** côté OSM-GRC : son
    onglet « Base de connaissance » lit désormais `OSM_BDC_URL` (variable
    d'environnement, plus d'URL codée en dur), voir `CONTEXTE-PROJET_OSM-GRC.md` v8.1.
-2. **Convergence CSS complète** : `.modal`, `.badge` et `.tag`/`.tag-chip` sont restés
-   locaux à OSM-BDC au chantier 2 (v8.1) — leur structure diverge trop des six autres
-   outils pour converger sans vérification visuelle en navigateur. À reprendre si
-   l'outil de vérification devient disponible.
-2 bis. **Chantier 1 (`osm-common`), vague 1/3 seulement.** OSM-BDC et OSM-DASHBOARD
-   sont migrés (v8.2) ; OSM-ITAM, OSM-INFRA, OSM-GRC (vague 2), puis OSM-INCIDENT
-   (vague 3, le plus d'écarts) restent à faire — voir `PLAN-SOCLE-SUITE-OSM.md`.
-   `common/audit.js` existe mais n'a pas encore de consommateur réel : OSM-BDC n'a
-   qu'un historique de versions par article (concept différent, resté local), pas
-   un journal d'audit append-only ; son premier consommateur réel sera un outil de
-   la vague 2 (OSM-GRC en a un).
+2. ~~**Convergence CSS complète**~~ — **clos par décision définitive du propriétaire**
+   (chantier 2, soldé sept outils sur sept, voir `CLAUDE.md` de la suite) :
+   `.modal`, `.badge`, `.tag`/`.tag-chip` et la page de connexion restent locaux à
+   OSM-BDC, vérifié à l'écran (sept outils lancés et parcourus en navigateur) —
+   vraies divergences de design par outil assumées, pas un reliquat en attente
+   d'outillage. Corrigé au passage : cette entrée le présentait à tort comme
+   temporairement bloqué faute de vérification visuelle disponible.
+2 bis. ~~**Chantier 1 (`osm-common`), vague 1/3 seulement**~~ — **soldé, 6 outils sur
+   6** (OSM-DASHBOARD, OSM-BDC, OSM-ITAM, OSM-INFRA, OSM-GRC, OSM-INCIDENT ; voir
+   `CLAUDE.md` de la suite) : corrigé au passage, cette entrée datait d'avant les
+   vagues 2 et 3. `common/audit.js` a désormais un vrai consommateur (OSM-GRC, seul
+   journal d'audit append-only de la suite) ; OSM-BDC garde son historique de
+   versions par article, concept différent, resté local par choix motivé.
 3. **Déploiement Docker : VALIDÉ le 21/07/2026** (chantier clos). `docker compose
    up -d --build` a été exécuté avec succès par le propriétaire sur WSL2 / Ubuntu :
    construction de l'image, montage lié, publication `3005:3000` et démarrage
@@ -2329,13 +2433,14 @@ motif. Une décision propre à OSM-BDC qui **s'écarte** d'une convention doit f
    filtrées comme avant (visibles) pour un élément déjà purgé à cette date — seules
    les purges **postérieures** à v8.18 sont protégées. Voir `AUDIT-STABILITE-1.0.md`
    (point 2.1) et l'historique §6 point 20.
-8. **Raccordement à la suite OSM (prochain chantier annoncé par le propriétaire)** :
-   commencer par les liens croisés (OSM-BDC dans l'objet `OUTILS` d'OSM-GRC, lien
-   retour vers le tableau de bord dans l'en-tête d'OSM-BDC, port 3005 reporté dans
-   les CONTEXTE-PROJET des autres outils). L'étape d'après — API de lecture à jeton
-   pour afficher des procédures liées depuis OSM-INCIDENT ou OSM-GRC — se décidera
-   à ce moment-là ; ne rien implémenter d'ici là.
-8. **Confort restant : liste soldée** (v8.12 — date de revue par article, dernier
+8. ~~**Raccordement à la suite OSM**~~ — **fait, chantier 6 soldé (4 outils sur 4** :
+   OSM-ITAM, OSM-INCIDENT, OSM-GRC, OSM-BDC ; voir `CLAUDE.md` de la suite**)** :
+   corrigé au passage, cette entrée l'annonçait encore comme un chantier futur. Widgets
+   OSM-DASHBOARD câblés via `GET /api/osm-summary` (v8.15, entrée §6 point 17). L'API
+   de lecture à jeton pour des procédures liées depuis OSM-INCIDENT/OSM-GRC, évoquée
+   ici comme étape suivante possible, n'a pas été redemandée depuis — reste non
+   engagée, pas un oubli.
+9. **Confort restant : liste soldée** (v8.12 — date de revue par article, dernier
    point restant). Historique de la liste, pour mémoire :
    **Faits depuis la rédaction de cette liste** : page des tags (v8.4, `browseTag()`
    via la recherche avancée) ; remplacement de `document.execCommand` pour le format
