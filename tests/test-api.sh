@@ -57,6 +57,27 @@ check "login mauvais mot de passe -> 401" 401 "$(code -X POST $B/login -H 'Conte
 check "login valide -> 200"               200 "$(code -c $JAR -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"ChangeMoi123!"}')"
 CSRF=$(curl -s -b $JAR $B/api/me | python3 -c "import sys,json;print(json.load(sys.stdin)['csrf'])")
 
+# --- CSP strict (script-src 'self' sans unsafe-inline) et scripts statiques --
+check "CSP /login.html sans unsafe-inline dans script-src" ok "$(curl -s -D - -o /dev/null $B/login.html | python3 -c "
+import sys
+csp = next((l.split(':',1)[1].strip() for l in sys.stdin if l.lower().startswith('content-security-policy:')), '')
+parts = {p.strip().split()[0]: p.strip() for p in csp.split(';') if p.strip()}
+ss = parts.get('script-src', '')
+print('ok' if (ss == \"script-src 'self'\" and 'unsafe-inline' not in ss) else ss)")"
+check "CSP / sans unsafe-inline dans script-src" ok "$(curl -s -D - -o /dev/null -b $JAR $B/ | python3 -c "
+import sys
+csp = next((l.split(':',1)[1].strip() for l in sys.stdin if l.lower().startswith('content-security-policy:')), '')
+parts = {p.strip().split()[0]: p.strip() for p in csp.split(';') if p.strip()}
+ss = parts.get('script-src', '')
+print('ok' if (ss == \"script-src 'self'\" and 'unsafe-inline' not in ss) else ss)")"
+check "scripts clients externalises servis -> 200" ok "$(
+  ok=ok
+  for f in /login.js /graph.js /editor.js /app.js; do
+    [ "$(code "$B$f")" = "200" ] || ok="ko:$f"
+  done
+  echo "$ok"
+)"
+
 # --- CSRF --------------------------------------------------------------------
 check "ecriture sans jeton CSRF -> 403"   403 "$(code -b $JAR -X POST $B/api/articles -H 'Content-Type: application/json' -d '{"titre":"x"}')"
 A() { curl -s -b $JAR -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" "$@"; }

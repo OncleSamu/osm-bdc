@@ -182,7 +182,14 @@ function placerCurseurDebut(win, el) {
   });
 
   // --- chargement de l'application dans jsdom -------------------------------
-  const html = fs.readFileSync('public/index.html', 'utf8');
+  // Les scripts sont externalises dans public/ (CSP strict sans unsafe-inline) :
+  // jsdom ne chargeant pas les ressources externes sans resources:'usable', on
+  // resout localement les <script src="/..."> depuis public/ pour executer les
+  // memes fichiers que ceux servis par Express.
+  const html = fs.readFileSync('public/index.html', 'utf8').replace(
+    /<script\s+src="\/([^"]+)"><\/script>/g,
+    (_, fichier) => '<script>\n' + fs.readFileSync(path.join('public', fichier), 'utf8') + '\n</script>'
+  );
   const erreurs = [];
   // fetch doit etre en place AVANT l'execution des scripts de la page :
   // l'initialisation de l'application demarre des l'analyse du document.

@@ -1,0 +1,2425 @@
+// OSM-BDC - Application cliente principale (navigation, vues, recherche, administration)
+'use strict';
+
+// --- Etat client ------------------------------------------------------------
+let ME = null;
+let ARTICLES = [];
+let DOCUMENTS = [];
+let CATEGORIES = [];
+let INSTANCE_SETTINGS = { title: '', commentsEnabled: false };
+// Favoris personnels de l'utilisateur courant (brief 3e) : cache client d'un
+// tableau {type, id}, rafraichi apres chaque bascule pour que le bouton de la
+// fiche ouverte reflete toujours l'etat reel.
+let MY_FAVORIS = [];
+let GROUPS = [];
+let USERS = [];
+let currentFilter = { catId: undefined, pinned: false, status: '', type: '', search: '' };
+// catId : undefined = tout ; null = sans categorie ; nombre = categorie (+ descendantes)
+let currentArticleId = null;
+let currentDocId = null;
+let editingArticleId = null;
+let editingArticleUpdatedAt = null;
+let editingDocId = null;
+let editingCatId = null;
+let editingGroupId = null;
+
+// --- Utilitaires ------------------------------------------------------------
+function esc(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function foldAccentsClient(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function notify(message, kind) {
+  const stack = document.getElementById('toast-stack');
+  if (!stack) return;
+  const el = document.createElement('div');
+  el.className = 'toast ' + (kind || 'ok');
+  el.textContent = String(message || '');
+  stack.appendChild(el);
+  setTimeout(() => { if (el.parentNode) el.remove(); }, 3500);
+}
+
+function fmtDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtDateOnly(isoDate) {
+  if (!isoDate) return '';
+  return new Date(isoDate + 'T00:00:00').toLocaleDateString('fr-FR');
+}
+
+// Pastille de date de revue (indicateur de contenu perime), sur le modele des
+// pastilles d'echeance d'OSM-INCIDENT : rappel explicite pose par l'auteur, distinct
+// de la detection automatique par inactivite du rapport d'entretien (aRevoir).
+function revueBadge(dateRevue) {
+  if (!dateRevue) return '';
+  const jours = Math.ceil((new Date(dateRevue + 'T00:00:00').getTime() - Date.now()) / 86400000);
+  const quand = fmtDateOnly(dateRevue);
+  if (jours < 0) return '<span class="badge revue-depassee" title="Revue prévue le ' + esc(quand) + '">À revoir</span>';
+  if (jours <= 30) return '<span class="badge revue-proche" title="Revue prévue le ' + esc(quand) + '">À revoir bientôt</span>';
+  return '<span class="badge revue-planifiee">Revue prévue le ' + esc(quand) + '</span>';
+}
+
+function fmtSize(size) {
+  if (size > 1024 * 1024) return (size / (1024 * 1024)).toFixed(1) + ' Mo';
+  return Math.max(1, Math.round(size / 1024)) + ' Ko';
+}
+
+// Estimation grossiere, cote client, a partir du texte du contenu rendu (200 mots/min).
+function readingTime(html) {
+  const texte = String(html || '').replace(/<[^>]*>/g, ' ');
+  const mots = texte.split(/\s+/).filter(Boolean).length;
+  if (!mots) return '';
+  return Math.max(1, Math.round(mots / 200)) + ' min de lecture';
+}
+
+async function api(url, options) {
+  options = options || {};
+  options.headers = Object.assign({ 'Content-Type': 'application/json' }, options.headers || {});
+  if (ME && ME.csrf) options.headers['X-CSRF-Token'] = ME.csrf;
+  const res = await fetch(url, options);
+  if (res.status === 401) { location.href = '/login.html'; throw new Error('Session expirée'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.error || 'Erreur serveur');
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+function canWrite() { return ME && (ME.role === 'admin' || ME.role === 'redacteur'); }
+function isAdmin() { return ME && ME.role === 'admin'; }
+
+const STATUS_LABELS = { brouillon: 'Brouillon', publie: 'Publié', archive: 'Archivé' };
+const ROLE_LABELS = { admin: 'Administrateur', redacteur: 'Rédacteur', lecture: 'Lecture' };
+const FORMAT_LABELS = { html: 'Éditeur riche', markdown: 'Markdown' };
+const ACTION_LABELS = {
+  creation: 'Création d\u2019article', modification: 'Modification d\u2019article',
+  suppression: 'Suppression d\u2019article', import_markdown: 'Import Markdown',
+  piece_jointe: 'Pièce jointe', retrait_piece_jointe: 'Retrait de pièce jointe',
+  doc_ajout: 'Ajout de document', doc_modification: 'Modification de document',
+  doc_suppression: 'Suppression de document',
+  categorie_creation: 'Création de catégorie', categorie_modification: 'Modification de catégorie',
+  categorie_suppression: 'Suppression de catégorie',
+  groupe_creation: 'Création de groupe', groupe_modification: 'Modification de groupe',
+  groupe_suppression: 'Suppression de groupe',
+  mise_corbeille: 'Mise à la corbeille', restauration: 'Restauration depuis la corbeille',
+  purge: 'Purge définitive', doc_mise_corbeille: 'Document mis à la corbeille',
+  doc_restauration: 'Document restauré', doc_purge: 'Document purgé',
+  purge_auto: 'Purge automatique de la corbeille',
+  restauration_version: 'Restauration d\u2019une version',
+  sauvegarde: 'Sauvegarde', restauration_sauvegarde: 'Restauration d\u2019une sauvegarde',
+  reglages: 'Modification des réglages',
+  modele_creation: 'Création d\u2019un modèle', modele_modification: 'Modification d\u2019un modèle',
+  modele_suppression: 'Suppression d\u2019un modèle',
+  import: 'Import complet',
+  compte_creation: 'Création de compte', compte_modification: 'Modification de compte',
+  compte_suppression: 'Suppression de compte',
+  commentaire_ajout: 'Commentaire ajouté', commentaire_suppression: 'Commentaire supprimé',
+  categories: 'Catégories' // anciennes entrees v1
+};
+
+// --- Arborescence de categories ----------------------------------------------
+function childrenOf(parentId) {
+  return CATEGORIES.filter(c => (c.parentId || null) === (parentId || null))
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+}
+
+function catById(id) { return CATEGORIES.find(c => c.id === id); }
+
+function catPath(id) {
+  const parts = [];
+  let c = catById(id);
+  let guard = 0;
+  while (c && guard++ < 50) { parts.unshift(c.name); c = catById(c.parentId); }
+  return parts.join(' > ');
+}
+
+function descendantIds(id) {
+  const ids = [id];
+  const walk = (pid) => childrenOf(pid).forEach(c => { ids.push(c.id); walk(c.id); });
+  walk(id);
+  return ids;
+}
+
+function flatTree(excludeId) {
+  const out = [];
+  const walk = (parentId, depth) => {
+    childrenOf(parentId).forEach(c => {
+      if (excludeId && descendantIds(excludeId).includes(c.id)) return;
+      out.push({ cat: c, depth });
+      walk(c.id, depth + 1);
+    });
+  };
+  walk(null, 0);
+  return out;
+}
+
+function categorySelectOptions(selectedId, withNone, excludeId) {
+  let html = withNone ? '<option value="">(Sans catégorie)</option>' : '';
+  flatTree(excludeId).forEach(({ cat, depth }) => {
+    html += '<option value="' + cat.id + '"' + (cat.id === selectedId ? ' selected' : '') + '>' +
+      esc('\u00a0\u00a0'.repeat(depth) + cat.name) + '</option>';
+  });
+  return html;
+}
+
+// --- Glisser-depose d'un article vers une categorie de la barre laterale -----
+// Meme principe que le glisser-depose entre blocs de l'editeur (dragSourceId,
+// public/index.html) : source dans renderList(), cible dans renderSidebar().
+let dragArticleId = null;
+async function moveArticleToCategory(articleId, newCategoryId) {
+  const a = ARTICLES.find(x => x.id === articleId);
+  if (!a || a.categoryId === newCategoryId) return;
+  try {
+    await api('/api/articles/' + articleId, { method: 'PUT', body: JSON.stringify({
+      categoryId: newCategoryId
+    }) });
+    await loadAll();
+    notify('Article déplacé.');
+  } catch (e) { alert(e.message); }
+}
+
+function refreshTagsDatalist() {
+  const dl = document.getElementById('tags-suggestions');
+  if (!dl) return;
+  const set = new Set();
+  ARTICLES.forEach(a => (a.tags || []).forEach(t => set.add(t)));
+  DOCUMENTS.forEach(d => (d.tags || []).forEach(t => set.add(t)));
+  dl.innerHTML = [...set].sort((a, b) => a.localeCompare(b, 'fr'))
+    .map(t => '<option value="' + esc(t) + '"></option>').join('');
+}
+
+// --- Chargement -------------------------------------------------------------
+async function loadAll() {
+  [ARTICLES, DOCUMENTS, CATEGORIES] = await Promise.all([
+    api('/api/articles'), api('/api/documents'), api('/api/categories')
+  ]);
+  await loadMyFavoris();
+  refreshTagsDatalist();
+  renderSidebar();
+  renderList();
+  if (document.getElementById('tab-sommaire').style.display !== 'none') {
+    loadSummary().catch(() => { /* le sommaire se rechargera a l'ouverture de l'onglet */ });
+  }
+  if (currentArticleId) {
+    const article = ARTICLES.find(a => a.id === currentArticleId);
+    if (article) renderView(article); else closeView();
+  }
+}
+
+// --- Barre laterale ---------------------------------------------------------
+function countFor(catId) {
+  const ids = descendantIds(catId);
+  return ARTICLES.filter(a => ids.includes(a.categoryId)).length +
+    DOCUMENTS.filter(d => ids.includes(d.categoryId)).length;
+}
+
+function renderSidebar() {
+  const noneCount = ARTICLES.filter(a => !a.categoryId).length + DOCUMENTS.filter(d => !d.categoryId).length;
+  const pinnedCount = ARTICLES.filter(a => a.epingle).length;
+  let html = '';
+  html += catItem('__all__', false, 'Tout le contenu', ARTICLES.length + DOCUMENTS.length, 0, false, null, false);
+  html += catItem('__all__', true, 'Articles épinglés', pinnedCount, 0, false, null, false);
+  flatTree().forEach(({ cat, depth }) => {
+    if (isHidden(cat)) return;
+    const enfants = childrenOf(cat.id).length > 0;
+    html += catItem(String(cat.id), false, cat.name, countFor(cat.id), depth, cat.restricted, cat.id, enfants);
+  });
+  if (noneCount) html += catItem('__none__', false, 'Sans catégorie', noneCount, 0, false, null, false);
+  document.getElementById('cat-list').innerHTML = html;
+  document.querySelectorAll('.branch-toggle').forEach(b => {
+    b.addEventListener('click', (e) => { e.stopPropagation(); toggleBranch(parseInt(b.dataset.branch, 10)); });
+  });
+  document.querySelectorAll('.cat-item').forEach(el => {
+    el.addEventListener('click', () => selectCategory(el.dataset.cat, el.dataset.pinned === '1'));
+    // Cible du glisser-depose d'un article (voir moveArticleToCategory) : toute
+    // categorie reelle, "Sans categorie" comprise ("__all__" et "Articles epingles"
+    // ne sont pas des categories, exclues).
+    if (el.dataset.cat === '__all__' || el.dataset.pinned === '1') return;
+    el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('drag-over'); });
+    el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
+    el.addEventListener('drop', (e) => {
+      e.preventDefault();
+      el.classList.remove('drag-over');
+      if (dragArticleId == null) return;
+      const key = el.dataset.cat;
+      moveArticleToCategory(dragArticleId, key === '__none__' ? null : parseInt(key, 10));
+    });
+  });
+  document.getElementById('cat-actions').innerHTML = canWrite()
+    ? '<button class="btn secondary small" id="btn-edit-cats">Gérer les catégories</button>' : '';
+  const btn = document.getElementById('btn-edit-cats');
+  if (btn) btn.addEventListener('click', openCatsModal);
+}
+
+// Branches repliables : on memorise les categories fermees
+const collapsed = new Set();
+
+function toggleBranch(id) {
+  if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id);
+  renderSidebar();
+}
+
+function isHidden(cat) {
+  let c = catById(cat.parentId);
+  let garde = 0;
+  while (c && garde++ < 50) {
+    if (collapsed.has(c.id)) return true;
+    c = catById(c.parentId);
+  }
+  return false;
+}
+
+// Selection d'une categorie (ou d'un des deux filtres speciaux __all__/__none__,
+// ou des articles epingles) : point d'entree commun a la barre laterale, au fil
+// d'Ariane et aux vignettes de sous-categories, pour que les trois affichent
+// toujours le meme etat plutot que de risquer de diverger.
+function selectCategory(key, pinned) {
+  if (!leaveEditIfNeeded()) return;
+  closeView();
+  currentFilter.catId = key === '__all__' ? undefined : (key === '__none__' ? null : parseInt(key, 10));
+  currentFilter.pinned = !!pinned;
+  renderSidebar();
+  renderList();
+}
+
+// Chevron de depliage (dessine, pas un caractere +/- : conventions §2.1, tolere
+// car SVG inline au tracé currentColor). Pointe a droite replie, tourne de 90°
+// deplie - meme logique visuelle que l'arborescence de dossiers de Notion/Obsidian.
+function chevronSvg() {
+  return '<svg class="tree-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">' +
+    '<path d="M3 2l4 3-4 3" fill="none" stroke="currentColor" stroke-width="1.6" ' +
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>';
+}
+
+function catItem(key, pinned, label, count, depth, restricted, catId, hasChildren) {
+  const active = (pinned === currentFilter.pinned) && (
+    (key === '__all__' && currentFilter.catId === undefined) ||
+    (key === '__none__' && currentFilter.catId === null) ||
+    (String(currentFilter.catId) === key));
+  const open = catId && !collapsed.has(catId);
+  const chevron = hasChildren
+    ? '<button class="branch-toggle' + (open ? ' is-open' : '') + '" data-branch="' + catId +
+      '" title="' + (open ? 'Replier' : 'Déplier') + '">' + chevronSvg() + '</button>'
+    : (catId ? '<span class="branch-spacer"></span>' : '');
+  return '<div class="cat-item' + (active ? ' active' : '') + '" data-cat="' + key +
+    '" data-pinned="' + (pinned ? '1' : '') + '" style="padding-left:' + (8 + depth * 18) + 'px">' +
+    chevron + '<span class="cat-label">' + esc(label) +
+    (restricted ? ' <span class="lock-mark" title="Accès restreint">[R]</span>' : '') +
+    '</span><span class="count">' + count + '</span></div>';
+}
+
+// --- Fil d'Ariane et vignettes de sous-categories (zone de contenu) ----------
+// Meme esprit que la barre laterale mais dans la zone principale : hierarchie
+// lisible sans devoir revenir dans la colonne de gauche a chaque niveau.
+function catChainClient(id) {
+  const chain = [];
+  let c = catById(id);
+  let guard = 0;
+  while (c && guard++ < 50) { chain.unshift(c); c = catById(c.parentId); }
+  return chain;
+}
+
+function breadcrumbHtml() {
+  if (currentFilter.pinned) return '<span class="crumb-current">Articles épinglés</span>';
+  if (currentFilter.catId === null) return '<span class="crumb-current">Sans catégorie</span>';
+  if (currentFilter.catId === undefined) return '<span class="crumb-current">Tout le contenu</span>';
+  const chain = catChainClient(currentFilter.catId);
+  let html = '<button class="crumb-link" data-crumb="__all__">Tout le contenu</button>';
+  chain.forEach((c, i) => {
+    const isLast = i === chain.length - 1;
+    html += '<span class="crumb-sep">/</span>';
+    html += isLast
+      ? '<span class="crumb-current">' + esc(c.name) +
+        (c.restricted ? ' <span class="lock-mark" title="Accès restreint">[R]</span>' : '') + '</span>'
+      : '<button class="crumb-link" data-crumb="' + c.id + '">' + esc(c.name) + '</button>';
+  });
+  return html;
+}
+
+// Sous-categories directes de la categorie affichee, presentees comme des
+// vignettes cliquables (equivalent des sous-pages listees par Notion) : une
+// deuxieme facon de descendre dans l'arborescence sans repasser par la colonne
+// de gauche. Absent si aucun filtre de categorie reel n'est actif.
+function subCatTilesHtml() {
+  if (currentFilter.pinned || typeof currentFilter.catId !== 'number') return '';
+  const kids = childrenOf(currentFilter.catId);
+  if (!kids.length) return '';
+  return '<div class="subcat-tiles">' + kids.map(c => {
+    return '<button class="subcat-tile" data-subcat="' + c.id + '">' +
+      '<span class="subcat-name">' + esc(c.name) +
+      (c.restricted ? ' <span class="lock-mark" title="Accès restreint">[R]</span>' : '') + '</span>' +
+      '<span class="subcat-count">' + countFor(c.id) + '</span></button>';
+  }).join('') + '</div>';
+}
+
+// --- Liste articles + documents ------------------------------------------------
+function inCurrentCat(categoryId) {
+  if (currentFilter.catId === undefined) return true;
+  if (currentFilter.catId === null) return !categoryId;
+  return descendantIds(currentFilter.catId).includes(categoryId);
+}
+
+function matchSearch(haystack) {
+  const q = currentFilter.search.toLowerCase();
+  return !q || haystack.toLowerCase().includes(q);
+}
+
+function filteredArticles() {
+  return ARTICLES.filter(a =>
+    (!currentFilter.pinned || a.epingle) &&
+    inCurrentCat(a.categoryId) &&
+    (!currentFilter.status || a.statut === currentFilter.status) &&
+    matchSearch(a.titre + ' ' + a.resume + ' ' + (a.tags || []).join(' ') + ' ' + a.ref)
+  ).sort((a, b) => (b.epingle - a.epingle) || (b.updatedAt > a.updatedAt ? 1 : -1));
+}
+
+function filteredDocuments() {
+  if (currentFilter.pinned) return [];
+  return DOCUMENTS.filter(d =>
+    inCurrentCat(d.categoryId) &&
+    matchSearch(d.name + ' ' + (d.description || '') + ' ' + (d.tags || []).join(' ') + ' ' + d.ref)
+  ).sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
+}
+
+function renderList() {
+  const showArticles = currentFilter.type !== 'documents';
+  const showDocs = currentFilter.type !== 'articles';
+  const articles = showArticles ? filteredArticles() : [];
+  const docs = showDocs ? filteredDocuments() : [];
+  document.getElementById('list-crumbs').innerHTML =
+    breadcrumbHtml() + '<span class="crumb-count">' + (articles.length + docs.length) + '</span>';
+  document.querySelectorAll('#list-crumbs [data-crumb]').forEach(btn => {
+    btn.addEventListener('click', () => selectCategory(btn.dataset.crumb));
+  });
+  document.getElementById('write-actions').style.display = canWrite() ? '' : 'none';
+  // Export de branche : uniquement quand un vrai filtre de categorie est actif
+  // (pas "Tout le contenu", "Sans categorie" ni "Articles epingles").
+  document.getElementById('btn-export-branch').style.display =
+    (!currentFilter.pinned && typeof currentFilter.catId === 'number') ? '' : 'none';
+
+  let html = subCatTilesHtml();
+  if (showArticles) {
+    html += '<h2 style="margin:4px 0 8px 0">Articles (' + articles.length + ')</h2>';
+    html += articles.length ? articles.map(articleRow).join('')
+      : '<div class="muted" style="margin-bottom:10px">Aucun article ici.</div>';
+  }
+  if (showDocs) {
+    html += '<h2 style="margin:14px 0 8px 0">Documents (' + docs.length + ')</h2>';
+    html += docs.length ? docs.map(docRow).join('')
+      : '<div class="muted">Aucun document ici.</div>';
+  }
+  document.getElementById('content-list').innerHTML = html;
+  document.querySelectorAll('.subcat-tile').forEach(el => {
+    el.addEventListener('click', () => selectCategory(el.dataset.subcat));
+  });
+  document.querySelectorAll('.article-row[data-art]').forEach(el => {
+    el.addEventListener('click', () => openArticle(parseInt(el.dataset.art, 10)));
+    el.addEventListener('dragstart', (e) => {
+      dragArticleId = parseInt(el.dataset.art, 10);
+      if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+    });
+    el.addEventListener('dragend', () => { dragArticleId = null; });
+  });
+  document.querySelectorAll('[data-doc-open]').forEach(btn => {
+    btn.addEventListener('click', (e) => { e.stopPropagation(); openDocument(parseInt(btn.dataset.docOpen, 10)); });
+  });
+  document.querySelectorAll('[data-doc-row]').forEach(row => {
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('button, a')) return;
+      openDocument(parseInt(row.dataset.docRow, 10));
+    });
+  });
+  document.querySelectorAll('[data-doc-edit]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      startDocEdit(DOCUMENTS.find(d => d.id === parseInt(btn.dataset.docEdit, 10)));
+    });
+  });
+  document.querySelectorAll('[data-doc-del]').forEach(btn => {
+    btn.addEventListener('click', (e) => { e.stopPropagation(); deleteDoc(parseInt(btn.dataset.docDel, 10)); });
+  });
+}
+
+function articleRow(a) {
+  // Glisser-deposer vers une categorie de la barre laterale : reserve a l'ecriture,
+  // comme le reste des actions de modification (voir renderList/renderSidebar).
+  return '<div class="article-row' + (a.epingle ? ' pinned' : '') + '" data-art="' + a.id + '"' +
+    (canWrite() ? ' draggable="true"' : '') + '>' +
+    '<div class="title">' + esc(a.titre) +
+      '<span class="badge ' + esc(a.statut) + '">' + esc(STATUS_LABELS[a.statut] || a.statut) + '</span>' +
+      (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') +
+      revueBadge(a.dateRevue) + '</div>' +
+    '<div class="meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') +
+      ' - modifié le ' + fmtDate(a.updatedAt) + ' par ' + esc(a.updatedBy) + '</div>' +
+    ((a.tags || []).length ? '<div>' + a.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
+  '</div>';
+}
+
+function docRow(d) {
+  const consultable = d.vue && d.vue !== 'telechargement';
+  let actions = '<button class="btn primary small" data-doc-open="' + d.id + '">' +
+    (consultable ? 'Consulter' : 'Ouvrir la fiche') + '</button>' +
+    ' <a class="btn secondary small" style="text-decoration:none" href="/api/documents/' + d.id +
+    '/file?download=1">Télécharger</a>';
+  if (canWrite()) actions += ' <button class="btn secondary small" data-doc-edit="' + d.id + '">Modifier</button>';
+  if (isAdmin()) actions += ' <button class="btn danger small" data-doc-del="' + d.id + '">Supprimer</button>';
+  return '<div class="doc-row" data-doc-row="' + d.id + '">' +
+    '<div style="flex:1;min-width:200px"><div class="title">' + esc(d.name) +
+      (consultable ? '<span class="badge format">' + esc(d.vue.toUpperCase()) + '</span>' : '') + '</div>' +
+    '<div class="meta">' + esc(d.ref) + ' - ' + fmtSize(d.size) +
+      (d.categoryId ? ' - ' + esc(catPath(d.categoryId)) : '') +
+      ' - déposé par ' + esc(d.by) + ' le ' + fmtDate(d.at) + '</div>' +
+    (d.description ? '<div class="meta">' + esc(d.description) + '</div>' : '') +
+    ((d.tags || []).length ? '<div>' + d.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
+    '</div><div style="white-space:nowrap">' + actions + '</div></div>';
+}
+
+// --- Lecture d'un article ----------------------------------------------------
+// Fil d'Ariane cliquable : Tout le contenu > Categorie > Sous-categorie
+function breadcrumb(catId) {
+  const parts = ['<a href="#" data-bcat="">Tout le contenu</a>'];
+  const chaine = [];
+  let c = catById(catId);
+  let garde = 0;
+  while (c && garde++ < 50) { chaine.unshift(c); c = catById(c.parentId); }
+  chaine.forEach(cat => parts.push('<a href="#" data-bcat="' + cat.id + '">' + esc(cat.name) + '</a>'));
+  if (!chaine.length) parts.push('<span class="muted">Sans catégorie</span>');
+  return parts.join(' <span class="sep">&gt;</span> ');
+}
+
+// Liens entrants : quels articles citent celui-ci
+function backlinksHtml(article) {
+  if (!article.backlinks || !article.backlinks.length) return '';
+  return '<div class="backlinks"><h2>Cité par ' + article.backlinks.length + ' article(s)</h2>' +
+    article.backlinks.map(b => '<div class="sum-item"><a href="#" data-goart="' + b.id + '">' +
+      esc(b.titre) + '</a> <span class="muted">(' + esc(b.ref) + ')</span></div>').join('') + '</div>';
+}
+
+async function openArticle(id) {
+  const local = ARTICLES.find(a => a.id === id);
+  if (!local) return;
+  currentArticleId = id;
+  currentDocId = null;
+  showPage();
+  renderView(local);
+  if (location.hash.toUpperCase() !== '#' + local.ref) history.replaceState(null, '', '#' + local.ref);
+  // la fiche complete apporte les liens entrants
+  try {
+    const complet = await api('/api/articles/' + id);
+    if (currentArticleId === id) renderView(complet);
+  } catch (e) { /* la vue locale reste affichee */ }
+}
+
+function closeView() {
+  currentArticleId = null;
+  currentDocId = null;
+  formInitial = null;
+  if (/^#(ART|DOC)-/i.test(location.hash)) history.replaceState(null, '', location.pathname);
+  showList();
+  if (currentFilter.search && currentFilter.search.trim().length >= 2) {
+    document.getElementById('search-results').style.display = '';
+    document.getElementById('content-list').style.display = 'none';
+  }
+}
+
+function renderView(article) {
+  const view = document.getElementById('article-view');
+  view.style.display = '';
+  // Favori (brief 3e) : personnel, disponible a tout compte authentifie, y
+  // compris en lecture seule - a la difference d'"epingle" (editorial, reserve
+  // a la redaction, pose depuis le formulaire d'edition).
+  let actions = favoriButtonHtml('article', article.id) +
+    ' <button class="btn secondary small" id="btn-close-view">Retour à la liste</button>';
+  actions = '<button class="btn secondary small" id="btn-print">Exporter en PDF</button> ' +
+    '<button class="btn secondary small" id="btn-export-md">Exporter en Markdown</button> ' +
+    '<button class="btn secondary small" id="btn-revisions">Versions</button> ' + actions;
+  if (canWrite()) {
+    actions = '<button class="btn primary small" id="btn-edit-article">Modifier</button> ' +
+      '<button class="btn secondary small" id="btn-attach">Ajouter une pièce jointe</button> ' +
+      '<button class="btn secondary small" id="btn-as-template">Enregistrer comme modèle</button> ' + actions;
+  }
+  if (isAdmin()) actions += ' <button class="btn danger small" id="btn-delete-article">Supprimer</button>';
+  // Commentaires (activables, brief 3d) : desactives par defaut, bascule
+  // globale dans l'onglet Administration. Tout compte authentifie peut
+  // ecrire ici, y compris en lecture seule - canWrite() n'entre pour rien
+  // dans cette section, contrairement au reste de la page.
+  const comments = INSTANCE_SETTINGS.commentsEnabled
+    ? '<div class="comments-section" id="comments-section">' +
+        '<h2>Commentaires</h2>' +
+        '<div id="comments-list" class="muted">Chargement…</div>' +
+        '<div class="comment-form">' +
+          '<textarea id="comment-text" class="comment-input" maxlength="' + 2000 +
+            '" placeholder="Ajouter un commentaire…"></textarea>' +
+          '<button class="btn primary small" id="btn-comment-send">Publier</button>' +
+        '</div>' +
+      '</div>'
+    : '';
+  let attachments = '';
+  if ((article.attachments || []).length) {
+    attachments = '<h2 style="margin-top:18px">Pièces jointes</h2>' + article.attachments.map(att =>
+      '<div style="margin-bottom:6px"><a href="/api/attachments/' + encodeURIComponent(att.file) + '">' +
+      esc(att.name) + '</a> <span class="muted">(' + fmtSize(att.size) + ', ' + esc(att.by) + ', ' + fmtDate(att.at) + ')</span>' +
+      (canWrite() ? ' <button class="btn danger small" data-att="' + esc(att.file) + '">Retirer</button>' : '') +
+      '</div>').join('');
+  }
+  view.innerHTML =
+    '<div class="article-view">' +
+      '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">' +
+        '<h1 style="flex:1">' + esc(article.titre) +
+          '<span class="badge ' + esc(article.statut) + '">' + esc(STATUS_LABELS[article.statut] || article.statut) + '</span>' +
+          (article.format === 'markdown' ? '<span class="badge format">MD</span>' : '') +
+          revueBadge(article.dateRevue) + '</h1>' +
+        '<div>' + actions + '</div>' +
+      '</div>' +
+      '<div class="breadcrumb">' + breadcrumb(article.categoryId) + '</div>' +
+      '<div class="muted" style="margin-bottom:10px">' + esc(article.ref) +
+        ' - créé le ' + fmtDate(article.createdAt) + ' par ' + esc(article.createdBy) +
+        ' - modifié le ' + fmtDate(article.updatedAt) + ' par ' + esc(article.updatedBy) +
+        (readingTime(article.contenuHtml) ? ' - ' + readingTime(article.contenuHtml) : '') +
+        ' - <a href="#' + esc(article.ref) + '" class="permalink">lien direct</a></div>' +
+      ((article.tags || []).length
+        ? '<div style="margin-bottom:10px">' + article.tags.map(t =>
+            '<span class="tag-chip tag-chip-link" data-tag="' + esc(t) + '">' + esc(t) + '</span>').join('') + '</div>' : '') +
+      '<div class="article-layout">' +
+        '<div id="article-toc"></div>' +
+        '<div class="article-content" id="article-body">' +
+          (article.contenuHtml || '<span class="muted">Article vide.</span>') + '</div>' +
+      '</div>' +
+      (canWrite() ? '<div class="edit-bottom">' +
+        '<button class="btn secondary small" id="btn-edit-bottom">Modifier cet article</button></div>' : '') +
+      backlinksHtml(article) +
+      attachments +
+      comments +
+    '</div>';
+
+  // enrichissement du contenu rendu : liens internes resolus + sommaire de l'article
+  const body = document.getElementById('article-body');
+  decorateContent(body);
+  document.getElementById('article-toc').innerHTML = buildToc(body);
+  document.querySelectorAll('#article-toc a[data-toc]').forEach(a => {
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      const cible = document.getElementById('sec-' + a.dataset.toc);
+      if (cible) cible.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+  watchTocScroll(body);
+  view.querySelectorAll('.breadcrumb a[data-bcat]').forEach(a => {
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      currentFilter.catId = a.dataset.bcat ? parseInt(a.dataset.bcat, 10) : undefined;
+      currentFilter.pinned = false;
+      renderSidebar();
+      renderList();
+    });
+  });
+  view.querySelectorAll('[data-goart]').forEach(a => {
+    a.addEventListener('click', (e) => { e.preventDefault(); openArticle(parseInt(a.dataset.goart, 10)); });
+  });
+  view.querySelectorAll('[data-tag]').forEach(chip => {
+    chip.addEventListener('click', () => browseTag(chip.dataset.tag).catch(e => alert(e.message)));
+  });
+  // les liens internes du corps ouvrent l'article sans recharger la page
+  body.querySelectorAll('a.internal-link:not(.broken)').forEach(a => {
+    a.addEventListener('click', (e) => {
+      const ref = a.getAttribute('href').slice(1).toUpperCase();
+      const cible = ARTICLES.find(x => x.ref === ref);
+      if (cible) { e.preventDefault(); openArticle(cible.id); }
+    });
+  });
+  document.getElementById('btn-close-view').addEventListener('click', closeView);
+  const editBtn = document.getElementById('btn-edit-article');
+  if (editBtn) editBtn.addEventListener('click', () => startArticleEdit(article));
+  const editBas = document.getElementById('btn-edit-bottom');
+  if (editBas) editBas.addEventListener('click', () => startArticleEdit(article));
+  const delBtn = document.getElementById('btn-delete-article');
+  if (delBtn) delBtn.addEventListener('click', () => deleteArticle(article));
+  const attachBtn = document.getElementById('btn-attach');
+  if (attachBtn) attachBtn.addEventListener('click', () => uploadAttachment(article));
+  const tplBtn = document.getElementById('btn-as-template');
+  if (tplBtn) tplBtn.addEventListener('click', () => saveAsTemplate(article));
+  document.getElementById('btn-revisions').addEventListener('click', () => openRevisions(article));
+  document.getElementById('btn-print').addEventListener('click', () => {
+    // page imprimable produite par le serveur : l'utilisateur choisit
+    // "Enregistrer au format PDF" dans la boite d'impression du navigateur
+    window.open('/api/articles/' + article.id + '/print', '_blank', 'noopener');
+  });
+  document.getElementById('btn-export-md').addEventListener('click', () => exportArticleMarkdown(article));
+  view.querySelectorAll('button[data-att]').forEach(btn => {
+    btn.addEventListener('click', () => deleteAttachment(article, btn.dataset.att));
+  });
+  if (INSTANCE_SETTINGS.commentsEnabled) wireComments(article.id);
+  wireFavoriButton();
+  recordRecent('article', article.id);
+}
+
+// --- Commentaires (activables, brief 3d) ---------------------------------------
+function commentRowHtml(c) {
+  const peutSupprimer = ME && (ME.username === c.username || ME.role === 'admin');
+  return '<div class="comment-row" data-comment="' + c.id + '">' +
+    '<div class="comment-meta"><strong>' + esc(c.by) + '</strong> — ' + fmtDate(c.at) +
+      (peutSupprimer
+        ? ' <button type="button" class="comment-del" data-comment-del="' + c.id + '" title="Retirer ce commentaire">×</button>'
+        : '') +
+    '</div>' +
+    '<div class="comment-text">' + esc(c.texte).replace(/\n/g, '<br>') + '</div>' +
+  '</div>';
+}
+
+async function loadComments(articleId) {
+  const box = document.getElementById('comments-list');
+  if (!box) return;
+  try {
+    const liste = await api('/api/articles/' + articleId + '/comments');
+    box.innerHTML = liste.length
+      ? liste.map(commentRowHtml).join('')
+      : '<div class="muted">Aucun commentaire pour le moment.</div>';
+    box.querySelectorAll('[data-comment-del]').forEach(btn => {
+      btn.addEventListener('click', () => deleteComment(articleId, parseInt(btn.dataset.commentDel, 10)));
+    });
+  } catch (e) { box.innerHTML = '<div class="muted">Commentaires indisponibles.</div>'; }
+}
+
+async function deleteComment(articleId, commentId) {
+  if (!confirm('Retirer ce commentaire ? Action irréversible.')) return;
+  try {
+    await api('/api/articles/' + articleId + '/comments/' + commentId, { method: 'DELETE' });
+    await loadComments(articleId);
+  } catch (e) { alert(e.message); }
+}
+
+function wireComments(articleId) {
+  loadComments(articleId);
+  const zone = document.getElementById('comment-text');
+  document.getElementById('btn-comment-send').addEventListener('click', async () => {
+    const texte = zone.value.trim();
+    if (!texte) return;
+    try {
+      await api('/api/articles/' + articleId + '/comments', { method: 'POST', body: JSON.stringify({ texte }) });
+      zone.value = '';
+      await loadComments(articleId);
+    } catch (e) { alert(e.message); }
+  });
+}
+
+async function deleteArticle(article) {
+  if (!confirm('Mettre « ' + article.titre + ' » à la corbeille ? Il sera restaurable depuis l\u2019onglet Corbeille.')) return;
+  try {
+    await api('/api/articles/' + article.id, { method: 'DELETE' });
+    closeView();
+    await loadAll();
+  } catch (e) { alert(e.message); }
+}
+
+function readFileAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error('Lecture du fichier impossible'));
+    r.readAsDataURL(file);
+  });
+}
+
+function uploadAttachment(article) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) { alert('Fichier trop volumineux (5 Mo maximum)'); return; }
+    try {
+      const data = await readFileAsDataURL(file);
+      await api('/api/articles/' + article.id + '/attachments', {
+        method: 'POST', body: JSON.stringify({ name: file.name, dataBase64: data })
+      });
+      await loadAll();
+    } catch (e) { alert(e.message); }
+  });
+  input.click();
+}
+
+async function deleteAttachment(article, file) {
+  if (!confirm('Retirer cette pièce jointe ?')) return;
+  try {
+    await api('/api/articles/' + article.id + '/attachments/' + encodeURIComponent(file), { method: 'DELETE' });
+    await loadAll();
+  } catch (e) { alert(e.message); }
+}
+
+// --- Edition d'un article -----------------------------------------------------
+function syncFormatEditors() {
+  const md = document.getElementById('f-format').value === 'markdown';
+  document.getElementById('editor-html').style.display = md ? 'none' : '';
+  document.getElementById('editor-md').style.display = md ? '' : 'none';
+  if (md) schedulePreview();
+}
+// Bascule entre editeur riche et Markdown : le contenu deja saisi dans l'autre
+// format n'est pas converti automatiquement, l'utilisateur est prevenu.
+document.getElementById('f-format').addEventListener('change', () => {
+  const format = document.getElementById('f-format').value;
+  const aDuHtml = !BlockEditor.isEmpty();
+  const aDuMd = document.getElementById('f-contenu-md').value.trim();
+  if ((format === 'markdown' && aDuHtml) || (format === 'html' && aDuMd)) {
+    alert('Le contenu d\u00e9j\u00e0 saisi dans l\u2019autre format n\u2019est pas converti automatiquement : copiez-le manuellement si besoin.');
+  }
+  syncFormatEditors();
+});
+
+// Empreinte du formulaire, pour detecter les modifications non enregistrees
+function formSnapshot() {
+  return JSON.stringify([
+    document.getElementById('f-titre').value,
+    document.getElementById('f-categorie').value,
+    document.getElementById('f-format').value,
+    document.getElementById('f-statut').value,
+    document.getElementById('f-epingle').value,
+    document.getElementById('f-tags').value,
+    document.getElementById('f-date-revue').value,
+    BlockEditor.getHtml(),
+    document.getElementById('f-contenu-md').value
+  ]);
+}
+let formInitial = null;
+
+// Sauvegarde automatique du brouillon (localStorage, jamais envoyee au serveur avant
+// un Enregistrer explicite) : PUT /api/articles/:id cree une version archivee et une
+// entree d'historique a chaque appel qui change le contenu (pushRevision, server.js),
+// un appel periodique pendant la frappe transformerait ca en bruit. Un seul
+// emplacement global (un seul article editable a la fois dans cette interface).
+let autosaveTimer = null;
+function loadDraftFor(articleId) {
+  try {
+    const d = JSON.parse(localStorage.getItem('osm-bdc-draft') || 'null');
+    return d && d.articleId === articleId ? d : null;
+  } catch (e) { return null; }
+}
+function clearDraft() {
+  try { localStorage.removeItem('osm-bdc-draft'); } catch (e) {}
+  const st = document.getElementById('edit-draft-status');
+  if (st) st.textContent = '';
+}
+function autosaveTick() {
+  if (formInitial === null) { clearInterval(autosaveTimer); autosaveTimer = null; return; }
+  if (formSnapshot() === formInitial) return;
+  try {
+    const now = Date.now();
+    localStorage.setItem('osm-bdc-draft', JSON.stringify({
+      articleId: editingArticleId, snapshot: formSnapshot(), at: now
+    }));
+    const st = document.getElementById('edit-draft-status');
+    if (st) st.textContent = 'Brouillon local sauvegardé à ' + new Date(now).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  } catch (e) {}
+}
+
+function startArticleEdit(article) {
+  editingArticleId = article ? article.id : null;
+  editingArticleUpdatedAt = article ? (article.updatedAt || null) : null;
+  document.getElementById('edit-title').textContent = article ? 'Modifier l\u2019article' : 'Nouvel article';
+  const st = document.getElementById('edit-draft-status');
+  if (st) st.textContent = '';
+  document.getElementById('f-titre').value = article ? article.titre : '';
+  document.getElementById('f-categorie').innerHTML = categorySelectOptions(
+    article ? article.categoryId :
+    (typeof currentFilter.catId === 'number' ? currentFilter.catId : null), true);
+  document.getElementById('f-format').value = article ? article.format : 'html';
+  document.getElementById('f-statut').value = article ? article.statut : 'brouillon';
+  document.getElementById('f-epingle').value = article && article.epingle ? '1' : '';
+  document.getElementById('f-tags').value = article ? (article.tags || []).join(', ') : '';
+  document.getElementById('f-date-revue').value = article && article.dateRevue ? article.dateRevue : '';
+  if (article && article.format === 'markdown') {
+    document.getElementById('f-contenu-md').value = article.contenu || '';
+    BlockEditor.mount('');
+  } else {
+    BlockEditor.mount(article ? (article.contenu || '') : '');
+    document.getElementById('f-contenu-md').value = '';
+  }
+  fillTemplateSelector(!article);
+  syncFormatEditors();
+  setView('edition');
+  formInitial = formSnapshot();
+  document.getElementById('f-titre').focus();
+  if (document.getElementById('f-format').value === 'markdown') refreshPreview();
+  const brouillon = loadDraftFor(editingArticleId);
+  if (brouillon && brouillon.snapshot !== formInitial) {
+    const quand = new Date(brouillon.at).toLocaleString('fr-FR');
+    if (confirm('Un brouillon non enregistré du ' + quand + ' a été trouvé pour cet article. Le restaurer ?')) {
+      const [titre, categorieId, format, statut, epingle, tags, dateRevue, contenuHtml, contenuMd] = JSON.parse(brouillon.snapshot);
+      document.getElementById('f-titre').value = titre;
+      document.getElementById('f-categorie').value = categorieId;
+      document.getElementById('f-format').value = format;
+      document.getElementById('f-statut').value = statut;
+      document.getElementById('f-epingle').value = epingle;
+      document.getElementById('f-tags').value = tags;
+      document.getElementById('f-date-revue').value = dateRevue;
+      BlockEditor.mount(contenuHtml);
+      document.getElementById('f-contenu-md').value = contenuMd;
+      syncFormatEditors();
+      // formInitial reste l'etat charge depuis le serveur : le brouillon restaure doit
+      // rester detecte comme non enregistre par le beforeunload/leaveEditIfNeeded existants.
+    } else {
+      clearDraft();
+    }
+  }
+  if (autosaveTimer) clearInterval(autosaveTimer);
+  autosaveTimer = setInterval(autosaveTick, 4000);
+}
+
+async function saveArticle(silencieux, forceOverwrite) {
+  const format = document.getElementById('f-format').value;
+  const payload = {
+    titre: document.getElementById('f-titre').value,
+    categoryId: document.getElementById('f-categorie').value || null,
+    format,
+    statut: document.getElementById('f-statut').value,
+    epingle: document.getElementById('f-epingle').value === '1',
+    tags: document.getElementById('f-tags').value.split(',').map(s => s.trim()).filter(Boolean),
+    dateRevue: document.getElementById('f-date-revue').value || null,
+    contenu: format === 'markdown'
+      ? document.getElementById('f-contenu-md').value
+      : BlockEditor.getHtml()
+  };
+  if (editingArticleId && editingArticleUpdatedAt && !forceOverwrite) {
+    payload.expectedUpdatedAt = editingArticleUpdatedAt;
+  }
+  if (!payload.titre.trim()) { alert('Le titre est obligatoire'); return null; }
+  try {
+    let saved;
+    if (editingArticleId) {
+      saved = await api('/api/articles/' + editingArticleId, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      saved = await api('/api/articles', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    // mode silencieux : enregistrement intermediaire (insertion d'image), la
+    // modale reste ouverte et l'edition se poursuit sur l'article cree
+    editingArticleId = saved.id;
+    editingArticleUpdatedAt = saved.updatedAt || null;
+    if (!silencieux) {
+      formInitial = formSnapshot();
+      clearDraft();
+      await loadAll();
+      openArticle(saved.id);   // retour sur la page de l'article enregistre
+    } else {
+      // enregistrement intermediaire (insertion d'image) : on reste en edition
+      formInitial = formSnapshot();
+      clearDraft();
+      ARTICLES = await api('/api/articles');
+    }
+    return saved;
+  } catch (e) {
+    if (e.status === 409 && !forceOverwrite) {
+      if (confirm(e.message + '\n\nEnregistrer quand même votre version (la version serveur restera archivée dans l\u2019historique des versions) ?')) {
+        return saveArticle(silencieux, true);
+      }
+      return null;
+    }
+    alert(e.message);
+    return null;
+  }
+}
+
+// --- Documents ------------------------------------------------------------------
+let docFileData = null;
+let docFileName = null;
+
+function startDocEdit(doc) {
+  editingDocId = doc ? doc.id : null;
+  docFileData = null;
+  docFileName = null;
+  document.getElementById('doc-edit-title').textContent = doc ? 'Modifier le document' : 'Ajouter un document';
+  document.getElementById('doc-file-row').style.display = '';
+  const lbl = document.getElementById('doc-file-label');
+  if (lbl) {
+    lbl.textContent = doc
+      ? 'Remplacer le fichier (optionnel — laisser vide pour conserver le fichier actuel)'
+      : 'Fichier (PDF ou autre, 20 Mo maximum)';
+  }
+  document.getElementById('d-file').value = '';
+  document.getElementById('d-name').value = doc ? doc.name : '';
+  document.getElementById('d-categorie').innerHTML = categorySelectOptions(
+    doc ? doc.categoryId : (typeof currentFilter.catId === 'number' ? currentFilter.catId : null), true);
+  document.getElementById('d-description').value = doc ? (doc.description || '') : '';
+  document.getElementById('d-tags').value = doc ? (doc.tags || []).join(', ') : '';
+  setView('editionDoc');
+  document.getElementById('d-name').focus();
+}
+
+document.getElementById('d-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) { docFileData = null; docFileName = null; return; }
+  if (file.size > 20 * 1024 * 1024) { alert('Fichier trop volumineux (20 Mo maximum)'); e.target.value = ''; return; }
+  docFileData = await readFileAsDataURL(file);
+  docFileName = file.name;
+  if (!document.getElementById('d-name').value.trim()) {
+    document.getElementById('d-name').value = file.name;
+  }
+});
+
+async function saveDoc() {
+  const payload = {
+    name: document.getElementById('d-name').value.trim(),
+    categoryId: document.getElementById('d-categorie').value || null,
+    description: document.getElementById('d-description').value,
+    tags: document.getElementById('d-tags').value.split(',').map(s => s.trim()).filter(Boolean)
+  };
+  try {
+    if (editingDocId) {
+      if (docFileData) {
+        payload.dataBase64 = docFileData;
+        payload.fileName = docFileName || payload.name;
+      }
+      await api('/api/documents/' + editingDocId, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      if (!docFileData) { alert('Choisissez un fichier'); return; }
+      if (!payload.name) { alert('Le nom est obligatoire'); return; }
+      payload.dataBase64 = docFileData;
+      const cree = await api('/api/documents', { method: 'POST', body: JSON.stringify(payload) });
+      await loadAll();
+      openDocument(cree.id);
+      return;
+    }
+    const cible = editingDocId;
+    await loadAll();
+    if (cible) openDocument(cible); else showList();
+  } catch (e) { alert(e.message); }
+}
+
+async function deleteDoc(id) {
+  const doc = DOCUMENTS.find(d => d.id === id);
+  if (!doc || !confirm('Mettre « ' + doc.name + ' » à la corbeille ? Il sera restaurable depuis l\u2019onglet Corbeille.')) return;
+  try {
+    await api('/api/documents/' + id, { method: 'DELETE' });
+    await loadAll();
+  } catch (e) { alert(e.message); }
+}
+
+// --- Gestion des categories -----------------------------------------------------
+async function openCatsModal() {
+  if (isAdmin()) { try { GROUPS = await api('/api/groups'); } catch (e) { GROUPS = []; } }
+  editingCatId = null;
+  renderCatsModal();
+  document.getElementById('modal-cats').classList.add('open');
+}
+
+function renderCatsModal() {
+  document.getElementById('cats-tree').innerHTML = flatTree().map(({ cat, depth }) =>
+    '<div class="cat-line" style="padding-left:' + (depth * 16) + 'px">' +
+      '<span style="flex:1">' + esc(cat.name) +
+      (cat.restricted ? ' <span class="lock-mark">[R]</span>' : '') + '</span>' +
+      '<button class="btn secondary small" data-cat-edit="' + cat.id + '">Modifier</button>' +
+      (isAdmin() ? ' <button class="btn danger small" data-cat-del="' + cat.id + '">Supprimer</button>' : '') +
+    '</div>'
+  ).join('') || '<div class="muted">Aucune catégorie.</div>';
+  document.querySelectorAll('[data-cat-edit]').forEach(btn => {
+    btn.addEventListener('click', () => startCatEdit(parseInt(btn.dataset.catEdit, 10)));
+  });
+  document.querySelectorAll('[data-cat-del]').forEach(btn => {
+    btn.addEventListener('click', () => deleteCat(parseInt(btn.dataset.catDel, 10)));
+  });
+  fillCatForm();
+}
+
+function fillCatForm() {
+  const cat = editingCatId ? catById(editingCatId) : null;
+  document.getElementById('cat-form-title').textContent = cat ? 'Modifier « ' + cat.name + ' »' : 'Nouvelle catégorie';
+  document.getElementById('c-name').value = cat ? cat.name : '';
+  document.getElementById('c-parent').innerHTML = '<option value="">(Racine)</option>' +
+    categorySelectOptions(cat ? cat.parentId : (typeof currentFilter.catId === 'number' ? currentFilter.catId : null),
+      false, cat ? cat.id : null);
+  const block = document.getElementById('c-groups-block');
+  if (isAdmin()) {
+    block.style.display = '';
+    document.getElementById('c-groups').innerHTML = GROUPS.length ? GROUPS.map(g =>
+      '<label style="display:block;margin-bottom:4px;color:var(--text-color)">' +
+      '<input type="checkbox" value="' + g.id + '"' +
+      (cat && (cat.groupIds || []).includes(g.id) ? ' checked' : '') + '> ' + esc(g.name) + '</label>'
+    ).join('') : '<div class="muted">Aucun groupe défini (onglet Utilisateurs et groupes).</div>';
+  } else {
+    block.style.display = 'none';
+  }
+}
+
+function startCatEdit(id) { editingCatId = id; fillCatForm(); }
+
+async function saveCat() {
+  const payload = {
+    name: document.getElementById('c-name').value,
+    parentId: document.getElementById('c-parent').value || null
+  };
+  if (isAdmin()) {
+    payload.groupIds = Array.from(document.querySelectorAll('#c-groups input:checked'))
+      .map(i => parseInt(i.value, 10));
+  }
+  try {
+    if (editingCatId) {
+      await api('/api/categories/' + editingCatId, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      await api('/api/categories', { method: 'POST', body: JSON.stringify(payload) });
+    }
+    CATEGORIES = await api('/api/categories');
+    editingCatId = null;
+    renderCatsModal();
+    renderSidebar();
+    renderList();
+  } catch (e) { alert(e.message); }
+}
+
+async function deleteCat(id) {
+  const cat = catById(id);
+  if (!cat || !confirm('Supprimer la catégorie « ' + cat.name + ' » ? (possible uniquement si elle est vide)')) return;
+  try {
+    await api('/api/categories/' + id, { method: 'DELETE' });
+    CATEGORIES = await api('/api/categories');
+    if (currentFilter.catId === id) currentFilter.catId = undefined;
+    editingCatId = null;
+    renderCatsModal();
+    renderSidebar();
+    renderList();
+  } catch (e) { alert(e.message); }
+}
+
+// --- Historique ---------------------------------------------------------------
+async function loadHistory() {
+  const items = await api('/api/history?limit=300');
+  if (!items.length) {
+    document.getElementById('history-table').innerHTML = '<div class="muted">Aucune action enregistrée.</div>';
+    return;
+  }
+  document.getElementById('history-table').innerHTML =
+    '<table class="data"><thead><tr><th>Date</th><th>Utilisateur</th><th>Action</th><th>Élément</th><th>Détails</th></tr></thead><tbody>' +
+    items.map(h =>
+      '<tr><td>' + fmtDate(h.date) + '</td><td>' + esc(h.user) + '</td><td>' +
+      esc(ACTION_LABELS[h.action] || h.action) + '</td><td>' +
+      (h.titre ? esc((h.ref ? h.ref + ' - ' : '') + h.titre) : '<span class="muted">-</span>') +
+      '</td><td>' + esc(h.details || '') + '</td></tr>'
+    ).join('') + '</tbody></table>';
+}
+
+// --- Utilisateurs et groupes -----------------------------------------------------
+async function loadUsers() {
+  [USERS, GROUPS] = await Promise.all([api('/api/users'), api('/api/groups')]);
+  document.getElementById('users-table').innerHTML = USERS.length ?
+    '<table class="data"><thead><tr><th>Identifiant</th><th>Nom affiché</th><th>Rôle</th><th>Groupes</th></tr></thead><tbody>' +
+    USERS.map(u =>
+      '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td>' +
+      '<td><span class="badge role">' + esc(ROLE_LABELS[u.role] || u.role) + '</span></td>' +
+      '<td>' + esc(GROUPS.filter(g => (g.members || []).includes(u.username)).map(g => g.name).join(', ') || '-') + '</td>' +
+      '</tr>'
+    ).join('') + '</tbody></table>'
+    : '<div class="muted">Aucun compte avec un accès à OSM-BDC.</div>';
+
+  document.getElementById('groups-table').innerHTML = GROUPS.length ?
+    '<table class="data"><thead><tr><th>Groupe</th><th>Membres</th><th></th></tr></thead><tbody>' +
+    GROUPS.map(g =>
+      '<tr><td>' + esc(g.name) + '</td><td>' + esc((g.members || []).join(', ') || '-') + '</td>' +
+      '<td style="text-align:right">' +
+        '<button class="btn secondary small" data-gedit="' + g.id + '">Modifier</button> ' +
+        '<button class="btn danger small" data-gdel="' + g.id + '">Supprimer</button>' +
+      '</td></tr>'
+    ).join('') + '</tbody></table>'
+    : '<div class="muted">Aucun groupe. Créez-en un pour restreindre l\u2019accès à une catégorie.</div>';
+  document.querySelectorAll('#groups-table [data-gedit]').forEach(btn => {
+    btn.addEventListener('click', () => openGroupModal(GROUPS.find(g => g.id === parseInt(btn.dataset.gedit, 10))));
+  });
+  document.querySelectorAll('#groups-table [data-gdel]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const g = GROUPS.find(x => x.id === parseInt(btn.dataset.gdel, 10));
+      if (!g || !confirm('Supprimer le groupe « ' + g.name + ' » ? Les catégories qui lui étaient réservées redeviendront visibles selon leurs autres groupes.')) return;
+      try {
+        await api('/api/groups/' + g.id, { method: 'DELETE' });
+        await loadUsers();
+      } catch (e) { alert(e.message); }
+    });
+  });
+}
+
+function openGroupModal(group) {
+  editingGroupId = group ? group.id : null;
+  document.getElementById('modal-group-title').textContent = group ? 'Modifier le groupe' : 'Nouveau groupe';
+  document.getElementById('g-name').value = group ? group.name : '';
+  document.getElementById('g-members').innerHTML = USERS.map(u =>
+    '<label style="display:block;margin-bottom:4px;color:var(--text-color)">' +
+    '<input type="checkbox" value="' + esc(u.username) + '"' +
+    (group && (group.members || []).includes(u.username) ? ' checked' : '') + '> ' +
+    esc(u.displayName) + ' (' + esc(u.username) + ')</label>'
+  ).join('');
+  document.getElementById('modal-group').classList.add('open');
+}
+
+async function saveGroup() {
+  const payload = {
+    name: document.getElementById('g-name').value,
+    members: Array.from(document.querySelectorAll('#g-members input:checked')).map(i => i.value)
+  };
+  try {
+    if (editingGroupId) {
+      await api('/api/groups/' + editingGroupId, { method: 'PUT', body: JSON.stringify(payload) });
+    } else {
+      const g = await api('/api/groups', { method: 'POST', body: JSON.stringify(payload) });
+      if (payload.members.length) {
+        await api('/api/groups/' + g.id, { method: 'PUT', body: JSON.stringify({ members: payload.members }) });
+      }
+    }
+    document.getElementById('modal-group').classList.remove('open');
+    await loadUsers();
+  } catch (e) { alert(e.message); }
+}
+
+// --- Export / import -----------------------------------------------------------
+function setupExportImport() {
+  if (!isAdmin()) return;
+  document.getElementById('btn-export').style.display = '';
+  document.getElementById('btn-import').style.display = '';
+  document.getElementById('btn-export').addEventListener('click', () => { location.href = '/api/export'; });
+  document.getElementById('btn-import').addEventListener('click', () => {
+    document.getElementById('import-file').click();
+  });
+  document.getElementById('import-file').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const data = JSON.parse(reader.result);
+        if (!confirm('Remplacer toute la base de connaissance par cet export ? Cet export ne contient que les ' +
+          'articles, documents (métadonnées), catégories, groupes et l’historique — pas les fichiers déjà ' +
+          'déposés sur cette instance (pièces jointes, documents). Ils ne seront ni supprimés ni modifiés. ' +
+          'Une sauvegarde de sécurité complète (fichiers compris) sera créée avant le remplacement.')) return;
+        const out = await api('/api/import', { method: 'POST', body: JSON.stringify(data) });
+        alert('Import effectué. Sauvegarde de sécurité : ' + out.safety);
+        closeView();
+        await loadAll();
+      } catch (err) { alert('Import impossible : ' + err.message); }
+      e.target.value = '';
+    };
+    reader.readAsText(file);
+  });
+}
+
+
+// --- Versions d'un article (journal de modification) ----------------------------
+let revArticle = null;
+
+async function openRevisions(article) {
+  revArticle = article;
+  document.getElementById('modal-rev-title').textContent = 'Versions de « ' + article.titre + ' »';
+  document.getElementById('rev-detail').innerHTML = '';
+  document.getElementById('modal-revisions').classList.add('open');
+  try {
+    const list = await api('/api/articles/' + article.id + '/revisions');
+    document.getElementById('rev-list').innerHTML = list.length
+      ? '<table class="data"><thead><tr><th>Version</th><th>Archivée le</th><th>Par</th><th>Titre</th><th>Taille</th><th></th></tr></thead><tbody>' +
+        list.map(r =>
+          '<tr><td>' + r.rev + '</td><td>' + fmtDate(r.at) + '</td><td>' + esc(r.by) + '</td>' +
+          '<td>' + esc(r.titre) + '</td><td>' + r.taille + ' car.</td>' +
+          '<td style="text-align:right"><button class="btn secondary small" data-rev="' + r.rev + '">Comparer</button>' +
+          (canWrite() ? ' <button class="btn primary small" data-revrestore="' + r.rev + '">Restaurer</button>' : '') +
+          '</td></tr>').join('') + '</tbody></table>'
+      : '<div class="muted">Aucune version archivée : l\u2019article n\u2019a pas encore été modifié depuis sa création.</div>';
+    document.querySelectorAll('#rev-list [data-rev]').forEach(btn => {
+      btn.addEventListener('click', () => showRevision(parseInt(btn.dataset.rev, 10)));
+    });
+    document.querySelectorAll('#rev-list [data-revrestore]').forEach(btn => {
+      btn.addEventListener('click', () => restoreRevision(parseInt(btn.dataset.revrestore, 10)));
+    });
+  } catch (e) { alert(e.message); }
+}
+
+// Comparaison ligne a ligne (plus longue sous-sequence commune) entre la version
+// archivee et la version actuelle. Purement visuel, cote client.
+// On ecarte d'abord le prefixe et le suffixe communs pour eviter une matrice
+// O(m*n) inutilement grande sur les longs articles.
+function diffLines(oldText, newText) {
+  const aFull = String(oldText || '').split('\n');
+  const bFull = String(newText || '').split('\n');
+  let start = 0;
+  while (start < aFull.length && start < bFull.length && aFull[start] === bFull[start]) start++;
+  let endA = aFull.length - 1, endB = bFull.length - 1;
+  while (endA >= start && endB >= start && aFull[endA] === bFull[endB]) { endA--; endB--; }
+  const out = [];
+  for (let k = 0; k < start; k++) out.push({ t: '=', l: aFull[k] });
+  const a = aFull.slice(start, endA + 1);
+  const b = bFull.slice(start, endB + 1);
+  const m = a.length, n = b.length;
+  if (m * n > 2000000) {
+    // garde-fou memoire sur un diff gigantesque : affichage direct avant/apres
+    a.forEach(l => out.push({ t: '-', l }));
+    b.forEach(l => out.push({ t: '+', l }));
+  } else {
+    const lcs = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+      }
+    }
+    let i = 0, j = 0;
+    while (i < m && j < n) {
+      if (a[i] === b[j]) { out.push({ t: '=', l: a[i] }); i++; j++; }
+      else if (lcs[i + 1][j] >= lcs[i][j + 1]) { out.push({ t: '-', l: a[i] }); i++; }
+      else { out.push({ t: '+', l: b[j] }); j++; }
+    }
+    while (i < m) { out.push({ t: '-', l: a[i++] }); }
+    while (j < n) { out.push({ t: '+', l: b[j++] }); }
+  }
+  for (let k = endA + 1; k < aFull.length; k++) out.push({ t: '=', l: aFull[k] });
+  return out;
+}
+
+async function showRevision(rev) {
+  try {
+    const data = await api('/api/articles/' + revArticle.id + '/revisions/' + rev);
+    const diff = diffLines(data.contenu, revArticle.contenu);
+    const changed = diff.filter(d => d.t !== '=').length;
+    document.getElementById('rev-detail').innerHTML =
+      '<h2>Différences entre la version ' + rev + ' et la version actuelle</h2>' +
+      '<div class="muted" style="margin-bottom:8px">' +
+        (changed ? changed + ' ligne(s) modifiée(s). Les lignes en rouge ont été retirées, en vert ajoutées.'
+                 : 'Contenu identique à la version actuelle.') + '</div>' +
+      '<div class="diff-box">' + diff.map(d =>
+        '<div class="diff-line ' + (d.t === '-' ? 'del' : d.t === '+' ? 'add' : '') + '">' +
+        esc((d.t === '=' ? '\u00a0\u00a0' : d.t + ' ') + d.l) + '</div>').join('') + '</div>';
+  } catch (e) { alert(e.message); }
+}
+
+async function restoreRevision(rev) {
+  if (!confirm('Restaurer la version ' + rev + ' ? La version actuelle sera elle-même archivée.')) return;
+  try {
+    await api('/api/articles/' + revArticle.id + '/revisions/' + rev + '/restore', { method: 'POST' });
+    document.getElementById('modal-revisions').classList.remove('open');
+    await loadAll();
+    notify('Version ' + rev + ' restaurée.');
+  } catch (e) { alert(e.message); }
+}
+
+// --- Corbeille --------------------------------------------------------------------
+async function loadTrash() {
+  const data = await api('/api/trash');
+  document.getElementById('trash-info').textContent =
+    'Les éléments supprimés sont conservés ' + data.retentionDays +
+    ' jours puis purgés automatiquement. La purge manuelle est irréversible.';
+  document.getElementById('trash-articles').innerHTML = data.articles.length
+    ? '<table class="data"><thead><tr><th>Référence</th><th>Titre</th><th>Catégorie</th><th>Supprimé le</th><th>Par</th><th></th></tr></thead><tbody>' +
+      data.articles.map(a =>
+        '<tr><td>' + esc(a.ref) + '</td><td>' + esc(a.titre) + '</td>' +
+        '<td>' + esc(a.categoryId ? catPath(a.categoryId) : '-') + '</td>' +
+        '<td>' + fmtDate(a.deletedAt) + '</td><td>' + esc(a.deletedBy || '') + '</td>' +
+        '<td style="text-align:right">' +
+        '<button class="btn secondary small" data-trestore="' + a.id + '">Restaurer</button> ' +
+        '<button class="btn danger small" data-tpurge="' + a.id + '">Purger</button></td></tr>').join('') +
+      '</tbody></table>'
+    : '<div class="muted">Aucun article dans la corbeille.</div>';
+  document.getElementById('trash-documents').innerHTML = data.documents.length
+    ? '<table class="data"><thead><tr><th>Référence</th><th>Nom</th><th>Catégorie</th><th>Supprimé le</th><th>Par</th><th></th></tr></thead><tbody>' +
+      data.documents.map(d =>
+        '<tr><td>' + esc(d.ref) + '</td><td>' + esc(d.name) + '</td>' +
+        '<td>' + esc(d.categoryId ? catPath(d.categoryId) : '-') + '</td>' +
+        '<td>' + fmtDate(d.deletedAt) + '</td><td>' + esc(d.deletedBy || '') + '</td>' +
+        '<td style="text-align:right">' +
+        '<button class="btn secondary small" data-dtrestore="' + d.id + '">Restaurer</button> ' +
+        '<button class="btn danger small" data-dtpurge="' + d.id + '">Purger</button></td></tr>').join('') +
+      '</tbody></table>'
+    : '<div class="muted">Aucun document dans la corbeille.</div>';
+
+  const wire = (sel, fn) => document.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => fn(b)));
+  wire('[data-trestore]', b => trashAction('/api/trash/articles/' + b.dataset.trestore + '/restore', 'POST'));
+  wire('[data-dtrestore]', b => trashAction('/api/trash/documents/' + b.dataset.dtrestore + '/restore', 'POST'));
+  wire('[data-tpurge]', b => {
+    if (confirm('Purger définitivement cet article ? Ses pièces jointes et ses versions seront détruites. Action irréversible.')) {
+      trashAction('/api/trash/articles/' + b.dataset.tpurge, 'DELETE');
+    }
+  });
+  wire('[data-dtpurge]', b => {
+    if (confirm('Purger définitivement ce document ? Le fichier sera détruit. Action irréversible.')) {
+      trashAction('/api/trash/documents/' + b.dataset.dtpurge, 'DELETE');
+    }
+  });
+}
+
+async function trashAction(url, method) {
+  try {
+    await api(url, { method });
+    await loadTrash();
+    await loadAll();
+  } catch (e) { alert(e.message); }
+}
+
+// --- Sauvegardes --------------------------------------------------------------------
+async function loadBackups() {
+  const data = await api('/api/backups');
+  document.getElementById('backup-info').textContent =
+    'Sauvegarde automatique toutes les ' + data.intervalHours + ' h, ' + data.keep +
+    ' conservées. Contenu : articles, documents (métadonnées et fichiers déposés), catégories, ' +
+    'groupes, préférences, versions et historique. Une restauration ne supprime jamais un fichier déjà présent ' +
+    'sur le disque, elle ne fait qu’y ajouter ou remplacer ceux de la sauvegarde choisie.';
+  document.getElementById('backups-table').innerHTML = data.backups.length
+    ? '<table class="data"><thead><tr><th>Fichier</th><th>Date</th><th>Taille</th><th>Fichiers déposés</th><th></th></tr></thead><tbody>' +
+      data.backups.map(b =>
+        '<tr><td>' + esc(b.file) + '</td><td>' + fmtDate(b.at) + '</td><td>' + fmtSize(b.size) + '</td>' +
+        '<td>' + (b.avecFichiers ? 'inclus' : 'non inclus (sauvegarde antérieure)') + '</td>' +
+        '<td style="text-align:right"><button class="btn danger small" data-restore="' + esc(b.file) +
+        '" data-avec-fichiers="' + (b.avecFichiers ? '1' : '0') + '">Restaurer</button></td></tr>'
+      ).join('') + '</tbody></table>'
+    : '<div class="muted">Aucune sauvegarde pour le moment.</div>';
+  document.querySelectorAll('#backups-table [data-restore]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const avertissement = btn.dataset.avecFichiers === '1'
+        ? 'Les pi\u00e8ces jointes et documents d\u00e9pos\u00e9s seront restaur\u00e9s avec (rien de pr\u00e9sent sur le disque n\u2019est jamais supprim\u00e9).'
+        : 'Cette sauvegarde est ant\u00e9rieure \u00e0 l\u2019inclusion des fichiers d\u00e9pos\u00e9s : seules les m\u00e9tadonn\u00e9es seront restaur\u00e9es, les pi\u00e8ces jointes et documents actuels ne seront pas touch\u00e9s.';
+      if (!confirm('Restaurer « ' + btn.dataset.restore + ' » ? L\u2019état actuel sera remplacé (une sauvegarde de sécurité complète est créée avant). ' + avertissement)) return;
+      try {
+        const out = await api('/api/backups/restore', { method: 'POST', body: JSON.stringify({ file: btn.dataset.restore }) });
+        alert('Restauration effectuée. Sauvegarde de sécurité : ' + out.safety +
+          (out.filesRestored ? ' (fichiers déposés inclus)' : ' — fichiers déposés non couverts par la sauvegarde restaurée'));
+        closeView();
+        await loadBackups();
+        await loadAll();
+      } catch (e) { alert(e.message); }
+    });
+  });
+}
+
+
+
+// --- Reglages d'instance --------------------------------------------------------------
+async function loadSettings() {
+  try {
+    const s = await api('/api/settings');
+    INSTANCE_SETTINGS = s;
+    if (s.title) {
+      document.getElementById('app-title').textContent = s.title;
+      document.title = s.title + ' - Base de connaissance';
+      const champ = document.getElementById('set-title');
+      if (champ) champ.value = s.title;
+    }
+    const caseCom = document.getElementById('set-comments');
+    if (caseCom) caseCom.checked = !!s.commentsEnabled;
+  } catch (e) { /* le titre par defaut reste affiche */ }
+}
+
+// --- Modeles de page ----------------------------------------------------------------
+let TEMPLATES = [];
+
+async function loadTemplates() {
+  try { TEMPLATES = await api('/api/templates'); } catch (e) { TEMPLATES = []; }
+}
+
+function fillTemplateSelector(estNouveau) {
+  const ligne = document.getElementById('f-template-row');
+  ligne.style.display = (estNouveau && TEMPLATES.length) ? '' : 'none';
+  if (!estNouveau || !TEMPLATES.length) return;
+  document.getElementById('f-template').innerHTML =
+    '<option value="">Page vierge</option>' +
+    TEMPLATES.map(t => '<option value="' + t.id + '">' + esc(t.nom) + '</option>').join('');
+  document.getElementById('f-template-desc').textContent = '';
+}
+
+function applyTemplate(id) {
+  const tpl = TEMPLATES.find(t => t.id === id);
+  document.getElementById('f-template-desc').textContent = tpl ? tpl.description : '';
+  if (!tpl) return;
+  const dejaSaisi = !BlockEditor.isEmpty() || document.getElementById('f-contenu-md').value.trim();
+  if (dejaSaisi && !confirm('Remplacer le contenu déjà saisi par le modèle « ' + tpl.nom + ' » ?')) return;
+  document.getElementById('f-format').value = tpl.format;
+  if (tpl.format === 'markdown') {
+    document.getElementById('f-contenu-md').value = tpl.contenu;
+    BlockEditor.mount('');
+  } else {
+    BlockEditor.mount(tpl.contenu);
+    document.getElementById('f-contenu-md').value = '';
+  }
+  syncFormatEditors();
+  formInitial = formSnapshot();
+}
+
+async function saveAsTemplate(article) {
+  const nom = prompt('Nom du modèle (il sera proposé à la création d\u2019un article) :', article.titre);
+  if (!nom) return;
+  const description = prompt('Description courte du modèle (facultatif) :', '') || '';
+  try {
+    await api('/api/templates', {
+      method: 'POST',
+      body: JSON.stringify({ nom, description, format: article.format, contenu: article.contenu })
+    });
+    await loadTemplates();
+    alert('Modèle « ' + nom + ' » enregistré. Il apparaît à la création d\u2019un article.');
+  } catch (e) { alert(e.message); }
+}
+
+async function loadTemplatesTable() {
+  await loadTemplates();
+  document.getElementById('templates-table').innerHTML = TEMPLATES.length
+    ? '<table class="data"><thead><tr><th>Nom</th><th>Description</th><th>Format</th><th>Taille</th><th></th></tr></thead><tbody>' +
+      TEMPLATES.map(t =>
+        '<tr><td>' + esc(t.nom) + '</td><td class="muted">' + esc(t.description || '-') + '</td>' +
+        '<td>' + esc(FORMAT_LABELS[t.format] || t.format) + '</td>' +
+        '<td>' + (t.contenu || '').length + ' car.</td>' +
+        '<td style="text-align:right">' +
+          '<button class="btn secondary small" data-tpl-edit="' + t.id + '">Renommer</button> ' +
+          '<button class="btn danger small" data-tpl-del="' + t.id + '">Supprimer</button></td></tr>').join('') +
+      '</tbody></table>'
+    : '<div class="muted">Aucun modèle.</div>';
+  document.querySelectorAll('[data-tpl-edit]').forEach(b => {
+    b.addEventListener('click', async () => {
+      const t = TEMPLATES.find(x => x.id === parseInt(b.dataset.tplEdit, 10));
+      const nom = prompt('Nom du modèle :', t.nom);
+      if (!nom) return;
+      const description = prompt('Description :', t.description || '') || '';
+      try {
+        await api('/api/templates/' + t.id, { method: 'PUT', body: JSON.stringify({ nom, description }) });
+        await loadTemplatesTable();
+      } catch (e) { alert(e.message); }
+    });
+  });
+  document.querySelectorAll('[data-tpl-del]').forEach(b => {
+    b.addEventListener('click', async () => {
+      const t = TEMPLATES.find(x => x.id === parseInt(b.dataset.tplDel, 10));
+      if (!confirm('Supprimer le modèle « ' + t.nom + ' » ? Les articles déjà créés ne sont pas touchés.')) return;
+      try {
+        await api('/api/templates/' + t.id, { method: 'DELETE' });
+        await loadTemplatesTable();
+      } catch (e) { alert(e.message); }
+    });
+  });
+}
+
+// --- Recherche avancee ----------------------------------------------------------------
+function advFilters() {
+  return {
+    categorie: document.getElementById('adv-cat').value,
+    tag: document.getElementById('adv-tag').value,
+    auteur: document.getElementById('adv-auteur').value,
+    statut: document.getElementById('adv-statut').value,
+    format: document.getElementById('adv-format').value,
+    jours: document.getElementById('adv-jours').value,
+    type: document.getElementById('adv-type').value
+  };
+}
+
+function advActifs() {
+  return Object.values(advFilters()).some(v => v);
+}
+
+async function fillFacets() {
+  try {
+    const f = await api('/api/facets');
+    document.getElementById('adv-cat').innerHTML =
+      '<option value="">Toutes</option>' + categorySelectOptions(null, false);
+    document.getElementById('adv-tag').innerHTML = '<option value="">Tous</option>' +
+      f.tags.map(t => '<option value="' + esc(t.nom) + '">' + esc(t.nom) + ' (' + t.total + ')</option>').join('');
+    document.getElementById('adv-auteur').innerHTML = '<option value="">Tous</option>' +
+      f.auteurs.map(a => '<option value="' + esc(a) + '">' + esc(a) + '</option>').join('');
+  } catch (e) { /* facettes indisponibles : les filtres restent utilisables */ }
+}
+
+// Page par tag : parcourt tout le contenu (deja filtre selon les acces cote serveur)
+// portant ce tag, en reutilisant le panneau de recherche avancee existant.
+async function browseTag(tag) {
+  goToTab('contenu');
+  showList();   // la recherche avancee vit dans le panneau liste, pas dans la page
+  document.getElementById('search').value = '';
+  document.getElementById('adv-search').style.display = '';
+  await fillFacets();
+  document.getElementById('adv-tag').value = tag;
+  runSearch('');
+}
+
+// --- Recherche plein texte ------------------------------------------------------
+// Le filtrage local ne voyait que titre, resume et tags. La recherche serveur
+// porte sur le CONTENU complet et renvoie un extrait autour de la correspondance.
+// Surlignage multi-termes et insensible aux accents, travaille sur le texte
+// brut avant echappement HTML (ne casse jamais une entite &amp; ou &#39;).
+function highlight(text, terms) {
+  const raw = String(text == null ? '' : text);
+  const liste = (Array.isArray(terms) ? terms : [terms])
+    .map(t => foldAccentsClient(t).trim())
+    .filter(Boolean);
+  if (!raw || !liste.length) return esc(raw);
+  let folded = '';
+  const map = [];
+  for (let i = 0; i < raw.length; i++) {
+    const piece = raw[i].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (let k = 0; k < piece.length; k++) { folded += piece[k]; map.push(i); }
+  }
+  const ranges = [];
+  liste.forEach(term => {
+    let idx = folded.indexOf(term);
+    while (idx !== -1) {
+      const start = map[idx];
+      const end = map[idx + term.length - 1] + 1;
+      ranges.push([start, end]);
+      idx = folded.indexOf(term, idx + term.length);
+    }
+  });
+  if (!ranges.length) return esc(raw);
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = [ranges[0]];
+  for (let i = 1; i < ranges.length; i++) {
+    const prev = merged[merged.length - 1];
+    if (ranges[i][0] <= prev[1]) prev[1] = Math.max(prev[1], ranges[i][1]);
+    else merged.push(ranges[i]);
+  }
+  let out = '', cur = 0;
+  merged.forEach(([s, e]) => {
+    if (s > cur) out += esc(raw.slice(cur, s));
+    out += '<mark>' + esc(raw.slice(s, e)) + '</mark>';
+    cur = e;
+  });
+  if (cur < raw.length) out += esc(raw.slice(cur));
+  return out;
+}
+
+async function runSearch(q) {
+  try {
+    const params = new URLSearchParams({ q: q || '' });
+    Object.entries(advFilters()).forEach(([k, v]) => { if (v) params.set(k, v); });
+    const data = await api('/api/search?' + params.toString());
+    goToTab('contenu');
+    const termesRequis = (data.termes && data.termes.requis && data.termes.requis.length)
+      ? data.termes.requis
+      : (q ? [q] : []);
+    const total = data.articles.length + data.documents.length;
+    const critere = q ? 'pour « ' + esc(q) + ' »' : 'selon les filtres';
+    let html = '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+      '<h2 style="margin:0;flex:1">Résultats ' + critere + ' (' + total + ')</h2>' +
+      '<button class="btn secondary small" id="btn-clear-search">Effacer la recherche</button></div>' +
+      (data.termes && data.termes.exclus.length
+        ? '<div class="muted" style="margin-top:4px">Termes exclus : ' +
+          data.termes.exclus.map(esc).join(', ') + '</div>' : '');
+    if (!total) {
+      html += '<div class="muted" style="margin-top:10px">Aucun contenu ne correspond.</div>';
+    }
+    if (data.articles.length) {
+      html += '<h2 style="margin:14px 0 8px 0">Articles (' + data.articles.length + ')</h2>' +
+        data.articles.map(a =>
+          '<div class="article-row" data-art="' + a.id + '">' +
+            '<div class="title">' + highlight(a.titre, termesRequis) +
+              '<span class="badge ' + esc(a.statut) + '">' + esc(STATUS_LABELS[a.statut] || a.statut) + '</span>' +
+              (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') + '</div>' +
+            '<div class="meta">' + esc(a.ref) +
+              (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') +
+              ' - trouvé dans : ' + esc(a.champ) +
+              (a.occurrences > 1 ? ' (' + a.occurrences + ' occurrences)' : '') + '</div>' +
+            '<div class="search-extract">' + highlight(a.extrait, termesRequis) + '</div>' +
+          '</div>').join('');
+    }
+    if (data.documents.length) {
+      html += '<h2 style="margin:14px 0 8px 0">Documents (' + data.documents.length + ')</h2>' +
+        data.documents.map(d =>
+          '<div class="doc-row"><div style="flex:1;min-width:200px">' +
+            '<div class="title">' + highlight(d.name, termesRequis) + '</div>' +
+            '<div class="meta">' + esc(d.ref) + ' - ' + fmtSize(d.size) +
+              (d.categoryId ? ' - ' + esc(catPath(d.categoryId)) : '') +
+              (d.champ === 'contenu' ? ' - trouvé dans le texte du document' : '') + '</div>' +
+            (d.extrait ? '<div class="search-extract">' + highlight(d.extrait, termesRequis) + '</div>' : '') +
+          '</div><div><button class="btn primary small" data-sres-doc="' + d.id + '">Consulter</button></div></div>').join('');
+    }
+    showSearchResults(html);
+    document.querySelectorAll('#search-results .article-row[data-art]').forEach(el => {
+      el.addEventListener('click', () => openArticle(parseInt(el.dataset.art, 10)));
+    });
+    document.querySelectorAll('#search-results [data-sres-doc]').forEach(el => {
+      el.addEventListener('click', () => openDocument(parseInt(el.dataset.sresDoc, 10)));
+    });
+    const clear = document.getElementById('btn-clear-search');
+    if (clear) clear.addEventListener('click', () => {
+      document.getElementById('search').value = '';
+      currentFilter.search = '';
+      showSearchResults(null);
+      renderList();
+    });
+  } catch (e) { alert(e.message); }
+}
+
+function showSearchResults(html) {
+  const box = document.getElementById('search-results');
+  const list = document.getElementById('content-list');
+  if (html === null) { box.style.display = 'none'; box.innerHTML = ''; list.style.display = ''; return; }
+  box.style.display = '';
+  box.innerHTML = html;
+  list.style.display = 'none';
+}
+
+// --- Apercu Markdown -------------------------------------------------------------
+// Le rendu est demande au SERVEUR : l'apercu est donc strictement identique a ce
+// qui sera stocke (meme conversion Markdown, meme assainissement).
+let previewTimer = null;
+let previewVisible = true;
+
+function schedulePreview() {
+  if (!previewVisible) return;
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(refreshPreview, 400);
+}
+
+async function refreshPreview() {
+  const body = document.getElementById('md-preview-body');
+  const source = document.getElementById('f-contenu-md').value;
+  if (!source.trim()) {
+    body.innerHTML = '<span class="muted">Commencez à écrire pour voir l\u2019aperçu.</span>';
+    return;
+  }
+  try {
+    const out = await api('/api/preview', {
+      method: 'POST', body: JSON.stringify({ format: 'markdown', contenu: source })
+    });
+    body.innerHTML = out.html || '<span class="muted">Aperçu vide.</span>';
+    decorateContent(body);
+  } catch (e) {
+    body.innerHTML = '<span class="muted">Aperçu indisponible : ' + esc(e.message) + '</span>';
+  }
+}
+
+// --- Liens internes et sommaire d'article ------------------------------------------
+// Le serveur produit <a href="#ART-0007"> ou <a href="#DOC-0001">. On remplace
+// ici le libelle par le TITRE ACTUEL de la cible (ou on signale un lien mort),
+// et on numerote les titres pour construire le sommaire de l'article.
+function decorateContent(root) {
+  // les images s'ouvrent en taille reelle dans un onglet
+  root.querySelectorAll('img[src^="/api/"]').forEach(img => {
+    img.classList.add('content-image');
+    img.title = img.alt ? img.alt + ' (cliquer pour agrandir)' : 'Cliquer pour agrandir';
+    img.addEventListener('click', () => window.open(img.getAttribute('src'), '_blank', 'noopener'));
+  });
+  root.querySelectorAll('a[href^="#ART-"], a[href^="#DOC-"]').forEach(a => {
+    const ref = a.getAttribute('href').slice(1).toUpperCase();
+    const estDoc = ref.startsWith('DOC-');
+    const cible = estDoc ? DOCUMENTS.find(x => x.ref === ref) : ARTICLES.find(x => x.ref === ref);
+    if (cible) {
+      const nom = estDoc ? cible.name : cible.titre;
+      if (a.textContent.trim().toUpperCase() === ref) a.textContent = nom;
+      a.title = ref + ' - ' + nom;
+      a.classList.add('internal-link');
+    } else {
+      a.classList.add('internal-link', 'broken');
+      a.title = 'Lien mort : ' + ref + ' est introuvable ou inaccessible';
+    }
+    a.removeAttribute('target');
+  });
+}
+
+function buildToc(root) {
+  const titres = [...root.querySelectorAll('h1, h2, h3, h4')];
+  if (titres.length < 3) return '';
+  return '<details class="toc" open><summary>Sommaire de l\u2019article (' + titres.length + ' sections)</summary><ul>' +
+    titres.map((t, i) => {
+      t.id = 'sec-' + i;
+      const niveau = parseInt(t.tagName.slice(1), 10);
+      return '<li class="toc-l' + niveau + '"><a href="#sec-' + i + '" data-toc="' + i + '">' +
+        esc(t.textContent) + '</a></li>';
+    }).join('') + '</ul></details>';
+}
+
+// Surligne dans le sommaire d'article la section actuellement a l'ecran. Ignore
+// silencieusement si IntersectionObserver est indisponible (environnement de test).
+let tocObserver = null;
+function watchTocScroll(body) {
+  if (tocObserver) { tocObserver.disconnect(); tocObserver = null; }
+  if (typeof IntersectionObserver === 'undefined') return;
+  const titres = [...body.querySelectorAll('h1, h2, h3, h4')];
+  if (!titres.length) return;
+  tocObserver = new IntersectionObserver((entrees) => {
+    entrees.forEach(entree => {
+      const lien = document.querySelector('#article-toc a[data-toc="' + entree.target.id.replace('sec-', '') + '"]');
+      if (!lien) return;
+      lien.classList.toggle('active', entree.isIntersecting);
+    });
+  }, { rootMargin: '-15% 0px -70% 0px' });
+  titres.forEach(t => tocObserver.observe(t));
+}
+
+// --- Sommaire general ---------------------------------------------------------------
+// Favoris et "recemment consultes" personnels (brief 3e) : distincts d'"epingle"
+// (editorial, global, pose par un redacteur pour tout le monde) - purement
+// prives, articles et documents confondus (les deux sont de vraies pages).
+// Resolus cote client contre ARTICLES/DOCUMENTS deja charges (loadAll) : une
+// entree qui ne s'y trouve plus (purgee, ou categorie devenue inaccessible)
+// disparait silencieusement, sans jamais avoir besoin d'etre nettoyee cote
+// serveur - la meme discipline qu'ailleurs (rien ne fuit, rien ne casse).
+async function loadMyFavoris() {
+  try { MY_FAVORIS = (await api('/api/prefs')).favoris; } catch (e) { MY_FAVORIS = []; }
+}
+function isFavori(type, id) { return MY_FAVORIS.some(f => f.type === type && f.id === id); }
+async function toggleFavori(type, id) {
+  try {
+    await api('/api/prefs/favoris/' + type + '/' + id, { method: isFavori(type, id) ? 'DELETE' : 'PUT' });
+    await loadMyFavoris();
+  } catch (e) { alert(e.message); }
+}
+// "Recemment consultes" : simple enregistrement, jamais bloquant pour la
+// consultation elle-meme si la requete echoue (page hors ligne, etc.).
+function recordRecent(type, id) {
+  api('/api/prefs/recent', { method: 'POST', body: JSON.stringify({ type, id }) }).catch(() => {});
+}
+function favoriButtonHtml(type, id) {
+  return '<button class="btn secondary small" id="btn-favori" data-fav-type="' + type + '" data-fav-id="' + id + '">' +
+    (isFavori(type, id) ? 'Retirer des favoris' : 'Ajouter aux favoris') + '</button>';
+}
+function wireFavoriButton() {
+  const btn = document.getElementById('btn-favori');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    await toggleFavori(btn.dataset.favType, parseInt(btn.dataset.favId, 10));
+    btn.textContent = isFavori(btn.dataset.favType, parseInt(btn.dataset.favId, 10))
+      ? 'Retirer des favoris' : 'Ajouter aux favoris';
+  });
+}
+
+function resolvePrefEntry(item) {
+  const entite = item.type === 'document' ? DOCUMENTS.find(d => d.id === item.id) : ARTICLES.find(a => a.id === item.id);
+  return entite ? { item, entite } : null;
+}
+function prefItemHtml(x) {
+  const isDoc = x.item.type === 'document';
+  const titre = isDoc ? x.entite.name : x.entite.titre;
+  const attr = isDoc ? 'data-sdoc' : 'data-sart';
+  return '<div class="sum-item"><a href="#" ' + attr + '="' + x.entite.id + '">' + esc(titre) + '</a>' +
+    (x.entite.categoryId ? '<span class="muted"> - ' + esc(catPath(x.entite.categoryId)) + '</span>' : '') + '</div>';
+}
+
+async function loadSummary() {
+  const [data, mesPrefs] = await Promise.all([
+    api('/api/summary'),
+    api('/api/prefs').catch(() => ({ favoris: [], recents: [] }))
+  ]);
+  document.getElementById('summary-totals').textContent =
+    data.totals.articles + ' article(s), ' + data.totals.documents + ' document(s), ' +
+    data.totals.categories + ' catégorie(s)';
+
+  const pinned = data.articles.filter(a => a.epingle);
+  document.getElementById('summary-pinned').innerHTML = pinned.length
+    ? pinned.map(a => '<div class="article-row pinned" data-sart="' + a.id + '">' +
+        '<div class="title">' + esc(a.titre) + '</div>' +
+        '<div class="meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') + '</div>' +
+        '</div>').join('')
+    : '<div class="muted">Aucun article épinglé. Épinglez vos articles de référence pour les retrouver ici.</div>';
+
+  const favoris = mesPrefs.favoris.map(resolvePrefEntry).filter(Boolean);
+  document.getElementById('summary-favoris').innerHTML = favoris.length
+    ? favoris.map(prefItemHtml).join('')
+    : '<div class="muted">Aucun favori pour le moment. Utilisez le bouton dédié sur une fiche pour l’ajouter ici.</div>';
+
+  const persoRecents = mesPrefs.recents.map(resolvePrefEntry).filter(Boolean);
+  document.getElementById('summary-perso-recent').innerHTML = persoRecents.length
+    ? persoRecents.map(prefItemHtml).join('')
+    : '<div class="muted">Vous n’avez encore rien consulté.</div>';
+
+  // Mes articles : necessite createdBy, absent de /api/summary (allege pour la vue
+  // arborescente) mais deja present sur ARTICLES, charge integralement par loadAll().
+  const moi = ME && (ME.displayName || ME.username);
+  const mine = moi ? ARTICLES.filter(a => a.createdBy === moi).sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)).slice(0, 8) : [];
+  document.getElementById('summary-mine').innerHTML = mine.length
+    ? mine.map(a => '<div class="article-row" data-sart="' + a.id + '">' +
+        '<div class="title">' + esc(a.titre) + '</div>' +
+        '<div class="meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') + '</div>' +
+        '</div>').join('')
+    : '<div class="muted">Vous n’avez pas encore rédigé d’article.</div>';
+
+  // arborescence complete avec le contenu de chaque categorie
+  const render = (parentId, depth) => {
+    return CATEGORIES.filter(c => (c.parentId || null) === (parentId || null))
+      .sort((a, b) => a.name.localeCompare(b.name, 'fr'))
+      .map(c => {
+        const arts = data.articles.filter(a => a.categoryId === c.id);
+        const docs = data.documents.filter(d => d.categoryId === c.id);
+        const sous = render(c.id, depth + 1);
+        return '<div class="sum-cat" style="margin-left:' + (depth * 18) + 'px">' +
+          '<div class="sum-cat-head"><a href="#" data-scat="' + c.id + '">' + esc(c.name) + '</a>' +
+          (c.restricted ? ' <span class="lock-mark">[R]</span>' : '') +
+          '<span class="muted"> - ' + arts.length + ' article(s), ' + docs.length + ' document(s)</span></div>' +
+          arts.map(a => '<div class="sum-item"><a href="#" data-sart="' + a.id + '">' + esc(a.titre) + '</a>' +
+            '<span class="badge ' + esc(a.statut) + '">' + esc(STATUS_LABELS[a.statut] || a.statut) + '</span>' +
+            (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') + '</div>').join('') +
+          docs.map(d => '<div class="sum-item"><a href="#" data-sdoc="' + d.id + '">' +
+            esc(d.name) + '</a> <span class="muted">(' + fmtSize(d.size) + ')</span></div>').join('') +
+          '</div>' + sous;
+      }).join('');
+  };
+  const sansCat = data.articles.filter(a => !a.categoryId);
+  document.getElementById('summary-tree').innerHTML = render(null, 0) +
+    (sansCat.length ? '<div class="sum-cat"><div class="sum-cat-head">Sans catégorie</div>' +
+      sansCat.map(a => '<div class="sum-item"><a href="#" data-sart="' + a.id + '">' +
+        esc(a.titre) + '</a></div>').join('') + '</div>' : '');
+
+  const recents = [...data.articles].sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)).slice(0, 8);
+  document.getElementById('summary-recent').innerHTML = recents.length
+    ? recents.map(a => '<div class="sum-item"><a href="#" data-sart="' + a.id + '">' + esc(a.titre) + '</a>' +
+        '<span class="muted"> - ' + fmtDate(a.updatedAt) + ' par ' + esc(a.updatedBy) + '</span></div>').join('')
+    : '<div class="muted">Aucun article pour le moment.</div>';
+
+  document.querySelectorAll('[data-sart]').forEach(el => {
+    el.addEventListener('click', (e) => { e.preventDefault(); goToTab('contenu'); openArticle(parseInt(el.dataset.sart, 10)); });
+  });
+  document.querySelectorAll('[data-sdoc]').forEach(el => {
+    el.addEventListener('click', (e) => { e.preventDefault(); goToTab('contenu'); openDocument(parseInt(el.dataset.sdoc, 10)); });
+  });
+  document.querySelectorAll('[data-scat]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      currentFilter.catId = parseInt(el.dataset.scat, 10);
+      currentFilter.pinned = false;
+      goToTab('contenu');
+      renderSidebar();
+      renderList();
+    });
+  });
+}
+
+// --- Navigation par onglets et par adresse -------------------------------------------
+function goToTab(name) {
+  const btn = document.querySelector('.tab-btn[data-tab="' + name + '"]');
+  if (btn && !btn.classList.contains('active')) btn.click();
+}
+
+// Adresse partageable : #ART-0007 ouvre directement l'article correspondant.
+function openFromHash() {
+  const m = /^#((?:ART|DOC)-\d{1,6})$/i.exec(location.hash || '');
+  if (!m) return false;
+  const ref = m[1].toUpperCase();
+  if (ref.startsWith('ART-')) {
+    const cible = ARTICLES.find(a => a.ref === ref);
+    if (!cible) return false;
+    goToTab('contenu');
+    openArticle(cible.id);
+    return true;
+  }
+  const doc = DOCUMENTS.find(d => d.ref === ref);
+  if (!doc) return false;
+  goToTab('contenu');
+  openDocument(doc.id);
+  return true;
+}
+
+window.addEventListener('beforeunload', (e) => {
+  if (document.getElementById('edit-panel').style.display !== 'none' &&
+      formInitial !== null && formSnapshot() !== formInitial) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
+window.addEventListener('hashchange', () => {
+  if (/^#sec-/.test(location.hash)) return; // ancre interne au sommaire d'article
+  openFromHash();
+});
+
+
+// --- Images dans les articles -----------------------------------------------------
+// Une image est une piece jointe de l'article, referencee par /api/attachments/...
+// Elle herite donc automatiquement du controle d'acces de sa categorie. Aucune
+// image externe n'est acceptee par le serveur (voir INTERNAL_IMG_RE).
+
+// L'article doit exister pour porter une piece jointe : s'il n'est pas encore
+// enregistre, on l'enregistre d'abord, de maniere transparente.
+async function ensureArticleSaved() {
+  if (editingArticleId) return editingArticleId;
+  const titre = document.getElementById('f-titre').value.trim();
+  if (!titre) { alert('Donnez d\u2019abord un titre à l\u2019article : l\u2019image y sera rattachée.'); return null; }
+  const saved = await saveArticle(true);
+  return saved ? saved.id : null;
+}
+
+async function uploadImage(file) {
+  if (!file) return null;
+  if (!file.type.startsWith('image/')) { alert('Ce fichier n\u2019est pas une image.'); return null; }
+  if (file.size > 5 * 1024 * 1024) { alert('Image trop volumineuse (5 Mo maximum).'); return null; }
+  const id = await ensureArticleSaved();
+  if (!id) return null;
+  const data = await readFileAsDataURL(file);
+  const att = await api('/api/articles/' + id + '/attachments', {
+    method: 'POST', body: JSON.stringify({ name: file.name, dataBase64: data })
+  });
+  return { url: '/api/attachments/' + encodeURIComponent(att.file), name: att.name };
+}
+
+function insertImageInEditor(image) {
+  if (!image) return;
+  const format = document.getElementById('f-format').value;
+  if (format === 'markdown') {
+    const zone = document.getElementById('f-contenu-md');
+    const pos = zone.selectionStart || zone.value.length;
+    const balise = '![' + image.name + '](' + image.url + ')';
+    zone.value = zone.value.slice(0, pos) + balise + zone.value.slice(pos);
+    zone.selectionStart = zone.selectionEnd = pos + balise.length;
+    zone.focus();
+    schedulePreview();
+  } else {
+    BlockEditor.insertImageBlock(image.url, image.name);
+  }
+}
+
+async function pickAndInsertImage() {
+  const input = document.getElementById('image-file');
+  input.value = '';
+  input.onchange = async () => {
+    try { insertImageInEditor(await uploadImage(input.files[0])); }
+    catch (e) { alert(e.message); }
+  };
+  input.click();
+}
+
+// Reutiliser une image deja jointe a l'article
+async function pickExistingImage() {
+  if (!editingArticleId) { alert('Enregistrez l\u2019article avant de réutiliser une image jointe.'); return; }
+  try {
+    const images = await api('/api/articles/' + editingArticleId + '/images');
+    if (!images.length) { alert('Aucune image n\u2019est encore jointe à cet article.'); return; }
+    const liste = images.map((im, i) => (i + 1) + '. ' + im.name).join('\n');
+    const choix = prompt('Numéro de l\u2019image à insérer :\n\n' + liste, '1');
+    const idx = parseInt(choix, 10) - 1;
+    if (images[idx]) insertImageInEditor(images[idx]);
+  } catch (e) { alert(e.message); }
+}
+
+// Coller ou glisser-deposer une image directement dans l'editeur
+async function handleImageDrop(e) {
+  const fichiers = [...((e.dataTransfer || e.clipboardData || {}).files || [])];
+  const image = fichiers.find(f => f.type.startsWith('image/'));
+  if (!image) return;
+  e.preventDefault();
+  try { insertImageInEditor(await uploadImage(image)); } catch (err) { alert(err.message); }
+}
+
+// --- Page d'un document (visionneuse) ------------------------------------------------
+async function openDocument(id) {
+  try {
+    const doc = await api('/api/documents/' + id);
+    currentArticleId = null;
+    currentDocId = id;
+    showPage();
+    if (location.hash.toUpperCase() !== '#' + doc.ref) history.replaceState(null, '', '#' + doc.ref);
+    renderDocumentPage(doc);
+  } catch (e) { alert(e.message); }
+}
+
+function viewerHtml(doc) {
+  const url = '/api/documents/' + doc.id + '/file';
+  if (doc.vue === 'pdf') {
+    return '<iframe class="viewer-pdf" src="' + url + '#view=FitH" title="' + esc(doc.name) + '"></iframe>' +
+      '<div class="muted" style="margin-top:6px">Si le document ne s\u2019affiche pas, votre navigateur ne dispose ' +
+      'pas de lecteur PDF intégré : utilisez le bouton Télécharger.</div>';
+  }
+  if (doc.vue === 'image') return '<img class="viewer-image" src="' + url + '" alt="' + esc(doc.name) + '">';
+  if (doc.vue === 'video') return '<video class="viewer-media" src="' + url + '" controls></video>';
+  if (doc.vue === 'audio') return '<audio class="viewer-media" src="' + url + '" controls></audio>';
+  if (doc.vue === 'texte') return '<pre class="viewer-texte" id="viewer-texte">Chargement...</pre>';
+  return '<div class="viewer-none"><p>Ce type de fichier ne peut pas être affiché dans le navigateur.</p>' +
+    '<p class="muted">Les formats bureautiques (Word, Excel, PowerPoint), les archives et les fichiers ' +
+    'pouvant contenir du code exécutable (HTML, SVG) sont uniquement téléchargeables, par choix de sécurité.</p></div>';
+}
+
+async function renderDocumentPage(doc) {
+  const view = document.getElementById('article-view');
+  view.style.display = '';
+  let actions = '<a class="btn primary small" style="text-decoration:none" href="/api/documents/' + doc.id +
+      '/file?download=1">Télécharger</a> ';
+  if (doc.vue !== 'telechargement') {
+    actions += '<a class="btn secondary small" style="text-decoration:none" target="_blank" rel="noopener" ' +
+      'href="/api/documents/' + doc.id + '/file">Ouvrir dans un onglet</a> ';
+  }
+  if (canWrite()) actions += '<button class="btn secondary small" id="btn-doc-edit">Modifier la fiche</button> ';
+  if (isAdmin()) actions += '<button class="btn danger small" id="btn-doc-del">Mettre à la corbeille</button> ';
+  actions += favoriButtonHtml('document', doc.id) + ' ';
+  actions += '<button class="btn secondary small" id="btn-back-list">Retour à la liste</button>';
+
+  view.innerHTML = '<div class="article-view doc-view">' +
+    '<div class="breadcrumb">' + breadcrumb(doc.categoryId) + '</div>' +
+    '<div class="doc-hero">' +
+      '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">' +
+        '<h1 style="flex:1">' + esc(doc.name) + '<span class="badge format">' +
+          esc((doc.extension || '').replace('.', '').toUpperCase() || 'FICHIER') + '</span></h1>' +
+        '<div>' + actions + '</div>' +
+      '</div>' +
+      '<div class="muted doc-meta-line">' + esc(doc.ref) + ' - ' + fmtSize(doc.size) +
+        ' - déposé par ' + esc(doc.by) + ' le ' + fmtDate(doc.at) +
+        (doc.updatedBy ? ' - modifié par ' + esc(doc.updatedBy) + ' le ' + fmtDate(doc.updatedAt) : '') +
+        ' - <a href="#' + esc(doc.ref) + '" class="permalink">lien direct</a></div>' +
+      (doc.description ? '<p class="doc-description">' + esc(doc.description) + '</p>' : '') +
+      ((doc.tags || []).length ? '<div style="margin-bottom:2px">' +
+        doc.tags.map(t => '<span class="tag-chip tag-chip-link" data-tag="' + esc(t) + '">' + esc(t) + '</span>').join('') + '</div>' : '') +
+    '</div>' +
+    '<div class="viewer doc-preview-card">' + viewerHtml(doc) + '</div>' +
+  '</div>';
+
+  if (doc.vue === 'texte') {
+    try {
+      const res = await win_fetch('/api/documents/' + doc.id + '/file');
+      const texte = await res.text();
+      const cible = document.getElementById('viewer-texte');
+      if (cible) cible.textContent = texte.slice(0, 200000);
+    } catch (e) {
+      const cible = document.getElementById('viewer-texte');
+      if (cible) cible.textContent = 'Lecture impossible : ' + e.message;
+    }
+  }
+
+  const back = document.getElementById('btn-back-list');
+  if (back) back.addEventListener('click', closeView);
+  const ed = document.getElementById('btn-doc-edit');
+  if (ed) ed.addEventListener('click', () => startDocEdit(DOCUMENTS.find(d => d.id === doc.id) || doc));
+  const del = document.getElementById('btn-doc-del');
+  if (del) del.addEventListener('click', async () => { await deleteDoc(doc.id); closeView(); });
+  wireFavoriButton();
+  recordRecent('document', doc.id);
+  view.querySelectorAll('[data-tag]').forEach(chip => {
+    chip.addEventListener('click', () => browseTag(chip.dataset.tag).catch(e => alert(e.message)));
+  });
+  document.querySelectorAll('#article-view .breadcrumb a[data-bcat]').forEach(a => {
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      currentFilter.catId = a.dataset.bcat ? parseInt(a.dataset.bcat, 10) : undefined;
+      closeView();
+      renderSidebar();
+      renderList();
+    });
+  });
+}
+
+// fetch nu (sans en-tete JSON) pour recuperer un fichier texte
+function win_fetch(url) { return fetch(url); }
+
+// --- Bascule entre les trois vues : liste, page, edition ---------------------------------
+// L'edition se fait DANS la page (pas de fenetre modale) : le formulaire est un
+// panneau a part entiere qui remplace la liste et la fiche.
+// Quitter l'edition en cours, en demandant confirmation si des modifications
+// ne sont pas enregistrees. Renvoie false si l'utilisateur renonce a quitter.
+function leaveEditIfNeeded() {
+  const enEdition = document.getElementById('edit-panel').style.display !== 'none';
+  if (!enEdition) return true;
+  if (formInitial !== null && formSnapshot() !== formInitial &&
+      !confirm('Des modifications ne sont pas enregistrées. Quitter l\u2019édition sans les conserver ?')) {
+    return false;
+  }
+  formInitial = null;
+  clearDraft();
+  return true;
+}
+
+function setView(vue) {
+  const panneaux = {
+    liste: 'list-panel',
+    page: 'article-view',
+    edition: 'edit-panel',
+    editionDoc: 'doc-edit-panel'
+  };
+  Object.entries(panneaux).forEach(([nom, id]) => {
+    document.getElementById(id).style.display = (nom === vue) ? '' : 'none';
+  });
+  if (vue !== 'liste') document.getElementById('search-results').style.display = 'none';
+  window.scrollTo(0, 0);
+}
+
+function showPage() { setView('page'); }
+
+function showList() {
+  setView('liste');
+  document.getElementById('article-view').innerHTML = '';
+}
+
+
+// --- Rapport d'entretien --------------------------------------------------------------
+async function loadMaintenance() {
+  const jours = document.getElementById('maint-jours').value;
+  const d = await api('/api/maintenance?jours=' + encodeURIComponent(jours));
+
+  const lignesArticles = (liste, extra) => liste.length
+    ? liste.map(a => '<div class="sum-item"><a href="#" data-mart="' + a.id + '">' + esc(a.titre) + '</a>' +
+        ' <span class="muted">(' + esc(a.ref) +
+        (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : ' - sans catégorie') +
+        (extra ? ' - ' + extra(a) : '') + ')</span></div>').join('')
+    : '<div class="muted">Rien à signaler.</div>';
+
+  const sections = [
+    { cle: 'liensMorts', titre: 'Liens internes morts', gravite: 'alerte',
+      aide: 'Ces articles citent une référence qui n\u2019existe plus ou n\u2019est pas accessible.',
+      rendu: () => lignesArticles(d.liensMorts, a => 'cible : ' + a.cibles.join(', ')) },
+    { cle: 'revueDepassee', titre: 'Date de revue dépassée', gravite: 'alerte',
+      aide: 'Rappel de relecture posé explicitement par l’auteur (champ « Date de revue »), désormais dépassé — distinct de la détection par inactivité ci-dessous.',
+      rendu: () => lignesArticles(d.revueDepassee, a => 'revue prévue le ' + fmtDateOnly(a.dateRevue)) },
+    { cle: 'aRevoir', titre: 'Articles publiés à relire', gravite: 'attention',
+      aide: 'Publiés et non modifiés depuis la période choisie : leur contenu peut être périmé.',
+      rendu: () => lignesArticles(d.aRevoir, a => 'modifié le ' + fmtDate(a.updatedAt)) },
+    { cle: 'brouillonsAnciens', titre: 'Brouillons oubliés', gravite: 'attention',
+      aide: 'Brouillons sans modification depuis plus de 30 jours : à publier ou à supprimer.',
+      rendu: () => lignesArticles(d.brouillonsAnciens, a => 'depuis le ' + fmtDate(a.updatedAt)) },
+    { cle: 'vides', titre: 'Articles quasiment vides', gravite: 'attention',
+      aide: 'Moins de 40 caractères de texte : coquilles laissées en place.',
+      rendu: () => lignesArticles(d.vides) },
+    { cle: 'orphelins', titre: 'Articles publiés que personne ne cite', gravite: 'info',
+      aide: 'Aucun autre article ne pointe vers eux et ils ne sont pas épinglés : difficiles à trouver autrement que par la recherche.',
+      rendu: () => lignesArticles(d.orphelins) },
+    { cle: 'sansCategorie', titre: 'Contenu sans catégorie', gravite: 'info',
+      aide: 'Rangé nulle part, donc visible par tout le monde : à vérifier si le contenu est sensible.',
+      rendu: () => (d.sansCategorie.articles.length + d.sansCategorie.documents.length)
+        ? lignesArticles(d.sansCategorie.articles) +
+          d.sansCategorie.documents.map(x => '<div class="sum-item"><a href="#" data-mdoc="' + x.id + '">' +
+            esc(x.name) + '</a> <span class="muted">(' + esc(x.ref) + ')</span></div>').join('')
+        : '<div class="muted">Rien à signaler.</div>' },
+    { cle: 'sansTag', titre: 'Articles sans tag', gravite: 'info',
+      aide: 'Les tags alimentent la recherche par filtre.',
+      rendu: () => lignesArticles(d.sansTag) },
+    { cle: 'imagesInutilisees', titre: 'Images jointes non insérées', gravite: 'info',
+      aide: 'Téléversées mais absentes du contenu : elles occupent de l\u2019espace pour rien.',
+      rendu: () => d.imagesInutilisees.length
+        ? d.imagesInutilisees.map(x => '<div class="sum-item"><a href="#" data-mart="' + x.id + '">' +
+            esc(x.titre) + '</a> <span class="muted">(' + esc(x.fichier) + ', ' + fmtSize(x.taille) + ')</span></div>').join('')
+        : '<div class="muted">Rien à signaler.</div>' },
+    { cle: 'categoriesVides', titre: 'Catégories vides', gravite: 'info',
+      aide: 'Ni contenu ni sous-catégorie : à supprimer ou à alimenter.',
+      rendu: () => d.categoriesVides.length
+        ? d.categoriesVides.map(c => '<div class="sum-item">' + esc(catPath(c.id) || c.name) + '</div>').join('')
+        : '<div class="muted">Rien à signaler.</div>' }
+  ];
+
+  const compte = (s) => s.cle === 'sansCategorie'
+    ? d.sansCategorie.articles.length + d.sansCategorie.documents.length
+    : (d[s.cle] || []).length;
+  const totalPoints = sections.reduce((n, s) => n + compte(s), 0);
+
+  document.getElementById('maint-summary').innerHTML =
+    '<div class="maint-kpis">' +
+      '<div class="maint-kpi"><div class="v">' + d.totaux.articles + '</div><div class="l">articles</div></div>' +
+      '<div class="maint-kpi"><div class="v">' + d.totaux.documents + '</div><div class="l">documents</div></div>' +
+      '<div class="maint-kpi' + (totalPoints ? ' warn' : ' ok') + '"><div class="v">' + totalPoints +
+        '</div><div class="l">point(s) à traiter</div></div>' +
+    '</div>' +
+    (totalPoints ? '' : '<div class="muted" style="margin-top:8px">La base est saine, rien à corriger.</div>');
+
+  document.getElementById('maint-sections').innerHTML = sections.map(s => {
+    const n = compte(s);
+    return '<div class="panel maint-section ' + s.gravite + (n ? '' : ' vide') + '">' +
+      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+        '<h2 style="margin:0;flex:1">' + esc(s.titre) + '</h2>' +
+        '<span class="badge ' + (n ? 'archive' : 'publie') + '">' + n + '</span></div>' +
+      '<div class="muted" style="margin:6px 0 10px 0">' + s.aide + '</div>' +
+      s.rendu() + '</div>';
+  }).join('');
+
+  document.querySelectorAll('[data-mart]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      goToTab('contenu');
+      openArticle(parseInt(el.dataset.mart, 10));
+    });
+  });
+  document.querySelectorAll('[data-mdoc]').forEach(el => {
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      goToTab('contenu');
+      openDocument(parseInt(el.dataset.mdoc, 10));
+    });
+  });
+}
+
+// --- Bandeau d'accueil du sommaire (elements statiques, cables une seule fois) ----
+document.querySelectorAll('[data-hero-goto]').forEach(btn => {
+  btn.addEventListener('click', () => goToTab(btn.dataset.heroGoto));
+});
+document.getElementById('home-search-focus').addEventListener('click', () => {
+  document.getElementById('search').focus();
+});
+
+// --- Onglets et initialisation ---------------------------------------------------
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!leaveEditIfNeeded()) return;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    ['sommaire', 'contenu', 'graphe', 'historique', 'entretien', 'corbeille', 'utilisateurs'].forEach(t => {
+      document.getElementById('tab-' + t).style.display = t === btn.dataset.tab ? '' : 'none';
+    });
+    if (btn.dataset.tab === 'sommaire') loadSummary().catch(e => alert(e.message));
+    if (btn.dataset.tab === 'graphe') renderGraph();
+    if (btn.dataset.tab === 'historique') loadHistory().catch(e => alert(e.message));
+    if (btn.dataset.tab === 'entretien') loadMaintenance().catch(e => alert(e.message));
+    if (btn.dataset.tab === 'corbeille') loadTrash().catch(e => alert(e.message));
+    if (btn.dataset.tab === 'utilisateurs') {
+      loadUsers().catch(e => alert(e.message));
+      loadBackups().catch(e => alert(e.message));
+      loadTemplatesTable().catch(e => alert(e.message));
+      loadSettings().catch(() => { /* reglages indisponibles */ });
+    }
+  });
+});
+
+let searchTimer = null;
+document.getElementById('search').addEventListener('input', (e) => {
+  const q = e.target.value;
+  currentFilter.search = q;
+  clearTimeout(searchTimer);
+  if (q.trim().length < 2) { showSearchResults(null); renderList(); return; }
+  // recherche cote serveur (contenu complet), temporisee
+  searchTimer = setTimeout(() => runSearch(q), 300);
+});
+document.getElementById('filter-status').addEventListener('change', (e) => {
+  currentFilter.status = e.target.value;
+  renderList();
+});
+document.getElementById('filter-type').addEventListener('change', (e) => {
+  currentFilter.type = e.target.value;
+  renderList();
+});
+document.getElementById('f-contenu-md').addEventListener('input', schedulePreview);
+document.getElementById('btn-md-image').addEventListener('click', pickAndInsertImage);
+// coller ou glisser-deposer une image dans l'un ou l'autre editeur
+['f-contenu', 'f-contenu-md'].forEach(id => {
+  const zone = document.getElementById(id);
+  zone.addEventListener('paste', handleImageDrop);
+  zone.addEventListener('drop', handleImageDrop);
+  zone.addEventListener('dragover', (e) => e.preventDefault());
+});
+document.getElementById('btn-toggle-preview').addEventListener('click', () => {
+  previewVisible = !previewVisible;
+  document.getElementById('md-split').classList.toggle('no-preview', !previewVisible);
+  document.getElementById('btn-toggle-preview').textContent =
+    previewVisible ? 'Masquer l\u2019aperçu' : 'Afficher l\u2019aperçu';
+  if (previewVisible) refreshPreview();
+});
+document.getElementById('btn-new').addEventListener('click', () => startArticleEdit(null));
+document.getElementById('f-template').addEventListener('change', (e) => {
+  applyTemplate(parseInt(e.target.value, 10));
+});
+document.getElementById('maint-jours').addEventListener('change', () => loadMaintenance().catch(e => alert(e.message)));
+document.getElementById('btn-maint-refresh').addEventListener('click', () => loadMaintenance().catch(e => alert(e.message)));
+document.getElementById('btn-adv-toggle').addEventListener('click', () => {
+  const p = document.getElementById('adv-search');
+  const ouvert = p.style.display === 'none';
+  p.style.display = ouvert ? '' : 'none';
+  if (ouvert) fillFacets();
+});
+document.getElementById('btn-export-branch').addEventListener('click', () => {
+  // page imprimable produite par le serveur, comme l'export d'un seul article
+  // (btn-print) : l'utilisateur choisit "Enregistrer au format PDF" dans la boite
+  // d'impression du navigateur.
+  if (typeof currentFilter.catId === 'number') {
+    window.open('/api/categories/' + currentFilter.catId + '/export-pdf', '_blank', 'noopener');
+  }
+});
+document.getElementById('btn-adv-reset').addEventListener('click', () => {
+  ['adv-cat', 'adv-tag', 'adv-auteur', 'adv-statut', 'adv-format', 'adv-jours', 'adv-type']
+    .forEach(id => { document.getElementById(id).value = ''; });
+  const q = document.getElementById('search').value;
+  if (q.trim().length >= 2) runSearch(q); else { showSearchResults(null); renderList(); }
+});
+['adv-cat', 'adv-tag', 'adv-auteur', 'adv-statut', 'adv-format', 'adv-jours', 'adv-type'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => {
+    const q = document.getElementById('search').value;
+    // les filtres peuvent s'utiliser seuls, sans terme de recherche
+    if (q.trim().length >= 2 || advActifs()) runSearch(q);
+    else { showSearchResults(null); renderList(); }
+  });
+});
+document.getElementById('btn-import-md').addEventListener('click', () => document.getElementById('md-files').click());
+document.getElementById('btn-new-doc').addEventListener('click', () => startDocEdit(null));
+document.getElementById('btn-save-article').addEventListener('click', () => saveArticle(false));
+document.getElementById('btn-cancel-article').addEventListener('click', () => {
+  if (formInitial !== null && formSnapshot() !== formInitial &&
+      !confirm('Des modifications ne sont pas enregistrées. Quitter l\u2019édition sans les conserver ?')) return;
+  formInitial = null;
+  clearDraft();
+  if (editingArticleId) openArticle(editingArticleId);
+  else { closeView(); showList(); }
+});
+document.getElementById('btn-save-doc').addEventListener('click', saveDoc);
+// Raccourcis globaux : Ctrl+S (enregistrer en edition) et Ctrl+K ou / (focus
+// recherche globale hors champ de saisie).
+document.addEventListener('keydown', (e) => {
+  const touche = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && touche === 's') {
+    if (document.getElementById('edit-panel').style.display !== 'none') { e.preventDefault(); saveArticle(false); }
+    else if (document.getElementById('doc-edit-panel').style.display !== 'none') { e.preventDefault(); saveDoc(); }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && touche === 'k') {
+    e.preventDefault();
+    const champ = document.getElementById('search');
+    if (champ) { champ.focus(); champ.select(); }
+    return;
+  }
+  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const t = e.target;
+    const enSaisie = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    if (!enSaisie) {
+      e.preventDefault();
+      const champ = document.getElementById('search');
+      if (champ) { champ.focus(); champ.select(); }
+    }
+  }
+});
+document.getElementById('btn-cancel-doc').addEventListener('click', () => {
+  if (editingDocId) openDocument(editingDocId); else showList();
+});
+document.getElementById('btn-cat-save').addEventListener('click', saveCat);
+document.getElementById('btn-cat-reset').addEventListener('click', () => { editingCatId = null; fillCatForm(); });
+document.getElementById('btn-close-cats').addEventListener('click', () => {
+  document.getElementById('modal-cats').classList.remove('open');
+});
+document.getElementById('btn-close-revisions').addEventListener('click', () => {
+  document.getElementById('modal-revisions').classList.remove('open');
+});
+document.getElementById('btn-save-settings').addEventListener('click', async () => {
+  const titre = document.getElementById('set-title').value.trim();
+  if (!titre) { alert('Le titre est obligatoire'); return; }
+  const commentsEnabled = document.getElementById('set-comments').checked;
+  try {
+    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ title: titre, commentsEnabled }) });
+    await loadSettings();
+    notify('Réglages enregistrés.');
+  } catch (e) { alert(e.message); }
+});
+document.getElementById('btn-new-backup').addEventListener('click', async () => {
+  try {
+    const out = await api('/api/backups', { method: 'POST' });
+    notify('Sauvegarde créée : ' + out.file);
+    await loadBackups();
+  } catch (e) { alert(e.message); }
+});
+document.getElementById('btn-new-group').addEventListener('click', () => openGroupModal(null));
+document.getElementById('btn-save-group').addEventListener('click', saveGroup);
+document.getElementById('btn-cancel-group').addEventListener('click', () => {
+  document.getElementById('modal-group').classList.remove('open');
+});
+
+(async function init() {
+  try {
+    ME = await api('/api/me');
+    // Theme partage (OSM-ANNUAIRE) : cle absente -> variable statique d'osm-theme.css
+    // inchangee. Meme technique que applyThemeVars d'OSM-DASHBOARD (values deja
+    // resolues cote annuaire : pas de table de polices/palettes a dupliquer ici).
+    if (ME.theme) {
+      const t = ME.theme, root = document.documentElement.style;
+      if (t.bg) root.setProperty('--bg-color', t.bg);
+      if (t.cardBg) root.setProperty('--card-bg', t.cardBg);
+      if (t.text) root.setProperty('--text-main', t.text);
+      if (t.muted) root.setProperty('--text-muted', t.muted);
+      if (t.primary) root.setProperty('--primary-color', t.primary);
+      if (t.font) root.setProperty('--font-family', t.font);
+      if (t.radius) root.setProperty('--card-radius', t.radius + 'px');
+    }
+    document.getElementById('user-info').textContent =
+      (ME.displayName || ME.username) + ' (' + (ROLE_LABELS[ME.role] || ME.role) + ')';
+    if (ME.defaultPassword) document.getElementById('default-pass-banner').style.display = '';
+    if (canWrite()) document.getElementById('tab-maint').style.display = '';
+    if (isAdmin()) {
+      document.getElementById('tab-users').style.display = '';
+      document.getElementById('tab-trash').style.display = '';
+    }
+    await loadTemplates();
+    setupExportImport();
+    await loadSettings();
+    await loadAll();
+    await loadSummary();
+    openFromHash();   // adresse partageable du type #ART-0007
+  } catch (e) {
+    // redirection deja geree par api() en cas de 401
+  }
+})();

@@ -1,15 +1,16 @@
 {
   "name": "osm-bdc",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "OSM-BDC - Base de connaissance de la suite OSM",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node tests/test-conventions.js && bash tests/test-api.sh && node tests/test-front.js",
+    "test": "node tests/test-conventions.js && node --test tests/test-unit.js && bash tests/test-api.sh && node tests/test-front.js",
+    "test:unit": "node --test tests/test-unit.js",
     "test:front": "node tests/test-front.js",
     "test:conventions": "node tests/test-conventions.js",
     "test:oidc": "bash tests/test-oidc.sh",
-    "test:all": "node tests/test-conventions.js && bash tests/test-api.sh && node tests/test-front.js && bash tests/test-oidc.sh"
+    "test:all": "node tests/test-conventions.js && node --test tests/test-unit.js && bash tests/test-api.sh && node tests/test-front.js && bash tests/test-oidc.sh"
   },
   "engines": {
     "node": ">=18"

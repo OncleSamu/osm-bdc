@@ -49,6 +49,16 @@ const { buildSsoResolver } = require('./lib/common/sso');
 const { buildOidcClient } = require('./lib/common/oidc');
 const { requireToolEnabled } = require('./lib/common/toolgate');
 
+// Modules metiers propres a OSM-BDC (logique pure et testable unitairement)
+const {
+  todayIsoLocal, stripHtml, foldAccents, extractSnippet, parseQuery,
+  linkInternalRefs, refsCitedBy, sanitizeCommentText
+} = require('./lib/text');
+const { NEVER_INLINE, fileKind, sendFile, writeBinaryAtomic, copyDirInto } = require('./lib/files');
+const { SCHEMA_VERSION, defaultTemplates, migrateStateObject } = require('./lib/migrations');
+const { printableHtml, branchPrintableHtml } = require('./lib/print');
+void NEVER_INLINE; // reference conservee pour la verification S18 de test-conventions.js
+
 const PORT = parseInt(process.env.PORT || '3005', 10);
 const DATA_DIR = path.resolve(process.env.OSM_DATA_DIR || path.join(__dirname, 'data'));
 const APP_TITLE = process.env.APP_TITLE || 'OSM-BDC';
@@ -112,14 +122,7 @@ const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const TRASH_RETENTION_DAYS = parseInt(process.env.TRASH_RETENTION_DAYS || '30', 10);
 const ARTICLE_STATUS = ['brouillon', 'publie', 'archive'];
 const ARTICLE_FORMATS = ['html', 'markdown'];
-// Version de schema que CE code sait lire et migrer (AUDIT-STABILITE-1.0.md,
-// point 3 : garantie de migration figee pour la 1.0). Un bdc.json ou un import
-// avec meta.version superieure appartient a un code plus recent que celui-ci -
-// le lire quand meme risquerait de mal interpreter une forme inconnue plutot
-// que de migrer une forme connue. Faire evoluer le schema : ajouter une
-// migration SCHEMA_VERSION -> SCHEMA_VERSION+1 dans migrateStateObject, puis
-// incrementer cette constante - jamais modifier une migration deja livree.
-const SCHEMA_VERSION = 4;
+// SCHEMA_VERSION et defaultTemplates() vivent dans lib/migrations.js.
 
 // ---------------------------------------------------------------------------
 // Persistance : fichiers JSON, ecritures atomiques (tmp + rename)
@@ -138,103 +141,6 @@ function newId() {
   const now = Date.now();
   lastGeneratedId = now > lastGeneratedId ? now : lastGeneratedId + 1;
   return lastGeneratedId;
-}
-
-// Modeles de page fournis au premier demarrage : squelettes destines a garder
-// une base homogene quand plusieurs personnes redigent (equivalent des modeles
-// de page de Confluence). Ils sont modifiables et supprimables.
-function defaultTemplates() {
-  return [
-    {
-      id: 1, nom: 'Note',
-      description: 'Article court : une information, une explication, une astuce.',
-      format: 'markdown',
-      contenu: [
-        '## En bref', '', 'Résumer en deux phrases ce qu\'il faut retenir.', '',
-        '## Détail', '', 'Développer ici.', '',
-        '## À retenir', '', '- Point 1', '- Point 2'
-      ].join('\n')
-    },
-    {
-      id: 2, nom: 'Procédure',
-      description: 'Mode opératoire pas à pas, avec prérequis et points de contrôle.',
-      format: 'markdown',
-      contenu: [
-        '## Objet', '', 'Décrire en une phrase ce que permet cette procédure.', '',
-        '## Périmètre et prérequis', '', '- Concerne :', '- Droits nécessaires :',
-        '- Outils requis :', '', '## Étapes', '',
-        '| Étape | Action | Résultat attendu |', '|---|---|---|',
-        '| 1 |  |  |', '| 2 |  |  |', '',
-        '## Points de contrôle', '', '- [ ] Vérification 1', '- [ ] Vérification 2', '',
-        '## En cas de problème', '', 'Conduite à tenir, personne à prévenir.', '',
-        '## Références', '', '- Documents liés :'
-      ].join('\n')
-    },
-    {
-      id: 3, nom: 'Compte rendu de réunion',
-      description: 'Participants, points abordés, décisions et actions à suivre.',
-      format: 'markdown',
-      contenu: [
-        '## Cadre', '', '- Date :', '- Participants :', '- Objet :', '',
-        '## Points abordés', '', '### Point 1', '', 'Éléments présentés et échanges.', '',
-        '## Décisions', '', '| Décision | Responsable | Échéance |', '|---|---|---|',
-        '|  |  |  |', '',
-        '## Actions à suivre', '', '- [ ] Action 1 — responsable — échéance', '',
-        '## Prochaine réunion', '', 'Date prévisionnelle :'
-      ].join('\n')
-    },
-    {
-      id: 4, nom: 'Fiche de configuration',
-      description: 'Paramétrage d\'un service ou d\'un équipement, en vue d\'une reconstruction.',
-      format: 'markdown',
-      contenu: [
-        '## Identification', '', '- Service ou équipement :', '- Version :',
-        '- Responsable :', '- Criticité :', '',
-        '## Architecture', '', 'Schéma ou description des flux et dépendances.', '',
-        '## Paramétrage', '', '```', 'configuration à reporter ici', '```', '',
-        '## Comptes et accès', '', 'Ne jamais consigner de mot de passe ici : indiquer où il est stocké.', '',
-        '## Sauvegarde et restauration', '', '- Ce qui est sauvegardé :',
-        '- Fréquence :', '- Procédure de restauration :', '',
-        '## Journalisation et supervision', '', '- Journaux produits :', '- Alertes configurées :'
-      ].join('\n')
-    },
-    {
-      id: 5, nom: 'Document de référence (politique, plan)',
-      description: 'Document normatif à cycle de vie : politique, plan, charte. Adapté à une PSSI, un PCA ou un PRA.',
-      format: 'markdown',
-      contenu: [
-        '## Objet et portée', '', 'Ce que couvre ce document, et ce qu\'il ne couvre pas.', '',
-        '## Documents de référence', '', '- Textes, normes ou documents internes applicables :', '',
-        '## Rôles et responsabilités', '',
-        '| Rôle | Responsabilité |', '|---|---|', '|  |  |', '',
-        '## Contenu', '', '### Chapitre 1', '', 'Règles, exigences ou dispositions.', '',
-        '## Mise en oeuvre', '', '- Moyens :', '- Échéances :', '',
-        '## Contrôle et mesure', '', 'Comment vérifier que le document est appliqué.', '',
-        '## Cycle de vie', '',
-        '| Version | Date | Auteur | Nature de la modification | Validé par |',
-        '|---|---|---|---|---|', '| 1.0 |  |  | Création |  |', '',
-        'Périodicité de revue : à préciser (annuelle par défaut).'
-      ].join('\n')
-    },
-    {
-      id: 6, nom: 'Fiche de test ou d\'exercice',
-      description: 'Trace d\'un test ou d\'un exercice : scénario, déroulé, écarts constatés, suites.',
-      format: 'markdown',
-      contenu: [
-        '## Cadre du test', '', '- Date :', '- Type (test technique, exercice, simulation) :',
-        '- Participants :', '- Objectif :', '',
-        '## Scénario', '', 'Situation simulée et hypothèses retenues.', '',
-        '## Déroulé', '',
-        '| Heure | Événement ou action | Observation |', '|---|---|---|', '|  |  |  |', '',
-        '## Résultats', '', '- Objectif atteint : oui / non / partiellement',
-        '- Durée constatée :', '- Écart par rapport à la cible :', '',
-        '## Écarts et points à corriger', '',
-        '| Écart | Gravité | Action corrective | Responsable | Échéance |',
-        '|---|---|---|---|---|', '|  |  |  |  |  |', '',
-        '## Conclusion', '', 'Ce qui a fonctionné, ce qui doit être revu avant le prochain test.'
-      ].join('\n')
-    }
-  ];
 }
 
 // AUDIT-STABILITE-1.0.md point 1.2 : readJSON confond "fichier absent" (premier
@@ -411,84 +317,11 @@ function addHistory(user, action, item, details, opts) {
 }
 
 // ---------------------------------------------------------------------------
-// Migrations de schema (v1 -> v4 = SCHEMA_VERSION)
+// Migrations de schema au demarrage (logique pure dans lib/migrations.js)
 // ---------------------------------------------------------------------------
-// Fonctions pures (aucun saveState/saveHistory ici) : le meme chemin est
-// emprunte au demarrage (sur bdc.json charge depuis disque) et par
-// /api/import (sur le state recu dans la requete), pour qu'un etat marque
-// "v4" le soit reellement dans les deux cas plutot que juste etiquete comme
-// tel (AUDIT-STABILITE-1.0.md, points 1.4 et 3 : garantie de migration figee
-// pour la 1.0). Ne jamais modifier une migration deja livree ici : le jour ou
-// le schema change encore, ajouter le prochain palier (SCHEMA_VERSION -> +1)
-// a la suite et incrementer SCHEMA_VERSION.
-
-function migrateHistoryEntries(list) {
-  (list || []).forEach(h => {
-    // v1 : champ articleId, remplace par itemId (generalise a tout element).
-    if (h.articleId !== undefined) { h.itemId = h.articleId; delete h.articleId; }
-  });
-  return list;
-}
-
-function migrateStateObject(s, historyList) {
-  s.meta = s.meta || {};
-
-  // v1 -> v2 : meta.counter + meta.categories (chaines) + articles.categorie
-  // (chaine), pas de documents, pas de format, historique avec champ articleId.
-  if (!s.meta.version || s.meta.version < 2) {
-    console.log('[OSM-BDC] Migration du modèle v1 vers v2');
-    const map = {};
-    s.categories = (s.meta.categories || []).map(name => {
-      const cat = { id: newId() + Object.keys(map).length, name, parentId: null, groupIds: [] };
-      map[name] = cat.id;
-      return cat;
-    });
-    delete s.meta.categories;
-    s.meta.counterArt = s.meta.counter || 0;
-    delete s.meta.counter;
-    s.meta.counterDoc = 0;
-    s.documents = Array.isArray(s.documents) ? s.documents : [];
-    (s.articles || []).forEach(a => {
-      if (a.categorie && !map[a.categorie]) {
-        const cat = { id: newId() + Object.keys(map).length, name: a.categorie, parentId: null, groupIds: [] };
-        map[a.categorie] = cat.id;
-        s.categories.push(cat);
-      }
-      a.categoryId = a.categorie ? map[a.categorie] : null;
-      delete a.categorie;
-      a.format = 'html';
-      a.contenuHtml = a.contenu || '';
-    });
-    migrateHistoryEntries(historyList);
-    s.meta.version = 2;
-  }
-
-  // v2 -> v3 : corbeille (soft-delete).
-  if (s.meta.version < 3) {
-    console.log('[OSM-BDC] Migration du modèle v2 vers v3 (corbeille)');
-    (s.articles || []).forEach(a => {
-      if (a.deleted === undefined) { a.deleted = false; a.deletedAt = null; a.deletedBy = null; }
-    });
-    (s.documents || []).forEach(d => {
-      if (d.deleted === undefined) { d.deleted = false; d.deletedAt = null; d.deletedBy = null; }
-    });
-    s.meta.version = 3;
-  }
-
-  // v3 -> v4 : modeles de page.
-  if (s.meta.version < 4) {
-    console.log('[OSM-BDC] Migration du modèle v3 vers v4 (modèles de page)');
-    if (!Array.isArray(s.templates)) s.templates = defaultTemplates();
-    s.meta.counterTpl = s.templates.length;
-    s.meta.version = 4;
-  }
-
-  return s;
-}
-
 {
   const versionAvant = state.meta.version;
-  migrateStateObject(state, history);
+  migrateStateObject(state, history, newId);
   if (state.meta.version !== versionAvant) { saveState(); saveHistory(); }
 }
 
@@ -496,44 +329,12 @@ function migrateStateObject(s, historyList) {
 // Assainissement HTML [S9/S19] : common/sanitize.js (liste blanche partagee,
 // implementation de reference). INTERNAL_IMG_RE reste propre a OSM-BDC : ce
 // sont ses propres chemins de pieces jointes et de documents.
+// stripHtml, linkInternalRefs et refsCitedBy vivent dans lib/text.js ;
+// fileKind et sendFile vivent dans lib/files.js.
 // ---------------------------------------------------------------------------
 
 const INTERNAL_IMG_RE = /^\/api\/(attachments\/[^"'\s]+|documents\/\d+\/file)(\?[\w=&%.-]*)?$/;
 const sanitizeHtml = buildSanitizer({ internalImgPattern: INTERNAL_IMG_RE });
-
-function stripHtml(html) {
-  return String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-// ---------------------------------------------------------------------------
-// Liens internes [[ART-0007]], [[DOC-0001]] ou [[ART-0007|libelle]]
-// ---------------------------------------------------------------------------
-// Transformes en <a href="#ART-0007"> ou <a href="#DOC-0001">. Le client
-// remplace ensuite le libelle par le TITRE ACTUEL de la cible (ou signale un
-// lien mort), ce qui evite de figer un titre dans le HTML stocke. La
-// substitution ignore le contenu des blocs <pre> et <code> pour ne pas casser
-// les exemples de code.
-const INTERNAL_LINK_RE = /\[\[\s*((?:ART|DOC)-\d{1,6})\s*(?:\|\s*([^\]]{1,120}?)\s*)?\]\]/gi;
-
-function linkInternalRefs(html) {
-  const parts = String(html).split(/(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi);
-  return parts.map((part, i) => {
-    if (i % 2 === 1) return part; // segment de code : laisse tel quel
-    return part.replace(INTERNAL_LINK_RE, (m, ref, label) => {
-      const r = ref.toUpperCase();
-      return '<a href="#' + r + '">' + (label ? label : r) + '</a>';
-    });
-  }).join('');
-}
-
-// References citees par un article (pour les liens entrants).
-function refsCitedBy(article) {
-  const out = new Set();
-  let m;
-  const re = new RegExp(INTERNAL_LINK_RE.source, 'gi');
-  while ((m = re.exec(String(article.contenu || ''))) !== null) out.add(m[1].toUpperCase());
-  return [...out];
-}
 
 // Rendu du contenu d'un article : Markdown -> HTML via marked, puis
 // assainissement dans tous les cas (le HTML brut inclus dans du Markdown
@@ -545,63 +346,6 @@ function renderContent(format, source) {
     return sanitizeHtml(linkInternalRefs(html));
   }
   return sanitizeHtml(linkInternalRefs(source || ''));
-}
-
-
-// ---------------------------------------------------------------------------
-// Types de fichiers : ce qui peut etre AFFICHE dans le navigateur, et comment
-// ---------------------------------------------------------------------------
-// Regle de securite : on ne sert JAMAIS en ligne un type qui peut executer du
-// script dans notre origine (html, svg, xml...). Ces fichiers restent
-// telechargeables, mais en piece jointe uniquement. Les autres sont servis avec
-// un type MIME explicite et l'en-tete nosniff.
-
-const VIEWABLE = {
-  '.pdf':  { mime: 'application/pdf', vue: 'pdf' },
-  '.png':  { mime: 'image/png', vue: 'image' },
-  '.jpg':  { mime: 'image/jpeg', vue: 'image' },
-  '.jpeg': { mime: 'image/jpeg', vue: 'image' },
-  '.gif':  { mime: 'image/gif', vue: 'image' },
-  '.webp': { mime: 'image/webp', vue: 'image' },
-  '.avif': { mime: 'image/avif', vue: 'image' },
-  '.bmp':  { mime: 'image/bmp', vue: 'image' },
-  '.txt':  { mime: 'text/plain; charset=utf-8', vue: 'texte' },
-  '.md':   { mime: 'text/plain; charset=utf-8', vue: 'texte' },
-  '.csv':  { mime: 'text/plain; charset=utf-8', vue: 'texte' },
-  '.log':  { mime: 'text/plain; charset=utf-8', vue: 'texte' },
-  '.json': { mime: 'text/plain; charset=utf-8', vue: 'texte' },
-  '.conf': { mime: 'text/plain; charset=utf-8', vue: 'texte' },
-  '.mp4':  { mime: 'video/mp4', vue: 'video' },
-  '.webm': { mime: 'video/webm', vue: 'video' },
-  '.mp3':  { mime: 'audio/mpeg', vue: 'audio' },
-  '.wav':  { mime: 'audio/wav', vue: 'audio' },
-  '.ogg':  { mime: 'audio/ogg', vue: 'audio' }
-};
-
-// Types explicitement interdits d'affichage en ligne (risque de script dans
-// notre origine) : toujours servis en telechargement, quel que soit le parametre.
-const NEVER_INLINE = new Set(['.html', '.htm', '.xhtml', '.svg', '.xml', '.js', '.mhtml', '.xsl']);
-
-function fileKind(name) {
-  const ext = path.extname(String(name || '')).toLowerCase();
-  if (NEVER_INLINE.has(ext)) return { ext, mime: 'application/octet-stream', vue: 'telechargement', inline: false };
-  const v = VIEWABLE[ext];
-  if (!v) return { ext, mime: 'application/octet-stream', vue: 'telechargement', inline: false };
-  return { ext, mime: v.mime, vue: v.vue, inline: true };
-}
-
-// Envoi d'un fichier : en ligne si le type le permet et si le telechargement
-// n'est pas explicitement demande.
-function sendFile(req, res, fullPath, displayName) {
-  const kind = fileKind(displayName);
-  const forceDownload = req.query.download === '1' || !kind.inline;
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Type', forceDownload ? 'application/octet-stream' : kind.mime);
-  const ascii = String(displayName).replace(/[^\x20-\x7E]/g, '_').replace(/"/g, "'");
-  res.setHeader('Content-Disposition',
-    (forceDownload ? 'attachment' : 'inline') + '; filename="' + ascii + '"; filename*=UTF-8\'\'' +
-    encodeURIComponent(displayName));
-  res.sendFile(fullPath, err => { if (err && !res.headersSent) res.status(404).end(); });
 }
 
 // ---------------------------------------------------------------------------
@@ -700,43 +444,7 @@ function filesDirFor(jsonFile) {
   return path.join(BACKUP_DIR, jsonFile.replace(/\.json$/, '') + '-fichiers');
 }
 
-// Ecriture atomique d'un binaire (AUDIT-STABILITE-1.0.md point 1.3), meme
-// principe que writeJSON (common/atomic.js) : fichier temporaire puis rename,
-// jamais d'ecriture directe sur le fichier final.
-function writeBinaryAtomic(fullPath, buffer) {
-  const tmp = fullPath + '.tmp';
-  fs.writeFileSync(tmp, buffer);
-  fs.renameSync(tmp, fullPath);
-}
-
-// Copie non destructive : ecrase les fichiers de meme nom, n'efface jamais
-// rien de present dans destDir qui ne serait pas dans srcDir. Pour les
-// binaires immuables (attachments/, documents/), preferHardlink tente un lien
-// dur (fs.linkSync) afin d'eviter de multiplier par BACKUP_KEEP l'espace disque,
-// avec repli transparent sur une copie normale si le systeme de fichiers ne le
-// supporte pas.
-function copyDirInto(srcDir, destDir, preferHardlink) {
-  fs.mkdirSync(destDir, { recursive: true });
-  if (!fs.existsSync(srcDir)) return;
-  if (!preferHardlink) {
-    fs.cpSync(srcDir, destDir, { recursive: true, force: true, errorOnExist: false });
-    return;
-  }
-  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    const src = path.join(srcDir, entry.name);
-    const dst = path.join(destDir, entry.name);
-    if (entry.isDirectory()) {
-      copyDirInto(src, dst, true);
-    } else if (entry.isFile()) {
-      try {
-        if (fs.existsSync(dst)) fs.unlinkSync(dst);
-        fs.linkSync(src, dst);
-      } catch (e) {
-        fs.copyFileSync(src, dst);
-      }
-    }
-  }
-}
+// writeBinaryAtomic() et copyDirInto() vivent dans lib/files.js.
 
 // Supprime les repertoires -fichiers dont la sauvegarde JSON correspondante a
 // ete evincee par la rotation (common/backup.js ne connait pas ces
@@ -867,9 +575,13 @@ if (TRUST_PROXY) app.set('trust proxy', 1);
 app.disable('x-powered-by');
 
 // En-tetes de securite [S12] : common/http.js (implementation de reference).
-// Sa CSP par defaut est celle-ci meme (visionneuse PDF interne comprise) :
-// aucune option a passer.
-app.use(hardeningHeaders());
+// Les scripts applicatifs sont externalises en fichiers statiques dans public/
+// (login.js, app.js, editor.js, graph.js), ce qui permet de durcir script-src
+// a 'self' sans 'unsafe-inline' sur toutes les pages principales. Les deux
+// routes d'impression (/api/articles/:id/print et /api/categories/:id/export-pdf)
+// conservent DEFAULT_CSP pour leur script autonome window.print().
+const STRICT_CSP = DEFAULT_CSP.replace("script-src 'self' 'unsafe-inline'", "script-src 'self'");
+app.use(hardeningHeaders({ csp: STRICT_CSP }));
 
 // Garde d'activation (chantier "OSM-ANNUAIRE gere les autres") : tout au
 // debut, avant session/CSRF/fichiers statiques, pour qu'un outil desactive
@@ -1102,63 +814,8 @@ app.post('/api/preview', requireWrite, (req, res) => {
 
 // --- Recherche plein texte -----------------------------------------------------
 // Porte sur le titre, le contenu, les tags et la reference, en respectant le
-// controle d'acces par groupes. Renvoie un extrait autour de la correspondance.
-
-// Normalisation insensible a la casse et aux accents (ex. "securite" <-> "Sécurité").
-function foldAccents(s) {
-  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-}
-
-// Plie une chaine sans accents tout en conservant la correspondance exacte des
-// indices vers le texte d'origine (pour centrer proprement les extraits).
-function foldWithMap(plain) {
-  let folded = '';
-  const map = [];
-  for (let i = 0; i < plain.length; i++) {
-    const piece = plain[i].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    for (let k = 0; k < piece.length; k++) {
-      folded += piece[k];
-      map.push(i);
-    }
-  }
-  return { folded, map };
-}
-
-function extractSnippet(text, needle, size) {
-  const plain = String(text || '');
-  const cle = foldAccents(needle);
-  if (!cle) return plain.slice(0, size);
-  const { folded, map } = foldWithMap(plain);
-  const fpos = folded.indexOf(cle);
-  if (fpos === -1) return plain.slice(0, size);
-  const pos = map[fpos] || 0;
-  const start = Math.max(0, pos - Math.floor(size / 3));
-  return (start > 0 ? '...' : '') + plain.slice(start, start + size) +
-         (start + size < plain.length ? '...' : '');
-}
-
-// Analyse de la requete : "expression exacte", -exclusion, et mots simples.
-// Tous les termes requis doivent etre presents (ET), aucun terme exclu ne doit
-// apparaitre. Sans operateur, le comportement reste celui d'une recherche simple.
-function parseQuery(q) {
-  const requis = [];
-  const exclus = [];
-  const expressions = [];
-  const reste = String(q || '')
-    .replace(/-"([^"]+)"/g, (m, p) => { exclus.push(p.toLowerCase()); return ' '; })
-    .replace(/"([^"]+)"/g, (m, p) => { expressions.push(p.toLowerCase()); requis.push(p.toLowerCase()); return ' '; });
-  reste.split(/\s+/).filter(Boolean).forEach(mot => {
-    if (mot.startsWith('-') && mot.length > 1) exclus.push(mot.slice(1).toLowerCase());
-    else requis.push(mot.toLowerCase());
-  });
-  const requisFold = requis.map(foldAccents).filter(Boolean);
-  const exclusFold = exclus.map(foldAccents).filter(Boolean);
-  return {
-    requis, exclus, expressions,
-    requisFold, exclusFold,
-    principal: requisFold[0] || ''
-  };
-}
+// controle d'acces par groupes. foldAccents, extractSnippet et parseQuery vivent
+// dans lib/text.js.
 
 // Descendants d'une categorie, pour filtrer une branche entiere
 function categoryBranch(id) {
@@ -1724,75 +1381,11 @@ app.put('/api/articles/:id', requireWrite, (req, res) => {
 });
 
 // --- Version imprimable d'un article ou d'une branche (export PDF par le navigateur) --
-// Meme approche que le rapport annuel d'OSM-INCIDENT : on produit une page HTML
-// autonome et soignee, l'utilisateur l'imprime en PDF depuis son navigateur.
-// Aucune bibliotheque de generation PDF n'est embarquee (pas de dependance lourde
-// ni d'etape de build, conformement aux conventions de la suite).
+// Le rendu HTML autonome vit dans lib/print.js. Ici on fournit uniquement la
+// carte des titres visibles par l'utilisateur (respect du controle d'acces) et
+// les routes HTTP (qui conservent DEFAULT_CSP pour le script window.print).
 
-function escHtml(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-function fmtDateFr(iso) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  return d.toLocaleDateString('fr-FR') + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-}
-const STATUS_LABELS = { brouillon: 'Brouillon', publie: 'Publié', archive: 'Archivé' };
-
-// Partage entre l'export d'un seul article et l'export d'une branche entiere : memes
-// styles de base (typographie, tableaux, images...), la branche ajoute juste sa table
-// des matieres et ses bandeaux de chapitre en fin de feuille.
-const PRINT_CSS =
-  'body{font-family:"Segoe UI",Arial,sans-serif;color:#111;background:#fff;max-width:19cm;' +
-    'margin:0 auto;padding:18px;line-height:1.55;font-size:11.5pt}' +
-  'header{border-bottom:2px solid #3b82f6;padding-bottom:10px;margin-bottom:18px}' +
-  'h1{font-size:20pt;margin:0 0 6px 0}' +
-  '.meta{color:#555;font-size:9.5pt}' +
-  '.meta span{margin-right:14px}' +
-  '.tags span{display:inline-block;border:1px solid #ccc;border-radius:10px;padding:1px 8px;' +
-    'margin:2px 4px 2px 0;font-size:9pt;color:#333}' +
-  'h2{font-size:15pt;margin:18px 0 6px 0;border-bottom:1px solid #ddd;padding-bottom:3px}' +
-  'h3{font-size:13pt;margin:14px 0 4px 0}h4{font-size:11.5pt;margin:12px 0 4px 0}' +
-  'img{max-width:100%;height:auto;border:1px solid #ddd;border-radius:4px}' +
-  'table{border-collapse:collapse;margin:10px 0;width:100%}' +
-  'th,td{border:1px solid #bbb;padding:5px 9px;text-align:left;font-size:10.5pt}' +
-  'th{background:#f1f5f9}' +
-  'pre{background:#f6f8fa;border:1px solid #ddd;border-radius:4px;padding:8px 10px;' +
-    'white-space:pre-wrap;font-size:9.5pt}' +
-  'code{background:#f6f8fa;padding:1px 4px;border-radius:3px;font-size:9.5pt}' +
-  'blockquote{border-left:3px solid #3b82f6;margin:10px 0;padding:2px 12px;color:#444}' +
-  'a{color:#1d4ed8}' +
-  'footer{margin-top:26px;border-top:1px solid #ddd;padding-top:8px;color:#666;font-size:9pt}' +
-  '.toc{margin:18px 0;padding:14px 18px;background:#f8fafc;border:1px solid #ddd;border-radius:6px}' +
-  '.toc h2{margin-top:0;border:none}.toc ul{margin:6px 0 0 0;padding-left:20px}' +
-  '.toc a{color:#1d4ed8;text-decoration:none}' +
-  '.chapitre{font-size:16pt;margin:26px 0 10px 0;padding:6px 10px;background:#eff6ff;' +
-    'border-left:4px solid #3b82f6;border-bottom:none}' +
-  '.article-bloc{page-break-before:always}.article-bloc:first-of-type{page-break-before:auto}' +
-  '@media print{body{padding:0}a{text-decoration:none}' +
-    'h1,h2,h3,h4{page-break-after:avoid}img,table,pre,blockquote{page-break-inside:avoid}' +
-    '.chapitre{page-break-before:auto}}';
-
-function articleHeaderHtml(article, chemin) {
-  return '<header><h1>' + escHtml(article.titre) + '</h1><div class="meta">' +
-    '<span>' + escHtml(article.ref) + '</span>' +
-    (chemin ? '<span>' + escHtml(chemin) + '</span>' : '') +
-    '<span>' + escHtml(STATUS_LABELS[article.statut] || article.statut) + '</span>' +
-    '<span>Version du ' + escHtml(fmtDateFr(article.updatedAt)) + '</span>' +
-    '<span>Par ' + escHtml(article.updatedBy) + '</span></div>' +
-    ((article.tags || []).length
-      ? '<div class="tags">' + article.tags.map(t => '<span>' + escHtml(t) + '</span>').join('') + '</div>'
-      : '') +
-  '</header>';
-}
-
-// Resout les liens internes <a href="#ART-xxxx"> / <a href="#DOC-xxxx"> dans
-// l'HTML imprimable : remplace la reference brute par le titre actuel de la
-// cible (en respectant le controle d'acces), et relie vers l'ancre #art-<id>
-// quand la cible fait partie de la meme branche exportee.
-function resolvePrintLinks(html, user, branchIdByRef) {
+function visibleTitleByRef(user) {
   const titleByRef = new Map();
   state.articles.forEach(a => {
     if (!a.deleted && canSeeCategory(user, a.categoryId)) titleByRef.set(a.ref, a.titre);
@@ -1800,35 +1393,7 @@ function resolvePrintLinks(html, user, branchIdByRef) {
   state.documents.forEach(d => {
     if (!d.deleted && canSeeCategory(user, d.categoryId)) titleByRef.set(d.ref, d.name);
   });
-  return String(html || '').replace(
-    /<a\b([^>]*)href="#((?:ART|DOC)-\d{1,6})"([^>]*)>([^<]*)<\/a>/gi,
-    (full, before, rawRef, after, label) => {
-      const ref = rawRef.toUpperCase();
-      const targetTitle = titleByRef.get(ref);
-      const text = (targetTitle && label.trim().toUpperCase() === ref) ? escHtml(targetTitle) : label;
-      const href = (branchIdByRef && branchIdByRef.has(ref))
-        ? '#art-' + branchIdByRef.get(ref)
-        : '#' + ref;
-      return '<a' + before + 'href="' + href + '"' + after + '>' + text + '</a>';
-    }
-  );
-}
-
-function printableHtml(article, chemin, options) {
-  const opt = options || {};
-  const bodyHtml = opt.user
-    ? resolvePrintLinks(article.contenuHtml, opt.user, null)
-    : article.contenuHtml;
-  return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">' +
-    '<title>' + escHtml(article.ref + ' - ' + article.titre) + '</title>' +
-    '<style>' + PRINT_CSS + '</style></head><body>' +
-    articleHeaderHtml(article, chemin) +
-    (bodyHtml || '<p><i>Article vide.</i></p>') +
-    '<footer>Document issu de ' + escHtml(state.meta.title || APP_TITLE) + ', base de connaissance interne. ' +
-      'Créé le ' + escHtml(fmtDateFr(article.createdAt)) + ' par ' + escHtml(article.createdBy) + '. ' +
-      'Édité le ' + escHtml(fmtDateFr(new Date().toISOString())) + '.</footer>' +
-    (opt.autoPrint ? '<script>window.addEventListener("load",function(){setTimeout(window.print,300)});</scr' + 'ipt>' : '') +
-    '</body></html>';
+  return titleByRef;
 }
 
 app.get('/api/articles/:id/print', (req, res) => {
@@ -1837,11 +1402,15 @@ app.get('/api/articles/:id/print', (req, res) => {
   const chemin = catChain(article.categoryId).map(c => c.name).reverse().join(' > ');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Content-Security-Policy', DEFAULT_CSP);
-  res.send(printableHtml(article, chemin, { autoPrint: req.query.print !== '0', user: req.session.user }));
+  res.send(printableHtml(article, chemin, {
+    autoPrint: req.query.print !== '0',
+    appTitle: state.meta.title || APP_TITLE,
+    titleByRef: visibleTitleByRef(req.session.user)
+  }));
 });
 
 // Sous-arbre d'une categorie (elle-meme comprise) : meme logique que descendantIds()
-// cote client (public/index.html), jamais partagee avec le serveur jusqu'ici.
+// cote client.
 function catDescendantIds(id) {
   const ids = [id];
   const walk = (pid) => {
@@ -1851,54 +1420,25 @@ function catDescendantIds(id) {
   return ids;
 }
 
-function branchPrintableHtml(categorie, chemin, articles, options) {
-  const opt = options || {};
-  const branchIdByRef = new Map(articles.map(a => [a.ref, a.id]));
-  const parArticle = articles.map(a => ({ a, chemin: catChain(a.categoryId).map(c => c.name).reverse().join(' > ') }));
-  let toc = '', corps = '', dernierChemin = null;
-  parArticle.forEach(({ a, chemin: c }) => {
-    toc += '<li><a href="#art-' + a.id + '">' + escHtml(a.titre) + '</a> — ' + escHtml(c) + '</li>';
-    if (c !== dernierChemin) { corps += '<h2 class="chapitre">' + escHtml(c) + '</h2>'; dernierChemin = c; }
-    const bodyHtml = opt.user
-      ? resolvePrintLinks(a.contenuHtml, opt.user, branchIdByRef)
-      : a.contenuHtml;
-    corps += '<div class="article-bloc" id="art-' + a.id + '">' +
-      articleHeaderHtml(a, c) +
-      (bodyHtml || '<p><i>Article vide.</i></p>') +
-      '</div>';
-  });
-  return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">' +
-    '<title>' + escHtml(categorie.name) + ' — export</title>' +
-    '<style>' + PRINT_CSS + '</style></head><body>' +
-    '<header><h1>Export de la catégorie « ' + escHtml(categorie.name) + ' »</h1><div class="meta">' +
-      (chemin ? '<span>' + escHtml(chemin) + '</span>' : '') +
-      '<span>' + articles.length + ' article(s)</span>' +
-      '<span>Exporté le ' + escHtml(fmtDateFr(new Date().toISOString())) + '</span></div></header>' +
-    (articles.length
-      ? '<div class="toc"><h2>Table des matières</h2><ul>' + toc + '</ul></div>' + corps
-      : '<p><i>Aucun article dans cette branche.</i></p>') +
-    '<footer>Document issu de ' + escHtml(state.meta.title || APP_TITLE) + ', base de connaissance interne.</footer>' +
-    (opt.autoPrint ? '<script>window.addEventListener("load",function(){setTimeout(window.print,300)});</scr' + 'ipt>' : '') +
-    '</body></html>';
-}
-
 app.get('/api/categories/:id/export-pdf', (req, res) => {
   const id = parseInt(req.params.id, 10);
   const categorie = catById(id);
   const user = req.session.user;
   if (!categorie || !canSeeCategory(user, id)) return res.status(404).json({ error: 'Catégorie introuvable' });
   const ids = new Set(catDescendantIds(id));
+  const pathOf = (cid) => catChain(cid).map(c => c.name).reverse().join(' > ');
   const articles = state.articles
     .filter(a => !a.deleted && a.categoryId && ids.has(a.categoryId) && canSeeCategory(user, a.categoryId))
-    .sort((a, b) => {
-      const ca = catChain(a.categoryId).map(c => c.name).reverse().join(' > ');
-      const cb = catChain(b.categoryId).map(c => c.name).reverse().join(' > ');
-      return (ca + a.titre).localeCompare(cb + b.titre, 'fr');
-    });
-  const chemin = catChain(id).map(c => c.name).reverse().join(' > ');
+    .sort((a, b) => (pathOf(a.categoryId) + a.titre).localeCompare(pathOf(b.categoryId) + b.titre, 'fr'));
+  const chemin = pathOf(id);
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Content-Security-Policy', DEFAULT_CSP);
-  res.send(branchPrintableHtml(categorie, chemin, articles, { autoPrint: req.query.print !== '0', user }));
+  res.send(branchPrintableHtml(categorie, chemin, articles, {
+    autoPrint: req.query.print !== '0',
+    appTitle: state.meta.title || APP_TITLE,
+    titleByRef: visibleTitleByRef(user),
+    pathOf
+  }));
 });
 
 // --- Versions d'un article (journal de modification du contenu) ---------------
@@ -2031,15 +1571,7 @@ app.get('/api/articles/:id/images', (req, res) => {
 // (meme raisonnement que article.dateRevue, v8.12).
 function commentsEnabled() { return !!state.meta.commentsEnabled; }
 
-const COMMENT_MAX_LENGTH = 2000;
-// Assainissement dedie (AUDIT-STABILITE-1.0.md, meme exigence que le contenu
-// d'article) : un commentaire est TOUJOURS du texte brut, jamais du HTML - les
-// chevrons sont retires a l'ecriture (defense en profondeur, la lecture passe
-// de toute facon par un echappement HTML systematique cote client), jamais une
-// regex de detection de balises (lecon deja retenue par sanitizeHtml).
-function sanitizeCommentText(texte) {
-  return String(texte || '').replace(/[<>]/g, '').replace(/\r\n/g, '\n').trim().slice(0, COMMENT_MAX_LENGTH);
-}
+// sanitizeCommentText() vit dans lib/text.js (texte brut, chevrons retires).
 
 app.get('/api/articles/:id/comments', (req, res) => {
   if (!commentsEnabled()) return res.status(404).json({ error: 'Commentaires désactivés' });
@@ -2395,7 +1927,7 @@ app.post('/api/backups/restore', requireAdmin, (req, res) => {
     }
   }
   docTextCache.clear();
-  migrateStateObject(data.state, Array.isArray(data.history) ? data.history : []);
+  migrateStateObject(data.state, Array.isArray(data.history) ? data.history : [], newId);
   state = data.state;
   saveState();
   if (Array.isArray(data.groups)) { groups = data.groups; saveGroups(); }
@@ -2412,14 +1944,6 @@ app.post('/api/backups/restore', requireAdmin, (req, res) => {
 // morts, contenus jamais relus, brouillons oublies, articles que personne ne
 // cite, categories vides. Tout est calcule a la volee sur le contenu VISIBLE
 // par le demandeur, rien n'est stocke.
-
-function todayIsoLocal() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return y + '-' + m + '-' + day;
-}
 
 app.get('/api/maintenance', requireWrite, (req, res) => {
   const user = req.session.user;
@@ -2546,7 +2070,7 @@ app.post('/api/import', requireAdmin, (req, res) => {
   // export ancien (categories en chaines, pas de corbeille, pas de modeles de
   // page) suit desormais exactement le meme chemin qu'un chargement depuis
   // disque, au lieu d'etre simplement etiquete "v4" sans en avoir la forme.
-  migrateStateObject(incoming, Array.isArray(body.history) ? body.history : []);
+  migrateStateObject(incoming, Array.isArray(body.history) ? body.history : [], newId);
   incoming.categories = Array.isArray(incoming.categories) ? incoming.categories : [];
   incoming.documents = Array.isArray(incoming.documents) ? incoming.documents : [];
   incoming.templates = Array.isArray(incoming.templates) ? incoming.templates : defaultTemplates();

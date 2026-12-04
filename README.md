@@ -303,8 +303,10 @@ Les migrations de données sont automatiques et journalisées au démarrage
   neutralisés.
 - Fichiers servis avec type MIME explicite et `nosniff` ; les formats pouvant
   exécuter du code (HTML, SVG, XML, JS) ne sont **jamais** affichés dans la page.
-- En-têtes durcis sur les pages : Content-Security-Policy, X-Frame-Options,
-  Referrer-Policy, Permissions-Policy ; signature du serveur retirée.
+- En-têtes durcis sur les pages : Content-Security-Policy stricte (`script-src 'self'`
+  sans `'unsafe-inline'` sur les pages principales grâce à l'externalisation des scripts
+  dans `public/`), X-Frame-Options, Referrer-Policy, Permissions-Policy ; signature du
+  serveur retirée.
 - Conteneur **non-root**, port interne non exposé directement, journal d'audit des
   2000 dernières actions, corbeille et versions d'articles, sauvegardes quotidiennes.
 
@@ -369,16 +371,18 @@ plus stockés ici : voir OSM-ANNUAIRE. Une base d'une version antérieure est mi
 automatiquement au démarrage.
 
 **Important** : les sauvegardes automatiques couvrent tout ce qui précède, fichiers
-déposés compris. Seul l'export/import JSON (Administration) reste volontairement
-limité aux métadonnées — voir « Sauvegarde et restauration » plus haut.
+déposés et versions d'articles (`revisions/`) compris. Seul l'export/import JSON
+(Administration) reste volontairement limité aux métadonnées — voir « Sauvegarde et
+restauration » plus haut.
 
 ## Tests
 
 ```bash
 node tests/test-conventions.js   # controles de conformite aux conventions de la suite
-bash tests/test-api.sh    # cas API : auth, CSRF, XSS, Markdown, groupes, corbeille,
-                          # versions, sauvegardes (fichiers compris), liens internes,
-                          # recherche (PDF compris), commentaires, favoris, migrations
+node --test tests/test-unit.js   # tests unitaires des modules metiers (lib/text, files, migrations, print)
+bash tests/test-api.sh    # cas API : auth, CSP strict, CSRF, XSS, Markdown, groupes,
+                          # corbeille, versions, sauvegardes (fichiers et revisions compris),
+                          # liens internes, recherche (PDF compris), commentaires, favoris, migrations
 node tests/test-front.js  # cas d'interface (jsdom : npm install avant, voir ci-dessous)
 bash tests/test-oidc.sh   # authentification deleguee a OSM-ANNUAIRE en OIDC (optionnel)
 ```
@@ -386,11 +390,13 @@ bash tests/test-oidc.sh   # authentification deleguee a OSM-ANNUAIRE en OIDC (op
 `jsdom` est une dépendance de développement (`devDependencies`) : elle est installée
 par `npm install` mais exclue de l'image Docker (`npm install --omit=dev`), le serveur n'en
 a pas besoin pour tourner. Le contrôle de conventions est une analyse statique : il ne démarre rien et ne demande
-aucune dépendance. Il vérifie la conformité au document `CONVENTIONS-SUITE-OSM.md`
-commun à la suite (absence d'emoji, accents, ports, variables d'environnement, socle de
-sécurité, conteneurisation, intégrité du balisage). Le manifeste propre à cet outil est
-`osm-conventions.json`. `npm test` enchaîne les trois premières suites ; `npm run
-test:all` les quatre, OIDC compris.
+aucune dépendance. Les tests unitaires utilisent le moteur natif `node:test` sans aucune
+dépendance supplémentaire. Le contrôle de conventions vérifie la conformité au document
+`CONVENTIONS-SUITE-OSM.md` commun à la suite (absence d'emoji, accents, ports, variables
+d'environnement, socle de sécurité, conteneurisation, intégrité du balisage). Le manifeste
+propre à cet outil est `osm-conventions.json`. `npm test` enchaîne les quatre premières
+suites ; `npm run test:all` les cinq, OIDC compris.
 
-Les deux autres scripts démarrent leur propre serveur jetable sur un port et un répertoire
-temporaires, puis s'arrêtent. En local, `export no_proxy=127.0.0.1` peut être nécessaire.
+Les suites API et interface démarrent leur propre serveur jetable sur un port et un
+répertoire temporaires, puis s'arrêtent. En local, `export no_proxy=127.0.0.1` peut être
+nécessaire.

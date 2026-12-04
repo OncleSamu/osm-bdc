@@ -9,12 +9,10 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : 1.0.0 — version stable, gelée** (chantier « OSM-BDC 1.0 » soldé,
-> phases 0 à 6). À partir d'ici, la numérotation suit le semver de
-> `package.json` (1.0.0, puis 1.0.1/1.1.0/2.0.0 selon la nature du changement,
-> voir la promesse de compatibilité au §5) — la série `v1` à `v8.28` ci-dessous
-> reste le repère historique, elle ne continue pas. Voir §0 pour le résumé
-> version par version. Étapes : v1 base minimale ; v2 Markdown, documents,
+> **État actuel : 1.2.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
+> le semver de `package.json` (voir la promesse de compatibilité au §5) — la série
+> `v1` à `v8.28` ci-dessous reste le repère historique, elle ne continue pas. Voir §0
+> pour le résumé version par version. Étapes : v1 base minimale ; v2 Markdown, documents,
 > arborescence et groupes d'accès ; v3 corbeille, versions et sauvegardes ; v4 aperçu,
 > recherche, liens internes, typographie et navigation ; v5 images, consultation des
 > documents et une page par contenu ; v6 barre d'outils repensée, tableaux, placement
@@ -202,6 +200,16 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   d'identifiants monotone (`newId`) ; cache `stat` sur `annuaire.json`, cache mémoire
   `doctext`, optimisation de `diffLines()` et correction de la fuite d'écouteurs
   `window` dans la vue Graphe.
+- **1.2.0** — modularisation et durcissement CSP (zéro dépendance ajoutée, zéro étape
+  de build, `lib/common/*` inchangé, schéma inchangé à 4) : extraction de la logique
+  métier pure du serveur en quatre modules dédiés (`lib/text.js`, `lib/files.js`,
+  `lib/migrations.js`, `lib/print.js`) ; externalisation de tout le JavaScript client
+  en fichiers statiques (`public/login.js`, `public/graph.js`, `public/editor.js`,
+  `public/app.js`), ramenant `public/index.html` au seul balisage HTML ; durcissement
+  de la Content-Security-Policy sur les pages principales à `script-src 'self'`
+  (suppression complète de `'unsafe-inline'`, les deux routes d'impression conservant
+  `DEFAULT_CSP` pour leur script autonome `window.print`) ; ajout d'une suite de tests
+  unitaires natifs Node (`tests/test-unit.js`, intégrée à `npm test`).
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre
