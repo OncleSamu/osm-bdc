@@ -735,6 +735,96 @@ check "summary : statut ok" ok "$(echo "$SUMMARY_JSON" | python3 -c "import sys,
 check "summary : 3 indicateurs" 3 "$(echo "$SUMMARY_JSON" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['metrics']))")"
 check "summary : libelle Articles present" ok "$(echo "$SUMMARY_JSON" | python3 -c "import sys,json;d=json.load(sys.stdin);print('ok' if any(m['label']=='Articles' for m in d['metrics']) else 'ko')")"
 
+# --- Ameliorations 1.1.0 ----------------------------------------------------------
+# 1. Recherche insensible aux accents (articles et documents)
+A -X POST $B/api/articles -d '{"titre":"Procédure de sécurité réseau","format":"markdown","statut":"publie","tags":["réseau"],"contenu":"Vérification périodique des pare-feu."}' > "$DATA/acc_art.json"
+ACC_ART_ID=$(jget "$DATA/acc_art.json" "d['id']")
+ACC_ART_REF=$(jget "$DATA/acc_art.json" "d['ref']")
+check "recherche sans accents : 'securite' trouve 'sécurité'" ok "$(A "$B/api/search?q=securite+reseau" | python3 -c "
+import sys,json;titres=[a['titre'] for a in json.load(sys.stdin)['articles']]
+print('ok' if 'Procédure de sécurité réseau' in titres else 'ko : '+str(titres))")"
+check "recherche sans accents : 'periodique' trouve 'périodique' dans le corps" ok "$(A "$B/api/search?q=periodique" | python3 -c "
+import sys,json;d=json.load(sys.stdin)['articles']
+print('ok' if any(a['id']==$ACC_ART_ID and 'périodique' in a['extrait'] for a in d) else 'ko')")"
+
+# 2. Remplacement du fichier binaire sur un document existant (meme DOC-xxxx)
+UPDOC_JSON=$(A -X POST $B/api/documents -d "{\"name\":\"charte.txt\",\"description\":\"Version initiale\",\"dataBase64\":\"$(printf 'contenu v1 initial' | base64)\"}")
+UPDOC_ID=$(echo "$UPDOC_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+UPDOC_REF=$(echo "$UPDOC_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['ref'])")
+A -X PUT $B/api/documents/$UPDOC_ID -d "{\"name\":\"charte.pdf\",\"fileName\":\"charte.pdf\",\"dataBase64\":\"$PDFB64\"}" > "$DATA/updoc.json"
+check "remplacement document : meme reference DOC conservee" "$UPDOC_REF" "$(jget "$DATA/updoc.json" "d['ref']")"
+check "remplacement document : nouveau PDF extrait pour la recherche" ok "$(A "$B/api/search?q=privilegies&type=documents" | python3 -c "
+import sys,json;d=json.load(sys.stdin)['documents']
+print('ok' if any(x['id']==$UPDOC_ID and x['champ']=='contenu' for x in d) else 'ko')")"
+
+# 3. Liens internes vers documents [[DOC-xxxx]] + resolution dans export PDF
+LINKDOC_JSON=$(A -X POST $B/api/articles -d "{\"titre\":\"Article liant un document\",\"format\":\"markdown\",\"statut\":\"publie\",\"contenu\":\"Voir [[$UPDOC_REF]] et [[$ACC_ART_REF]] ainsi que [[DOC-9999]].\"}")
+LINKDOC_ID=$(echo "$LINKDOC_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+check "lien interne [[DOC-xxxx]] transforme en ancre" ok "$(echo "$LINKDOC_JSON" | python3 -c "
+import sys,json;h=json.load(sys.stdin)['contenuHtml']
+print('ok' if 'href=\"#$UPDOC_REF\"' in h else 'ko : '+h)")"
+check "entretien : [[DOC-xxxx]] valide accepte, [[DOC-9999]] signale mort" ok "$(A "$B/api/maintenance" | python3 -c "
+import sys,json;lm=json.load(sys.stdin)['liensMorts']
+e=[x for x in lm if x['id']==$LINKDOC_ID]
+print('ok' if e and 'DOC-9999' in e[0]['cibles'] and '$UPDOC_REF' not in e[0]['cibles'] else 'ko : '+str(e))")"
+check "export PDF : titres des liens internes ART et DOC resolus" ok "$(curl -s -b $JAR "$B/api/articles/$LINKDOC_ID/print?print=0" | python3 -c "
+import sys;h=sys.stdin.read()
+print('ok' if 'Procédure de sécurité réseau' in h and 'charte.pdf' in h else 'ko')")"
+
+# 4. Export PDF de branche : ancres intra-branche reecrites en #art-<id>
+BR_CAT=$(A -X POST $B/api/categories -d '{"name":"Branche liens"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+A -X PUT $B/api/articles/$ACC_ART_ID -d "{\"categoryId\":$BR_CAT}" > /dev/null
+A -X PUT $B/api/articles/$LINKDOC_ID -d "{\"categoryId\":$BR_CAT}" > /dev/null
+check "PUT partiel (categoryId seul) : contenu serveur preserve" ok "$(A $B/api/articles/$ACC_ART_ID | python3 -c "
+import sys,json;a=json.load(sys.stdin)
+print('ok' if a['categoryId']==$BR_CAT and 'pare-feu' in a['contenu'] else 'ko')")"
+check "export PDF de branche : lien intra-branche pointe vers #art-<id>" ok "$(curl -s -b $JAR "$B/api/categories/$BR_CAT/export-pdf?print=0" | python3 -c "
+import sys;h=sys.stdin.read()
+print('ok' if 'href=\"#art-$ACC_ART_ID\"' in h else 'ko')")"
+
+# 5. Verrouillage optimiste (409 Conflict sur expectedUpdatedAt perime)
+OLD_TS=$(A $B/api/articles/$ACC_ART_ID | python3 -c "import sys,json;print(json.load(sys.stdin)['updatedAt'])")
+sleep 0.05
+A -X PUT $B/api/articles/$ACC_ART_ID -d '{"titre":"Procédure de sécurité réseau v2"}' > /dev/null
+check "verrouillage optimiste : expectedUpdatedAt perime -> 409" 409 \
+  "$(code -b $JAR -X PUT $B/api/articles/$ACC_ART_ID -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d "{\"titre\":\"Ecrasement\",\"expectedUpdatedAt\":\"$OLD_TS\"}")"
+
+# 6. Sauvegarde et restauration des versions (revisions/) + rejet schema futur
+REV_COUNT_AVANT=$(A $B/api/articles/$ACC_ART_ID/revisions | python3 -c "import sys,json;print(len(json.load(sys.stdin)))")
+REVBK=$(A -X POST $B/api/backups | python3 -c "import sys,json;print(json.load(sys.stdin)['file'])")
+rm -rf "$DATA/revisions"
+check "avant restauration : versions supprimees du disque" 0 "$(A $B/api/articles/$ACC_ART_ID/revisions | python3 -c "import sys,json;print(len(json.load(sys.stdin)))")"
+A -X POST $B/api/backups/restore -d "{\"file\":\"$REVBK\"}" > /dev/null
+check "apres restauration : versions retrouvees depuis la sauvegarde" "$REV_COUNT_AVANT" "$(A $B/api/articles/$ACC_ART_ID/revisions | python3 -c "import sys,json;print(len(json.load(sys.stdin)))")"
+echo '{"createdAt":"2026-01-01T00:00:00Z","state":{"meta":{"version":99},"articles":[]}}' > "$DATA/backups/backup-futur-test.json"
+check "restauration sauvegarde schema futur -> 400" 400 \
+  "$(code -b $JAR -X POST $B/api/backups/restore -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -d '{"file":"backup-futur-test.json"}')"
+rm -f "$DATA/backups/backup-futur-test.json"
+
+# 7. Historique : noms de categories restreintes et groupes masques aux non-membres
+GRP_CONF=$(A -X POST $B/api/groups -d '{"name":"ComiteSecret"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+CAT_CONF=$(A -X POST $B/api/categories -d "{\"name\":\"BrancheConfidentielle\",\"groupIds\":[$GRP_CONF]}" | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+check "historique : categorie restreinte invisible au non-membre" ok "$(curl -s -b $JT $B/api/history | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print('ok' if not any('BrancheConfidentielle' in (h.get('details') or '') for h in d) else 'ko')")"
+check "historique : creation de groupe invisible au non-admin" ok "$(curl -s -b $JT $B/api/history | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print('ok' if not any('ComiteSecret' in (h.get('details') or '') for h in d) else 'ko')")"
+A -X DELETE $B/api/categories/$CAT_CONF > /dev/null
+check "historique : suppression de categorie restreinte invisible au non-admin" ok "$(curl -s -b $JT $B/api/history | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print('ok' if not any('BrancheConfidentielle' in (h.get('details') or '') for h in d) else 'ko')")"
+check "historique : admin voit toujours les evenements groupes et categories" ok "$(A $B/api/history | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print('ok' if any('ComiteSecret' in (h.get('details') or '') for h in d) and any('BrancheConfidentielle' in (h.get('details') or '') for h in d) else 'ko')")"
+
+# 8. Date de revue du jour : pas encore classee en revueDepassee (coherence client/serveur)
+TODAY_ISO=$(date +"%Y-%m-%d")
+TODAY_ART=$(A -X POST $B/api/articles -d "{\"titre\":\"Revue aujourd'hui\",\"format\":\"html\",\"statut\":\"publie\",\"contenu\":\"<p>ok</p>\",\"dateRevue\":\"$TODAY_ISO\"}" | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+check "entretien : date de revue du jour non classee depassee" ok "$(A "$B/api/maintenance" | python3 -c "
+import sys,json;rd=json.load(sys.stdin)['revueDepassee']
+print('ok' if not any(x['id']==$TODAY_ART for x in rd) else 'ko')")"
+
 # --- Anti-bruteforce (en dernier : verrouille l'IP) ------------------------------
 for i in 1 2 3 4 5; do curl -s -o /dev/null -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"faux"}'; done
 check "6e tentative -> 429"                429 "$(code -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"faux"}')"

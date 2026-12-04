@@ -133,7 +133,12 @@ fs.mkdirSync(REVISION_DIR, { recursive: true });
 fs.mkdirSync(BACKUP_DIR, { recursive: true });
 fs.mkdirSync(DOCTEXT_DIR, { recursive: true });
 
-function newId() { return Date.now() + Math.floor(Math.random() * 1000); }
+let lastGeneratedId = 0;
+function newId() {
+  const now = Date.now();
+  lastGeneratedId = now > lastGeneratedId ? now : lastGeneratedId + 1;
+  return lastGeneratedId;
+}
 
 // Modeles de page fournis au premier demarrage : squelettes destines a garder
 // une base homogene quand plusieurs personnes redigent (equivalent des modeles
@@ -293,8 +298,19 @@ if (fs.existsSync(FILES.users)) {
 const ANNUAIRE_FILE = process.env.OSM_ANNUAIRE_FILE
   || path.join(__dirname, '..', 'osm-annuaire', 'data', 'annuaire.json');
 
+let annuaireCache = { key: null, data: null };
 function lireAnnuaire() {
-  try { return JSON.parse(fs.readFileSync(ANNUAIRE_FILE, 'utf8')); } catch (e) { return { users: [] }; }
+  try {
+    const st = fs.statSync(ANNUAIRE_FILE, { bigint: true });
+    const key = st.mtimeNs.toString() + ':' + st.size.toString() + ':' + st.ino.toString();
+    if (annuaireCache.key === key && annuaireCache.data) return annuaireCache.data;
+    const data = JSON.parse(fs.readFileSync(ANNUAIRE_FILE, 'utf8'));
+    annuaireCache = { key, data };
+    return data;
+  } catch (e) {
+    annuaireCache = { key: null, data: null };
+    return { users: [] };
+  }
 }
 
 // Adapte un compte de l'annuaire partage a la forme attendue par le reste du
@@ -371,23 +387,25 @@ function canAccessContent(user, type, id) {
   return false;
 }
 
-function addHistory(user, action, item, details) {
-  history.unshift({
+function addHistory(user, action, item, details, opts) {
+  const extra = opts || {};
+  const entry = {
     date: new Date().toISOString(),
     user: user || 'inconnu',
     action,
     itemId: item ? item.id : null,
     ref: item ? item.ref : null,
     titre: item ? (item.titre || item.name) : null,
-    // Restriction geleé au moment de l'action (AUDIT-STABILITE-1.0.md 2.1) :
+    // Restriction gelee au moment de l'action (AUDIT-STABILITE-1.0.md 2.1) :
     // permet a /api/history de continuer a filtrer par acces meme apres que
     // l'article ou le document ait ete purge et ne soit plus retrouvable dans
-    // state.articles/state.documents. Ne concerne que les entrees liees a un
-    // article/document (item non nul) ; les entrees categorie/groupe/parametres
-    // (item nul) sont inchangees.
-    categoryId: item ? (item.categoryId || null) : null,
+    // state.articles/state.documents, ainsi que pour les actions de categorie
+    // restreinte (extra.categoryId).
+    categoryId: item ? (item.categoryId || null) : (extra.categoryId || null),
     details: details || ''
-  });
+  };
+  if (extra.adminOnly) entry.adminOnly = true;
+  history.unshift(entry);
   if (history.length > HISTORY_MAX) history = history.slice(0, HISTORY_MAX);
   saveHistory();
 }
@@ -488,13 +506,14 @@ function stripHtml(html) {
 }
 
 // ---------------------------------------------------------------------------
-// Liens internes [[ART-0007]] ou [[ART-0007|libelle]]
+// Liens internes [[ART-0007]], [[DOC-0001]] ou [[ART-0007|libelle]]
 // ---------------------------------------------------------------------------
-// Transformes en <a href="#ART-0007">. Le client remplace ensuite le libelle par
-// le TITRE ACTUEL de l'article cible (ou signale un lien mort), ce qui evite de
-// figer un titre dans le HTML stocke. La substitution ignore le contenu des
-// blocs <pre> et <code> pour ne pas casser les exemples de code.
-const INTERNAL_LINK_RE = /\[\[\s*(ART-\d{1,6})\s*(?:\|\s*([^\]]{1,120}?)\s*)?\]\]/gi;
+// Transformes en <a href="#ART-0007"> ou <a href="#DOC-0001">. Le client
+// remplace ensuite le libelle par le TITRE ACTUEL de la cible (ou signale un
+// lien mort), ce qui evite de figer un titre dans le HTML stocke. La
+// substitution ignore le contenu des blocs <pre> et <code> pour ne pas casser
+// les exemples de code.
+const INTERNAL_LINK_RE = /\[\[\s*((?:ART|DOC)-\d{1,6})\s*(?:\|\s*([^\]]{1,120}?)\s*)?\]\]/gi;
 
 function linkInternalRefs(html) {
   const parts = String(html).split(/(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/gi);
@@ -629,38 +648,48 @@ function deleteRevisions(articleId) {
 // seulement si l'extraction a reussi, pour eviter une lecture disque inutile
 // sur les documents qui ne sont pas des PDF ou dont l'extraction a echoue.
 
+const docTextCache = new Map();
+
 function docTextFile(docId) {
   return path.join(DOCTEXT_DIR, String(parseInt(docId, 10)) + '.txt');
 }
 
 function readDocText(docId) {
-  try { return fs.readFileSync(docTextFile(docId), 'utf8'); } catch (e) { return ''; }
+  const key = parseInt(docId, 10);
+  if (docTextCache.has(key)) return docTextCache.get(key);
+  let texte = '';
+  try { texte = fs.readFileSync(docTextFile(key), 'utf8'); } catch (e) { texte = ''; }
+  docTextCache.set(key, texte);
+  return texte;
 }
 
 function writeDocTextAtomic(docId, texte) {
-  const full = docTextFile(docId);
+  const key = parseInt(docId, 10);
+  const full = docTextFile(key);
   const tmp = full + '.tmp';
   fs.writeFileSync(tmp, texte, 'utf8');
   fs.renameSync(tmp, full);
+  docTextCache.set(key, texte);
 }
 
 function deleteDocText(docId) {
-  try { fs.unlinkSync(docTextFile(docId)); } catch (e) { /* deja absent */ }
+  const key = parseInt(docId, 10);
+  docTextCache.delete(key);
+  try { fs.unlinkSync(docTextFile(key)); } catch (e) { /* deja absent */ }
 }
 
 // ---------------------------------------------------------------------------
 // Sauvegardes periodiques automatiques
 // ---------------------------------------------------------------------------
 // Un fichier backup-<horodatage>.json par sauvegarde (etat complet : articles,
-// documents, categories, groupes, comptes, historique), ROTATION par
+// documents, categories, groupes, preferences, historique), ROTATION par
 // BACKUP_KEEP geree par common/backup.js (implementation de reference, non
 // modifiee ici). A cote de ce fichier, un repertoire jumeau
-// backup-<horodatage>-fichiers/ contient une copie des pieces jointes et des
-// documents deposes au moment de la sauvegarde (AUDIT-STABILITE-1.0.md,
-// point 1.1 : un JSON seul ne protegeait jamais les binaires, une restauration
-// pouvait donc orpheliner ou casser des fichiers deja deposes). C'est
-// makeFullBackup ci-dessous qui associe les deux ; ne jamais appeler
-// makeBackup() directement ailleurs dans ce fichier.
+// backup-<horodatage>-fichiers/ contient une copie des pieces jointes, des
+// documents deposes, du texte extrait et des versions d'articles au moment de
+// la sauvegarde (AUDIT-STABILITE-1.0.md, point 1.1). C'est makeFullBackup
+// ci-dessous qui associe les deux ; ne jamais appeler makeBackup() directement
+// ailleurs dans ce fichier.
 const { backupList, makeBackup, lastBackupAge } = buildBackupManager({
   dir: BACKUP_DIR,
   keep: BACKUP_KEEP,
@@ -681,11 +710,32 @@ function writeBinaryAtomic(fullPath, buffer) {
 }
 
 // Copie non destructive : ecrase les fichiers de meme nom, n'efface jamais
-// rien de present dans destDir qui ne serait pas dans srcDir.
-function copyDirInto(srcDir, destDir) {
+// rien de present dans destDir qui ne serait pas dans srcDir. Pour les
+// binaires immuables (attachments/, documents/), preferHardlink tente un lien
+// dur (fs.linkSync) afin d'eviter de multiplier par BACKUP_KEEP l'espace disque,
+// avec repli transparent sur une copie normale si le systeme de fichiers ne le
+// supporte pas.
+function copyDirInto(srcDir, destDir, preferHardlink) {
   fs.mkdirSync(destDir, { recursive: true });
   if (!fs.existsSync(srcDir)) return;
-  fs.cpSync(srcDir, destDir, { recursive: true, force: true, errorOnExist: false });
+  if (!preferHardlink) {
+    fs.cpSync(srcDir, destDir, { recursive: true, force: true, errorOnExist: false });
+    return;
+  }
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const src = path.join(srcDir, entry.name);
+    const dst = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      copyDirInto(src, dst, true);
+    } else if (entry.isFile()) {
+      try {
+        if (fs.existsSync(dst)) fs.unlinkSync(dst);
+        fs.linkSync(src, dst);
+      } catch (e) {
+        fs.copyFileSync(src, dst);
+      }
+    }
+  }
 }
 
 // Supprime les repertoires -fichiers dont la sauvegarde JSON correspondante a
@@ -703,14 +753,16 @@ function pruneOrphanFileSnapshots() {
   });
 }
 
-// Sauvegarde complete : etat (JSON, via makeBackup) + binaires (repertoire
-// jumeau). A utiliser partout dans ce fichier a la place de makeBackup seul.
+// Sauvegarde complete : etat (JSON, via makeBackup) + binaires et versions
+// (repertoire jumeau). A utiliser partout dans ce fichier a la place de
+// makeBackup seul.
 function makeFullBackup(reason) {
   const jsonFile = makeBackup(reason);
   const dest = filesDirFor(jsonFile);
-  copyDirInto(ATTACH_DIR, path.join(dest, 'attachments'));
-  copyDirInto(DOC_DIR, path.join(dest, 'documents'));
-  copyDirInto(DOCTEXT_DIR, path.join(dest, 'doctext'));
+  copyDirInto(ATTACH_DIR, path.join(dest, 'attachments'), true);
+  copyDirInto(DOC_DIR, path.join(dest, 'documents'), true);
+  copyDirInto(DOCTEXT_DIR, path.join(dest, 'doctext'), false);
+  copyDirInto(REVISION_DIR, path.join(dest, 'revisions'), false);
   pruneOrphanFileSnapshots();
   return jsonFile;
 }
@@ -1052,10 +1104,34 @@ app.post('/api/preview', requireWrite, (req, res) => {
 // Porte sur le titre, le contenu, les tags et la reference, en respectant le
 // controle d'acces par groupes. Renvoie un extrait autour de la correspondance.
 
+// Normalisation insensible a la casse et aux accents (ex. "securite" <-> "Sécurité").
+function foldAccents(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+// Plie une chaine sans accents tout en conservant la correspondance exacte des
+// indices vers le texte d'origine (pour centrer proprement les extraits).
+function foldWithMap(plain) {
+  let folded = '';
+  const map = [];
+  for (let i = 0; i < plain.length; i++) {
+    const piece = plain[i].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (let k = 0; k < piece.length; k++) {
+      folded += piece[k];
+      map.push(i);
+    }
+  }
+  return { folded, map };
+}
+
 function extractSnippet(text, needle, size) {
   const plain = String(text || '');
-  const pos = plain.toLowerCase().indexOf(needle);
-  if (pos === -1) return plain.slice(0, size);
+  const cle = foldAccents(needle);
+  if (!cle) return plain.slice(0, size);
+  const { folded, map } = foldWithMap(plain);
+  const fpos = folded.indexOf(cle);
+  if (fpos === -1) return plain.slice(0, size);
+  const pos = map[fpos] || 0;
   const start = Math.max(0, pos - Math.floor(size / 3));
   return (start > 0 ? '...' : '') + plain.slice(start, start + size) +
          (start + size < plain.length ? '...' : '');
@@ -1075,7 +1151,13 @@ function parseQuery(q) {
     if (mot.startsWith('-') && mot.length > 1) exclus.push(mot.slice(1).toLowerCase());
     else requis.push(mot.toLowerCase());
   });
-  return { requis, exclus, expressions, principal: requis[0] || '' };
+  const requisFold = requis.map(foldAccents).filter(Boolean);
+  const exclusFold = exclus.map(foldAccents).filter(Boolean);
+  return {
+    requis, exclus, expressions,
+    requisFold, exclusFold,
+    principal: requisFold[0] || ''
+  };
 }
 
 // Descendants d'une categorie, pour filtrer une branche entiere
@@ -1106,22 +1188,24 @@ app.get('/api/search', (req, res) => {
   const termes = parseQuery(q);
   const branche = f.categoryId ? categoryBranch(f.categoryId) : null;
   const limite = f.jours ? Date.now() - f.jours * 24 * 60 * 60 * 1000 : null;
+  const tagFold = foldAccents(f.tag);
+  const auteurFold = foldAccents(f.auteur);
 
   const correspond = (texte) => {
-    const bas = texte.toLowerCase();
-    if (termes.exclus.some(x => bas.includes(x))) return false;
-    if (!termes.requis.length) return true;
-    return termes.requis.every(x => bas.includes(x));
+    const bas = foldAccents(texte);
+    if (termes.exclusFold.some(x => bas.includes(x))) return false;
+    if (!termes.requisFold.length) return true;
+    return termes.requisFold.every(x => bas.includes(x));
   };
 
   const articles = (f.type === 'documents' ? [] : state.articles)
     .filter(a => !a.deleted && canSeeCategory(user, a.categoryId))
     .filter(a => !branche || branche.includes(a.categoryId))
-    .filter(a => !f.tag || (a.tags || []).some(t => t.toLowerCase() === f.tag))
+    .filter(a => !tagFold || (a.tags || []).some(t => foldAccents(t) === tagFold))
     .filter(a => !f.statut || a.statut === f.statut)
     .filter(a => !f.format || a.format === f.format)
-    .filter(a => !f.auteur || String(a.createdBy || '').toLowerCase().includes(f.auteur) ||
-                 String(a.updatedBy || '').toLowerCase().includes(f.auteur))
+    .filter(a => !auteurFold || foldAccents(a.createdBy).includes(auteurFold) ||
+                 foldAccents(a.updatedBy).includes(auteurFold))
     .filter(a => !limite || new Date(a.updatedAt).getTime() >= limite)
     .map(a => {
       const texte = stripHtml(a.contenuHtml);
@@ -1136,7 +1220,7 @@ app.get('/api/search', (req, res) => {
       const trouve = q.length >= 2
         ? (champs.find(x => correspond(String(x.valeur))) || { nom: 'contenu' })
         : { nom: 'filtre' };
-      const bas = texte.toLowerCase();
+      const bas = foldAccents(texte);
       const cle = termes.principal;
       let occurrences = 0;
       if (cle) { let i = bas.indexOf(cle); while (i !== -1) { occurrences++; i = bas.indexOf(cle, i + cle.length); } }
@@ -1145,7 +1229,7 @@ app.get('/api/search', (req, res) => {
         statut: a.statut, format: a.format, updatedAt: a.updatedAt, updatedBy: a.updatedBy,
         tags: a.tags || [], champ: trouve.nom, occurrences,
         extrait: cle ? extractSnippet(texte, cle, 240) : (a.resume || ''),
-        score: (cle && String(a.titre).toLowerCase().includes(cle) ? 100 : 0) + occurrences
+        score: (cle && foldAccents(a.titre).includes(cle) ? 100 : 0) + occurrences
       };
     })
     .filter(Boolean)
@@ -1154,8 +1238,8 @@ app.get('/api/search', (req, res) => {
   const documents = (f.type === 'articles' ? [] : state.documents)
     .filter(d => !d.deleted && canSeeCategory(user, d.categoryId))
     .filter(d => !branche || branche.includes(d.categoryId))
-    .filter(d => !f.tag || (d.tags || []).some(t => t.toLowerCase() === f.tag))
-    .filter(d => !f.auteur || String(d.by || '').toLowerCase().includes(f.auteur))
+    .filter(d => !tagFold || (d.tags || []).some(t => foldAccents(t) === tagFold))
+    .filter(d => !auteurFold || foldAccents(d.by).includes(auteurFold))
     .filter(d => !limite || new Date(d.updatedAt || d.at).getTime() >= limite)
     .map(d => {
       // Texte extrait (PDF, AUDIT-STABILITE-1.0.md / brief 3a) lu a la demande,
@@ -1174,16 +1258,24 @@ app.get('/api/search', (req, res) => {
       const trouve = q.length >= 2
         ? (champs.find(x => correspond(String(x.valeur))) || { nom: 'description' })
         : { nom: 'filtre' };
+      const cle = termes.principal;
+      const bas = foldAccents(texte);
+      let occurrences = 0;
+      if (cle) { let i = bas.indexOf(cle); while (i !== -1) { occurrences++; i = bas.indexOf(cle, i + cle.length); } }
       return {
         id: d.id, ref: d.ref, name: d.name, categoryId: d.categoryId,
         size: d.size, description: d.description, vue: fileKind(d.name).vue,
+        updatedAt: d.updatedAt || d.at,
         champ: trouve.nom,
-        extrait: termes.principal
-          ? extractSnippet(String(trouve.valeur || d.description || ''), termes.principal, 200)
+        occurrences,
+        score: (cle && foldAccents(d.name).includes(cle) ? 100 : 0) + occurrences,
+        extrait: cle
+          ? extractSnippet(String(trouve.valeur || d.description || ''), cle, 200)
           : (d.description || '')
       };
     })
-    .filter(Boolean);
+    .filter(Boolean)
+    .sort((x, y) => y.score - x.score || ((y.updatedAt || '') > (x.updatedAt || '') ? 1 : -1));
 
   res.json({ q, filtres: f, termes: { requis: termes.requis, exclus: termes.exclus }, articles, documents });
 });
@@ -1236,7 +1328,7 @@ app.post('/api/categories', requireWrite, (req, res) => {
   }
   state.categories.push(cat);
   saveState();
-  addHistory(req.session.user.username, 'categorie_creation', null, cleanName);
+  addHistory(req.session.user.username, 'categorie_creation', null, cleanName, { categoryId: cat.id });
   res.json(cat);
 });
 
@@ -1266,7 +1358,7 @@ app.put('/api/categories/:id', requireWrite, (req, res) => {
     cat.groupIds = groupIds.map(Number).filter(g => groups.some(x => x.id === g));
   }
   saveState();
-  addHistory(req.session.user.username, 'categorie_modification', null, cat.name);
+  addHistory(req.session.user.username, 'categorie_modification', null, cat.name, { categoryId: cat.id });
   res.json(cat);
 });
 
@@ -1283,9 +1375,11 @@ app.delete('/api/categories/:id', requireAdmin, (req, res) => {
              '(les éléments en corbeille comptent aussi, purgez-les si besoin)'
     });
   }
+  const etaitRestreinte = catChain(id).some(x => (x.groupIds || []).length > 0);
   state.categories = state.categories.filter(c => c.id !== id);
   saveState();
-  addHistory(req.session.user.username, 'categorie_suppression', null, cat.name);
+  addHistory(req.session.user.username, 'categorie_suppression', null, cat.name,
+    etaitRestreinte ? { adminOnly: true } : undefined);
   res.json({ ok: true });
 });
 
@@ -1384,7 +1478,7 @@ app.post('/api/groups', requireAdmin, (req, res) => {
   const group = { id: newId(), name, members: [] };
   groups.push(group);
   saveGroups();
-  addHistory(req.session.user.username, 'groupe_creation', null, name);
+  addHistory(req.session.user.username, 'groupe_creation', null, name, { adminOnly: true });
   res.json(group);
 });
 
@@ -1403,7 +1497,7 @@ app.put('/api/groups/:id', requireAdmin, (req, res) => {
   }
   saveGroups();
   addHistory(req.session.user.username, 'groupe_modification', null,
-    group.name + ' (' + group.members.length + ' membre(s))');
+    group.name + ' (' + group.members.length + ' membre(s))', { adminOnly: true });
   res.json(group);
 });
 
@@ -1415,7 +1509,7 @@ app.delete('/api/groups/:id', requireAdmin, (req, res) => {
   state.categories.forEach(c => { c.groupIds = (c.groupIds || []).filter(g => g !== id); });
   saveGroups();
   saveState();
-  addHistory(req.session.user.username, 'groupe_suppression', null, group.name);
+  addHistory(req.session.user.username, 'groupe_suppression', null, group.name, { adminOnly: true });
   res.json({ ok: true });
 });
 
@@ -1490,20 +1584,30 @@ function checkBodyCategory(req, res) {
 }
 
 function applyArticleFields(req, article, body, isNew) {
-  article.titre = String(body.titre || '').trim().slice(0, 300) || 'Sans titre';
-  article.tags = Array.isArray(body.tags)
-    ? body.tags.map(t => String(t).trim().slice(0, 50)).filter(Boolean).slice(0, 20)
-    : [];
+  if (isNew || body.titre !== undefined) {
+    article.titre = String(body.titre || '').trim().slice(0, 300) || 'Sans titre';
+  }
+  if (isNew || body.tags !== undefined) {
+    article.tags = Array.isArray(body.tags)
+      ? body.tags.map(t => String(t).trim().slice(0, 50)).filter(Boolean).slice(0, 20)
+      : [];
+  }
   article.statut = ARTICLE_STATUS.includes(body.statut) ? body.statut : (isNew ? 'brouillon' : article.statut);
-  article.epingle = !!body.epingle;
+  if (isNew || body.epingle !== undefined) {
+    article.epingle = !!body.epingle;
+  }
   if (isNew || body.format !== undefined) {
     article.format = ARTICLE_FORMATS.includes(body.format) ? body.format : 'html';
   }
-  // contenu : source Markdown brute OU HTML assaini selon le format
-  const source = String(body.contenu || '');
-  article.contenu = article.format === 'markdown' ? source.slice(0, 500000) : sanitizeHtml(source);
-  article.contenuHtml = renderContent(article.format, article.contenu);
-  article.resume = stripHtml(article.contenuHtml).slice(0, 200);
+  // contenu : source Markdown brute OU HTML assaini selon le format.
+  // Sur une mise a jour partielle (ex. deplacement de categorie par
+  // glisser-depose), omettre body.contenu laisse le contenu serveur intact.
+  if (isNew || body.contenu !== undefined) {
+    const source = String(body.contenu || '');
+    article.contenu = article.format === 'markdown' ? source.slice(0, 500000) : sanitizeHtml(source);
+    article.contenuHtml = renderContent(article.format, article.contenu);
+    article.resume = stripHtml(article.contenuHtml).slice(0, 200);
+  }
   if (body.categoryId !== undefined) {
     const cid = body.categoryId ? parseInt(body.categoryId, 10) : null;
     if (cid === null || canSeeCategory(req.session.user, cid)) article.categoryId = cid;
@@ -1559,7 +1663,7 @@ app.post('/api/articles/import-markdown', requireWrite, (req, res) => {
     const now = new Date().toISOString();
     const who = req.session.user.displayName || req.session.user.username;
     const article = {
-      id: newId() + created.length,
+      id: newId(),
       ref: 'ART-' + String(state.meta.counterArt).padStart(4, '0'),
       titre, categoryId: cid, tags: [], statut: 'brouillon', epingle: false,
       format: 'markdown', contenu: content,
@@ -1580,6 +1684,16 @@ app.put('/api/articles/:id', requireWrite, (req, res) => {
   const article = findArticle(req, res);
   if (!article) return;
   if (!checkBodyCategory(req, res)) return;
+  const body = req.body || {};
+  // Verrouillage optimiste optionnel : detecte un ecrasement concurrent si un
+  // autre redacteur a modifie l'article entre l'ouverture et l'enregistrement.
+  if (body.expectedUpdatedAt && article.updatedAt && body.expectedUpdatedAt !== article.updatedAt) {
+    return res.status(409).json({
+      error: 'Cet article a été modifié entre-temps par ' + (article.updatedBy || 'un autre utilisateur') + '.',
+      conflict: true,
+      current: { updatedAt: article.updatedAt, updatedBy: article.updatedBy }
+    });
+  }
   const before = {
     titre: article.titre, categoryId: article.categoryId, statut: article.statut,
     format: article.format, contenu: article.contenu
@@ -1587,7 +1701,7 @@ app.put('/api/articles/:id', requireWrite, (req, res) => {
   // instantane du contenu AVANT modification (journal de modification)
   const snapshot = { titre: article.titre, format: article.format,
                      contenu: article.contenu, contenuHtml: article.contenuHtml, id: article.id };
-  applyArticleFields(req, article, req.body || {}, false);
+  applyArticleFields(req, article, body, false);
   article.updatedAt = new Date().toISOString();
   article.updatedBy = req.session.user.displayName || req.session.user.username;
   saveState();
@@ -1674,13 +1788,42 @@ function articleHeaderHtml(article, chemin) {
   '</header>';
 }
 
+// Resout les liens internes <a href="#ART-xxxx"> / <a href="#DOC-xxxx"> dans
+// l'HTML imprimable : remplace la reference brute par le titre actuel de la
+// cible (en respectant le controle d'acces), et relie vers l'ancre #art-<id>
+// quand la cible fait partie de la meme branche exportee.
+function resolvePrintLinks(html, user, branchIdByRef) {
+  const titleByRef = new Map();
+  state.articles.forEach(a => {
+    if (!a.deleted && canSeeCategory(user, a.categoryId)) titleByRef.set(a.ref, a.titre);
+  });
+  state.documents.forEach(d => {
+    if (!d.deleted && canSeeCategory(user, d.categoryId)) titleByRef.set(d.ref, d.name);
+  });
+  return String(html || '').replace(
+    /<a\b([^>]*)href="#((?:ART|DOC)-\d{1,6})"([^>]*)>([^<]*)<\/a>/gi,
+    (full, before, rawRef, after, label) => {
+      const ref = rawRef.toUpperCase();
+      const targetTitle = titleByRef.get(ref);
+      const text = (targetTitle && label.trim().toUpperCase() === ref) ? escHtml(targetTitle) : label;
+      const href = (branchIdByRef && branchIdByRef.has(ref))
+        ? '#art-' + branchIdByRef.get(ref)
+        : '#' + ref;
+      return '<a' + before + 'href="' + href + '"' + after + '>' + text + '</a>';
+    }
+  );
+}
+
 function printableHtml(article, chemin, options) {
   const opt = options || {};
+  const bodyHtml = opt.user
+    ? resolvePrintLinks(article.contenuHtml, opt.user, null)
+    : article.contenuHtml;
   return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">' +
     '<title>' + escHtml(article.ref + ' - ' + article.titre) + '</title>' +
     '<style>' + PRINT_CSS + '</style></head><body>' +
     articleHeaderHtml(article, chemin) +
-    (article.contenuHtml || '<p><i>Article vide.</i></p>') +
+    (bodyHtml || '<p><i>Article vide.</i></p>') +
     '<footer>Document issu de ' + escHtml(state.meta.title || APP_TITLE) + ', base de connaissance interne. ' +
       'Créé le ' + escHtml(fmtDateFr(article.createdAt)) + ' par ' + escHtml(article.createdBy) + '. ' +
       'Édité le ' + escHtml(fmtDateFr(new Date().toISOString())) + '.</footer>' +
@@ -1694,7 +1837,7 @@ app.get('/api/articles/:id/print', (req, res) => {
   const chemin = catChain(article.categoryId).map(c => c.name).reverse().join(' > ');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Content-Security-Policy', DEFAULT_CSP);
-  res.send(printableHtml(article, chemin, { autoPrint: req.query.print !== '0' }));
+  res.send(printableHtml(article, chemin, { autoPrint: req.query.print !== '0', user: req.session.user }));
 });
 
 // Sous-arbre d'une categorie (elle-meme comprise) : meme logique que descendantIds()
@@ -1710,14 +1853,18 @@ function catDescendantIds(id) {
 
 function branchPrintableHtml(categorie, chemin, articles, options) {
   const opt = options || {};
+  const branchIdByRef = new Map(articles.map(a => [a.ref, a.id]));
   const parArticle = articles.map(a => ({ a, chemin: catChain(a.categoryId).map(c => c.name).reverse().join(' > ') }));
   let toc = '', corps = '', dernierChemin = null;
   parArticle.forEach(({ a, chemin: c }) => {
     toc += '<li><a href="#art-' + a.id + '">' + escHtml(a.titre) + '</a> — ' + escHtml(c) + '</li>';
     if (c !== dernierChemin) { corps += '<h2 class="chapitre">' + escHtml(c) + '</h2>'; dernierChemin = c; }
+    const bodyHtml = opt.user
+      ? resolvePrintLinks(a.contenuHtml, opt.user, branchIdByRef)
+      : a.contenuHtml;
     corps += '<div class="article-bloc" id="art-' + a.id + '">' +
       articleHeaderHtml(a, c) +
-      (a.contenuHtml || '<p><i>Article vide.</i></p>') +
+      (bodyHtml || '<p><i>Article vide.</i></p>') +
       '</div>';
   });
   return '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">' +
@@ -1751,7 +1898,7 @@ app.get('/api/categories/:id/export-pdf', (req, res) => {
   const chemin = catChain(id).map(c => c.name).reverse().join(' > ');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Content-Security-Policy', DEFAULT_CSP);
-  res.send(branchPrintableHtml(categorie, chemin, articles, { autoPrint: req.query.print !== '0' }));
+  res.send(branchPrintableHtml(categorie, chemin, articles, { autoPrint: req.query.print !== '0', user }));
 });
 
 // --- Versions d'un article (journal de modification du contenu) ---------------
@@ -2075,12 +2222,45 @@ app.get('/api/documents/:id', (req, res) => {
   res.json({ ...doc, vue: kind.vue, mime: kind.mime, extension: kind.ext });
 });
 
-app.put('/api/documents/:id', requireWrite, (req, res) => {
+app.put('/api/documents/:id', requireWrite, async (req, res) => {
   const doc = findDocument(req, res);
   if (!doc) return;
   if (!checkBodyCategory(req, res)) return;
-  const { name, categoryId, description, tags } = req.body || {};
+  const { name, categoryId, description, tags, dataBase64, fileName } = req.body || {};
   const before = { name: doc.name, categoryId: doc.categoryId };
+  const changed = [];
+  // Remplacement optionnel du fichier binaire tout en conservant la meme
+  // reference DOC-xxxx (ex. nouvelle version d'une PSSI sans casser les liens).
+  if (dataBase64) {
+    let buffer;
+    try {
+      buffer = Buffer.from(String(dataBase64).replace(/^data:[^;]*;base64,/, ''), 'base64');
+    } catch (e) { return res.status(400).json({ error: 'Contenu invalide' }); }
+    if (buffer.length === 0) return res.status(400).json({ error: 'Fichier vide' });
+    if (buffer.length > MAX_DOC_SIZE) return res.status(400).json({ error: 'Fichier trop volumineux (20 Mo maximum)' });
+    const nomFichier = String(fileName || name || doc.name).trim().slice(0, 200) || doc.name;
+    const safeName = nomFichier.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+    const newFile = doc.id + '-' + Date.now() + '-' + safeName;
+    writeBinaryAtomic(path.join(DOC_DIR, newFile), buffer);
+    const oldFile = doc.file;
+    doc.file = newFile;
+    doc.size = buffer.length;
+    doc.texteExtrait = false;
+    deleteDocText(doc.id);
+    if (fileKind(nomFichier).ext === '.pdf') {
+      try {
+        const extrait = await pdfParse(buffer);
+        const texte = String(extrait.text || '').trim().slice(0, PDF_TEXT_MAX_CHARS);
+        if (texte) { writeDocTextAtomic(doc.id, texte); doc.texteExtrait = true; }
+      } catch (e) {
+        console.warn('[OSM-BDC] Extraction de texte impossible pour « ' + nomFichier + ' » : ' + e.message);
+      }
+    }
+    if (oldFile && oldFile !== newFile) {
+      try { fs.unlinkSync(path.join(DOC_DIR, path.basename(oldFile))); } catch (e) { /* deja absent */ }
+    }
+    changed.push('fichier');
+  }
   if (name !== undefined) doc.name = String(name).trim().slice(0, 200) || doc.name;
   if (categoryId !== undefined) {
     const cid = categoryId ? parseInt(categoryId, 10) : null;
@@ -2091,12 +2271,11 @@ app.put('/api/documents/:id', requireWrite, (req, res) => {
   doc.updatedAt = new Date().toISOString();
   doc.updatedBy = req.session.user.displayName || req.session.user.username;
   saveState();
-  const changed = [];
   if (before.name !== doc.name) changed.push('nom');
   if (before.categoryId !== doc.categoryId) changed.push('catégorie');
   addHistory(req.session.user.username, 'doc_modification', doc,
     changed.length ? 'Champs : ' + changed.join(', ') : '');
-  res.json(doc);
+  res.json({ ...doc, vue: fileKind(doc.name).vue });
 });
 
 app.delete('/api/documents/:id', requireAdmin, (req, res) => {
@@ -2194,7 +2373,11 @@ app.post('/api/backups/restore', requireAdmin, (req, res) => {
   if (!data || !data.state || !Array.isArray(data.state.articles)) {
     return res.status(400).json({ error: 'Sauvegarde illisible ou incomplète' });
   }
-  // sauvegarde de securite de l'etat courant AVANT d'ecraser (binaires compris)
+  if (data.state.meta && data.state.meta.version > SCHEMA_VERSION) {
+    return res.status(400).json({ error: 'Sauvegarde d\u2019un format plus récent que ce serveur ' +
+      '(schéma ' + data.state.meta.version + ' > ' + SCHEMA_VERSION + ')' });
+  }
+  // sauvegarde de securite de l'etat courant AVANT d'ecraser (binaires et versions compris)
   const safety = makeFullBackup('avant restauration de ' + file);
   // restauration des binaires AVANT l'etat : copie non destructive (ajoute et
   // ecrase par nom, n'efface jamais un fichier deja present) - voir
@@ -2204,10 +2387,15 @@ app.post('/api/backups/restore', requireAdmin, (req, res) => {
   const filesDir = filesDirFor(file);
   const filesRestored = fs.existsSync(filesDir);
   if (filesRestored) {
-    copyDirInto(path.join(filesDir, 'attachments'), ATTACH_DIR);
-    copyDirInto(path.join(filesDir, 'documents'), DOC_DIR);
-    copyDirInto(path.join(filesDir, 'doctext'), DOCTEXT_DIR);
+    copyDirInto(path.join(filesDir, 'attachments'), ATTACH_DIR, true);
+    copyDirInto(path.join(filesDir, 'documents'), DOC_DIR, true);
+    copyDirInto(path.join(filesDir, 'doctext'), DOCTEXT_DIR, false);
+    if (fs.existsSync(path.join(filesDir, 'revisions'))) {
+      copyDirInto(path.join(filesDir, 'revisions'), REVISION_DIR, false);
+    }
   }
+  docTextCache.clear();
+  migrateStateObject(data.state, Array.isArray(data.history) ? data.history : []);
   state = data.state;
   saveState();
   if (Array.isArray(data.groups)) { groups = data.groups; saveGroups(); }
@@ -2225,15 +2413,24 @@ app.post('/api/backups/restore', requireAdmin, (req, res) => {
 // cite, categories vides. Tout est calcule a la volee sur le contenu VISIBLE
 // par le demandeur, rien n'est stocke.
 
+function todayIsoLocal() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + day;
+}
+
 app.get('/api/maintenance', requireWrite, (req, res) => {
   const user = req.session.user;
   const jours = Math.max(parseInt(req.query.jours || '365', 10) || 365, 1);
   const seuilRevue = Date.now() - jours * 24 * 60 * 60 * 1000;
   const seuilBrouillon = Date.now() - 30 * 24 * 60 * 60 * 1000;
+  const todayIso = todayIsoLocal();
 
   const articles = state.articles.filter(a => !a.deleted && canSeeCategory(user, a.categoryId));
   const documents = state.documents.filter(d => !d.deleted && canSeeCategory(user, d.categoryId));
-  const refsExistantes = new Set(articles.map(a => a.ref));
+  const refsExistantes = new Set([...articles.map(a => a.ref), ...documents.map(d => d.ref)]);
   const fiche = (a) => ({ id: a.id, ref: a.ref, titre: a.titre, categoryId: a.categoryId,
                           statut: a.statut, updatedAt: a.updatedAt, updatedBy: a.updatedBy,
                           dateRevue: a.dateRevue || null });
@@ -2269,9 +2466,10 @@ app.get('/api/maintenance', requireWrite, (req, res) => {
     jours,
     totaux: { articles: articles.length, documents: documents.length },
     liensMorts,
-    // Date de revue explicite (posee par l'auteur) depassee - distinct de "aRevoir"
-    // plus bas, qui detecte l'inactivite par updatedAt, sans intention declaree.
-    revueDepassee: articles.filter(a => a.dateRevue && new Date(a.dateRevue).getTime() < Date.now()).map(fiche),
+    // Date de revue explicite (posee par l'auteur) strictement depassee
+    // (coherence avec revueBadge() cote client : le jour meme reste "a revoir
+    // bientot", pas deja depasse des 00h01 UTC).
+    revueDepassee: articles.filter(a => a.dateRevue && a.dateRevue < todayIso).map(fiche),
     orphelins: articles.filter(a => a.statut === 'publie' && !a.epingle && !cites.has(a.ref)).map(fiche),
     aRevoir: articles.filter(a => a.statut === 'publie' && new Date(a.updatedAt).getTime() < seuilRevue).map(fiche),
     brouillonsAnciens: articles.filter(a => a.statut === 'brouillon' &&
@@ -2298,7 +2496,11 @@ app.get('/api/history', (req, res) => {
   if (itemId) items = items.filter(h => h.itemId === itemId);
   if (user.role !== 'admin') {
     items = items.filter(h => {
-      if (!h.itemId) return true;
+      if (h.adminOnly) return false;
+      if (!h.itemId) {
+        if (h.categoryId != null) return canSeeCategory(user, h.categoryId);
+        return true;
+      }
       const art = state.articles.find(a => a.id === h.itemId);
       if (art) return canSeeCategory(user, art.categoryId);
       const doc = state.documents.find(d => d.id === h.itemId);
@@ -2354,6 +2556,7 @@ app.post('/api/import', requireAdmin, (req, res) => {
     a.contenuHtml = renderContent(a.format, a.contenu);
     a.resume = stripHtml(a.contenuHtml).slice(0, 200);
   });
+  docTextCache.clear();
   state = incoming;
   saveState();
   if (Array.isArray(body.groups)) { groups = body.groups; saveGroups(); }

@@ -1062,6 +1062,79 @@ function placerCurseurDebut(win, el) {
     apresAnnulation.format === avantBascule.format && apresAnnulation.contenu === avantBascule.contenu,
     apresAnnulation.format);
 
+  // --- ameliorations 1.1.0 --------------------------------------------------------
+  check('edition article : barre d\'actions collante (.edit-actions) presente',
+    !!doc.querySelector('#edit-panel .edit-actions'));
+
+  const hl = win.highlight('Procédure de sécurité réseau', ['securite', 'procedure']);
+  check('surlignage : multi-termes et insensible aux accents',
+    hl.includes('<mark>Procédure</mark>') && hl.includes('<mark>sécurité</mark>'), hl);
+
+  const docsPourLien = await call('/api/documents');
+  const unDoc = docsPourLien[0];
+  check('autocompletion [[ : propose aussi les documents DOC-xxxx',
+    win.acCandidats(unDoc.ref).some(c => c.ref === unDoc.ref));
+
+  const mdDocLien = win.buildArticleMarkdown({
+    format: 'markdown', titre: 'Export doc',
+    contenu: 'Consulter [[' + unDoc.ref + ']] svp.'
+  });
+  check('export Markdown : reference interne [[DOC-xxxx]] resolue en lien',
+    mdDocLien.includes('[' + unDoc.name + '](#' + unDoc.ref + ')'), mdDocLien);
+
+  const zoneDocLien = doc.createElement('div');
+  zoneDocLien.innerHTML = '<a href="#' + unDoc.ref + '">' + unDoc.ref + '</a><a href="#DOC-9999">DOC-9999</a>';
+  win.decorateContent(zoneDocLien);
+  const liensDoc = zoneDocLien.querySelectorAll('a');
+  check('decorateContent : lien [[DOC-xxxx]] resolu vers le nom et lien mort signale',
+    liensDoc[0].textContent === unDoc.name && !liensDoc[0].classList.contains('broken') &&
+    liensDoc[1].classList.contains('broken'), zoneDocLien.innerHTML);
+
+  // Annuler / Retablir + synchro #be-type + conservation du texte au changement de type
+  $('#btn-edit-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+  win.BlockEditor.mount('<p>Texte initial</p>');
+  const premierBloc = doc.querySelector('#f-contenu .block .block-content');
+  premierBloc.dispatchEvent(new win.FocusEvent('focusin', { bubbles: true }));
+  check('editeur par blocs : #be-type synchronise sur le bloc focalise',
+    $('#be-type').value === 'paragraphe', $('#be-type').value);
+  $('#be-type').value = 'titre1';
+  $('#be-type').dispatchEvent(new win.Event('change', { bubbles: true }));
+  check('editeur par blocs : changement de type via #be-type conserve le texte',
+    win.BlockEditor.getHtml().includes('<h2>Texte initial</h2>'), win.BlockEditor.getHtml());
+  win.BlockEditor.undo();
+  check('editeur par blocs : Annuler restaure l\'etat precedent',
+    win.BlockEditor.getHtml().includes('<p>Texte initial</p>'), win.BlockEditor.getHtml());
+  win.BlockEditor.redo();
+  check('editeur par blocs : Retablir reapplique la modification',
+    win.BlockEditor.getHtml().includes('<h2>Texte initial</h2>'), win.BlockEditor.getHtml());
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+
+  // Raccourci global Ctrl+K -> focus sur la recherche
+  doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+  check('raccourci Ctrl+K : focalise la barre de recherche globale',
+    doc.activeElement === $('#search'));
+
+  // Remplacement de fichier propose aussi en modification d'un document existant
+  win.startDocEdit(unDoc);
+  await wait(200);
+  check('modification document : champ de remplacement de fichier visible',
+    estVisible(win, $('#doc-file-row')) && /Remplacer le fichier/.test(txt('#doc-file-label')));
+  $('#btn-cancel-doc').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+
+  // diffLines optimise : prefixe/suffixe communs conserves exactement
+  const dOpt = win.diffLines('A\nB\nC\nD', 'A\nB2\nC\nD');
+  check('diffLines : prefixe/suffixe communs et ligne modifiee exacts',
+    dOpt.map(x => x.t + x.l).join('|') === '=A|-B|+B2|=C|=D', dOpt.map(x => x.t + x.l).join('|'));
+
+  // Texte sauvegardes a jour (ne mentionne plus "comptes")
+  doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('sauvegardes : libelle a jour (mentionne versions, plus comptes)',
+    /versions/.test(txt('#backup-info')) && !/comptes/.test(txt('#backup-info')), txt('#backup-info'));
+
   console.log('\nResultat : ' + pass + ' reussis, ' + fail + ' echoues');
   if (erreurs.length) console.log('Messages captures : ' + erreurs.join(' | '));
   stop();

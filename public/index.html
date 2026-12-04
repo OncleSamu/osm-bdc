@@ -12,7 +12,7 @@
 
 <header class="app-header">
   <h1 id="app-title">OSM-BDC</h1>
-  <input type="search" class="global-search" id="search" placeholder="Rechercher dans tout le contenu (titres, texte, tags)">
+  <input type="search" class="global-search" id="search" placeholder="Rechercher dans tout le contenu (Ctrl+K)">
   <span class="spacer"></span>
   <span class="user-info" id="user-info"></span>
   <button class="btn secondary small" id="btn-export" style="display:none" title="Structure et métadonnées uniquement, sans les fichiers déposés (pièces jointes, documents) : voir l'onglet Administration &gt; Sauvegardes pour une sauvegarde complète">Exporter JSON</button>
@@ -214,7 +214,7 @@
       </label>
     </div>
     <label class="field">Tags (séparés par des virgules)
-      <input type="text" id="f-tags">
+      <input type="text" id="f-tags" list="tags-suggestions">
     </label>
     <label class="field">Date de revue (optionnel — rappel de relecture)
       <input type="date" id="f-date-revue">
@@ -222,6 +222,11 @@
     <label class="field">Contenu</label>
     <div id="editor-html">
       <div class="tb" id="be-toolbar">
+        <div class="tb-group">
+          <button type="button" class="tb-btn" id="be-undo" title="Annuler (Ctrl+Z)" disabled>Annuler</button>
+          <button type="button" class="tb-btn" id="be-redo" title="Rétablir (Ctrl+Shift+Z)" disabled>Rétablir</button>
+        </div>
+        <span class="tb-sep"></span>
         <div class="tb-group">
           <select class="tb-select" id="be-type" title="Type de bloc">
             <option value="paragraphe">Texte</option>
@@ -404,16 +409,17 @@ systemctl restart nginx
         </div>
       </div>
     </div>
-    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+    <div class="edit-actions">
+      <span class="muted" id="edit-draft-status"></span>
       <button class="btn secondary" id="btn-cancel-article">Annuler</button>
       <button class="btn primary" id="btn-save-article">Enregistrer</button>
-        </div>
+    </div>
         </div>
 
         <div class="panel" id="doc-edit-panel" style="display:none">
 <h2 id="doc-edit-title">Ajouter un document</h2>
     <div id="doc-file-row">
-      <label class="field">Fichier (PDF ou autre, 20 Mo maximum)
+      <label class="field"><span id="doc-file-label">Fichier (PDF ou autre, 20 Mo maximum)</span>
         <input type="file" id="d-file">
       </label>
     </div>
@@ -427,7 +433,7 @@ systemctl restart nginx
       <textarea id="d-description" rows="3" maxlength="1000"></textarea>
     </label>
     <label class="field">Tags (séparés par des virgules)
-      <input type="text" id="d-tags">
+      <input type="text" id="d-tags" list="tags-suggestions">
     </label>
     <div class="edit-actions">
       <span class="muted"></span>
@@ -630,6 +636,9 @@ systemctl restart nginx
   </div>
 </div>
 
+<datalist id="tags-suggestions"></datalist>
+<div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
 <script src="/osm-core.js"></script>
 <script>
 'use strict';
@@ -651,6 +660,7 @@ let currentFilter = { catId: undefined, pinned: false, status: '', type: '', sea
 let currentArticleId = null;
 let currentDocId = null;
 let editingArticleId = null;
+let editingArticleUpdatedAt = null;
 let editingDocId = null;
 let editingCatId = null;
 let editingGroupId = null;
@@ -660,6 +670,20 @@ function esc(value) {
   return String(value == null ? '' : value)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function foldAccentsClient(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function notify(message, kind) {
+  const stack = document.getElementById('toast-stack');
+  if (!stack) return;
+  const el = document.createElement('div');
+  el.className = 'toast ' + (kind || 'ok');
+  el.textContent = String(message || '');
+  stack.appendChild(el);
+  setTimeout(() => { if (el.parentNode) el.remove(); }, 3500);
 }
 
 function fmtDate(iso) {
@@ -705,7 +729,12 @@ async function api(url, options) {
   const res = await fetch(url, options);
   if (res.status === 401) { location.href = '/login.html'; throw new Error('Session expirée'); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Erreur serveur');
+  if (!res.ok) {
+    const err = new Error(data.error || 'Erreur serveur');
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -795,11 +824,21 @@ async function moveArticleToCategory(articleId, newCategoryId) {
   if (!a || a.categoryId === newCategoryId) return;
   try {
     await api('/api/articles/' + articleId, { method: 'PUT', body: JSON.stringify({
-      titre: a.titre, categoryId: newCategoryId, format: a.format, statut: a.statut,
-      epingle: a.epingle, tags: a.tags || [], contenu: a.contenu
+      categoryId: newCategoryId
     }) });
     await loadAll();
+    notify('Article déplacé.');
   } catch (e) { alert(e.message); }
+}
+
+function refreshTagsDatalist() {
+  const dl = document.getElementById('tags-suggestions');
+  if (!dl) return;
+  const set = new Set();
+  ARTICLES.forEach(a => (a.tags || []).forEach(t => set.add(t)));
+  DOCUMENTS.forEach(d => (d.tags || []).forEach(t => set.add(t)));
+  dl.innerHTML = [...set].sort((a, b) => a.localeCompare(b, 'fr'))
+    .map(t => '<option value="' + esc(t) + '"></option>').join('');
 }
 
 // --- Chargement -------------------------------------------------------------
@@ -808,6 +847,7 @@ async function loadAll() {
     api('/api/articles'), api('/api/documents'), api('/api/categories')
   ]);
   await loadMyFavoris();
+  refreshTagsDatalist();
   renderSidebar();
   renderList();
   if (document.getElementById('tab-sommaire').style.display !== 'none') {
@@ -1152,12 +1192,15 @@ function mdEscape(texte) {
 // [[ART-0007|libelle]]. Le format Markdown ne resout ces references qu'a
 // l'affichage (contenuHtml) ; l'export du code source doit les resoudre lui
 // aussi pour rester lisible hors de l'outil.
-const MD_INTERNAL_LINK_RE = /\[\[\s*(ART-\d{1,6})\s*(?:\|\s*([^\]]{1,120}?)\s*)?\]\]/gi;
+const MD_INTERNAL_LINK_RE = /\[\[\s*((?:ART|DOC)-\d{1,6})\s*(?:\|\s*([^\]]{1,120}?)\s*)?\]\]/gi;
 function resolveInternalRefsForExport(texte) {
   return String(texte).replace(MD_INTERNAL_LINK_RE, (m, ref, label) => {
     const r = ref.toUpperCase();
-    const cible = ARTICLES.find(x => x.ref === r);
-    return '[' + (label || (cible ? cible.titre : r)) + '](#' + r + ')';
+    const cible = r.startsWith('DOC-')
+      ? DOCUMENTS.find(x => x.ref === r)
+      : ARTICLES.find(x => x.ref === r);
+    const nom = cible ? (cible.titre || cible.name) : r;
+    return '[' + (label || nom) + '](#' + r + ')';
   });
 }
 
@@ -1591,20 +1634,30 @@ function loadDraftFor(articleId) {
     return d && d.articleId === articleId ? d : null;
   } catch (e) { return null; }
 }
-function clearDraft() { try { localStorage.removeItem('osm-bdc-draft'); } catch (e) {} }
+function clearDraft() {
+  try { localStorage.removeItem('osm-bdc-draft'); } catch (e) {}
+  const st = document.getElementById('edit-draft-status');
+  if (st) st.textContent = '';
+}
 function autosaveTick() {
   if (formInitial === null) { clearInterval(autosaveTimer); autosaveTimer = null; return; }
   if (formSnapshot() === formInitial) return;
   try {
+    const now = Date.now();
     localStorage.setItem('osm-bdc-draft', JSON.stringify({
-      articleId: editingArticleId, snapshot: formSnapshot(), at: Date.now()
+      articleId: editingArticleId, snapshot: formSnapshot(), at: now
     }));
+    const st = document.getElementById('edit-draft-status');
+    if (st) st.textContent = 'Brouillon local sauvegardé à ' + new Date(now).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   } catch (e) {}
 }
 
 function startArticleEdit(article) {
   editingArticleId = article ? article.id : null;
+  editingArticleUpdatedAt = article ? (article.updatedAt || null) : null;
   document.getElementById('edit-title').textContent = article ? 'Modifier l\u2019article' : 'Nouvel article';
+  const st = document.getElementById('edit-draft-status');
+  if (st) st.textContent = '';
   document.getElementById('f-titre').value = article ? article.titre : '';
   document.getElementById('f-categorie').innerHTML = categorySelectOptions(
     article ? article.categoryId :
@@ -1652,7 +1705,7 @@ function startArticleEdit(article) {
   autosaveTimer = setInterval(autosaveTick, 4000);
 }
 
-async function saveArticle(silencieux) {
+async function saveArticle(silencieux, forceOverwrite) {
   const format = document.getElementById('f-format').value;
   const payload = {
     titre: document.getElementById('f-titre').value,
@@ -1666,6 +1719,9 @@ async function saveArticle(silencieux) {
       ? document.getElementById('f-contenu-md').value
       : BlockEditor.getHtml()
   };
+  if (editingArticleId && editingArticleUpdatedAt && !forceOverwrite) {
+    payload.expectedUpdatedAt = editingArticleUpdatedAt;
+  }
   if (!payload.titre.trim()) { alert('Le titre est obligatoire'); return null; }
   try {
     let saved;
@@ -1677,6 +1733,7 @@ async function saveArticle(silencieux) {
     // mode silencieux : enregistrement intermediaire (insertion d'image), la
     // modale reste ouverte et l'edition se poursuit sur l'article cree
     editingArticleId = saved.id;
+    editingArticleUpdatedAt = saved.updatedAt || null;
     if (!silencieux) {
       formInitial = formSnapshot();
       clearDraft();
@@ -1689,20 +1746,32 @@ async function saveArticle(silencieux) {
       ARTICLES = await api('/api/articles');
     }
     return saved;
-  } catch (e) { alert(e.message); return null; }
+  } catch (e) {
+    if (e.status === 409 && !forceOverwrite) {
+      if (confirm(e.message + '\n\nEnregistrer quand même votre version (la version serveur restera archivée dans l\u2019historique des versions) ?')) {
+        return saveArticle(silencieux, true);
+      }
+      return null;
+    }
+    alert(e.message);
+    return null;
+  }
 }
 
 // --- Autocompletion des liens internes [[ ----------------------------------------
 // Se declenche a la frappe de "[[" dans l'un ou l'autre editeur. La liste proposee
-// vient de ARTICLES, deja filtre selon les acces par /api/articles : aucun controle
-// supplementaire a faire ici.
+// vient de ARTICLES et DOCUMENTS, deja filtres selon les acces par le serveur.
 let acBox = null;
 function acClose() { if (acBox) { acBox.remove(); acBox = null; } }
 
 function acCandidats(requete) {
-  const q = requete.trim().toLowerCase();
-  return ARTICLES
-    .filter(a => !q || a.titre.toLowerCase().includes(q) || a.ref.toLowerCase().includes(q))
+  const q = foldAccentsClient(requete.trim());
+  const tous = [
+    ...ARTICLES.map(a => ({ ref: a.ref, titre: a.titre })),
+    ...DOCUMENTS.map(d => ({ ref: d.ref, titre: d.name }))
+  ];
+  return tous
+    .filter(x => !q || foldAccentsClient(x.titre).includes(q) || foldAccentsClient(x.ref).includes(q))
     .slice(0, 8);
 }
 
@@ -2219,11 +2288,81 @@ function isCaretAtEnd(el) {
   return test.toString().length === 0;
 }
 
+// --- Pile Annuler / Retablir de l'editeur par blocs (Ctrl+Z / Ctrl+Shift+Z) ------
+// renderBlockList() reconstruit le DOM a chaque mutation structurelle, ce qui
+// efface la pile undo native du navigateur : on maintient donc une pile legere
+// d'instantanes du modele blocks (40 etats max).
+const BE_UNDO_MAX = 40;
+let beUndoStack = [];
+let beRedoStack = [];
+let beLastTypingPushAt = 0;
+
+function beSerializeState() {
+  syncLiveBlocksIntoModel();
+  return JSON.stringify(blocks.map(b => ({
+    id: b.id, type: b.type, content: b.content, data: b.data ? JSON.parse(JSON.stringify(b.data)) : {}
+  })));
+}
+
+function beUpdateUndoButtons() {
+  const bu = document.getElementById('be-undo');
+  const br = document.getElementById('be-redo');
+  if (bu) bu.disabled = beUndoStack.length === 0;
+  if (br) br.disabled = beRedoStack.length === 0;
+}
+
+function beResetHistory() {
+  beUndoStack = [];
+  beRedoStack = [];
+  beLastTypingPushAt = 0;
+  beUpdateUndoButtons();
+}
+
+function bePushUndo(snapshot) {
+  const snap = snapshot !== undefined ? snapshot : beSerializeState();
+  if (beUndoStack.length && beUndoStack[beUndoStack.length - 1] === snap) return;
+  beUndoStack.push(snap);
+  if (beUndoStack.length > BE_UNDO_MAX) beUndoStack.shift();
+  beRedoStack = [];
+  beUpdateUndoButtons();
+}
+
+function beRestoreSnapshot(snap) {
+  try {
+    blocks = JSON.parse(snap);
+    if (!blocks.length) blocks = [newBlock('paragraphe', '')];
+  } catch (e) { return; }
+  renderBlockList();
+  beUpdateUndoButtons();
+  const cible = (lastFocusedBlockId && blocks.find(x => x.id === lastFocusedBlockId && isTextType(x.type)))
+    || blocks.find(x => isTextType(x.type));
+  if (cible) focusBlockEnd(cible.id);
+}
+
+function beUndo() {
+  if (!beUndoStack.length) return;
+  const courant = beSerializeState();
+  beRedoStack.push(courant);
+  if (beRedoStack.length > BE_UNDO_MAX) beRedoStack.shift();
+  const prev = beUndoStack.pop();
+  beRestoreSnapshot(prev);
+}
+
+function beRedo() {
+  if (!beRedoStack.length) return;
+  const courant = beSerializeState();
+  beUndoStack.push(courant);
+  if (beUndoStack.length > BE_UNDO_MAX) beUndoStack.shift();
+  const next = beRedoStack.pop();
+  beRestoreSnapshot(next);
+}
+
 function nextTypeAfterEnter(type) {
   return (type === 'liste-puce' || type === 'liste-num') ? type : 'paragraphe';
 }
 
 function splitBlockAtCaret(b, el) {
+  bePushUndo();
   syncLiveBlocksIntoModel(b.id);
   const sel = window.getSelection();
   let contenuApres = '';
@@ -2250,6 +2389,7 @@ function mergeWithPrevious(b, el) {
   const prev = blocks[idx - 1];
   if (!isTextType(prev.type)) {
     if (el.textContent.trim() === '') {
+      bePushUndo();
       syncLiveBlocksIntoModel();
       blocks.splice(idx, 1);
       renderBlockList();
@@ -2257,6 +2397,7 @@ function mergeWithPrevious(b, el) {
     }
     return;
   }
+  bePushUndo();
   const prevEl = blockLiveEl(prev.id);
   const avantLongueur = prevEl.textContent.length;
   // fusion directement dans le DOM (comme la scission le fait par extraction) : la
@@ -2275,8 +2416,8 @@ function closeSlash() { if (slashBox) { slashBox.remove(); slashBox = null; } }
 
 function showSlash(b, el, filtre) {
   closeSlash();
-  const q = filtre.trim().toLowerCase();
-  const items = SLASH_TYPES.filter(t => !q || BLOCK_LABELS[t].toLowerCase().includes(q));
+  const q = foldAccentsClient(filtre.trim());
+  const items = SLASH_TYPES.filter(t => !q || foldAccentsClient(BLOCK_LABELS[t]).includes(q));
   if (!items.length) return;
   const rect = el.getBoundingClientRect();
   slashBox = document.createElement('div');
@@ -2292,9 +2433,13 @@ function showSlash(b, el, filtre) {
 
 function applySlashChoice(b, type) {
   closeSlash();
+  bePushUndo();
+  const liveEl = blockLiveEl(b.id);
+  const etaitSlash = liveEl ? liveEl.textContent.startsWith('/') : String(b.content || '').startsWith('/');
   syncLiveBlocksIntoModel(b.id);
   if (type === 'image') {
-    b.type = 'paragraphe'; b.content = '';
+    b.type = 'paragraphe';
+    if (etaitSlash) b.content = '';
     renderBlockList();
     pickAndInsertImage();
     return;
@@ -2307,7 +2452,8 @@ function applySlashChoice(b, type) {
     return;
   }
   b.type = type;
-  b.content = '';
+  if (etaitSlash || type === 'separateur') b.content = '';
+  else if (liveEl) b.content = liveEl.innerHTML;
   renderBlockList();
   focusBlockStart(b.id);
 }
@@ -2449,7 +2595,13 @@ document.addEventListener('selectionchange', () => {
 });
 document.getElementById('f-contenu').addEventListener('focusin', (e) => {
   const bloc = e.target.closest ? e.target.closest('.block') : null;
-  if (bloc) lastFocusedBlockId = bloc.dataset.id;
+  if (bloc) {
+    lastFocusedBlockId = bloc.dataset.id;
+    const selType = document.getElementById('be-type');
+    if (selType && [...selType.options].some(o => o.value === bloc.dataset.type)) {
+      selType.value = bloc.dataset.type;
+    }
+  }
 });
 
 // Collage propre (brief 3b) : coller depuis Word ou une page web ne doit jamais
@@ -2472,6 +2624,7 @@ function pasteAsPlainText(e) {
   const texte = presse ? presse.getData('text/plain') : '';
   if (!texte) return;
   e.preventDefault();
+  bePushUndo();
   const sel = window.getSelection();
   if (!sel.rangeCount) return;
   const range = sel.getRangeAt(0);
@@ -2500,18 +2653,25 @@ function pasteAsPlainText(e) {
 }
 document.getElementById('f-contenu').addEventListener('paste', pasteAsPlainText);
 
-// Raccourcis Ctrl+B / Ctrl+I (brief 3f) : deleguees sur #f-contenu comme le collage
-// propre ci-dessus, pour couvrir a la fois un bloc de texte et une cellule de tableau
-// sans dupliquer l'ecoute. Sans effet dans un bloc de code (memes exclusions que la
-// mini-barre flottante, voir maybeShowInlineBar) ou sans selection (toggleMark()
-// s'arrete de lui-meme sur une selection reduite a un simple curseur).
+// Raccourcis Ctrl+B / Ctrl+I / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y : deleguees sur
+// #f-contenu pour couvrir a la fois un bloc de texte et une cellule de tableau
+// sans dupliquer l'ecoute.
 document.getElementById('f-contenu').addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey)) return;
   const touche = e.key.toLowerCase();
+  if (touche === 'z' && !e.shiftKey) {
+    if (beUndoStack.length) { e.preventDefault(); beUndo(); }
+    return;
+  }
+  if ((touche === 'z' && e.shiftKey) || touche === 'y') {
+    if (beRedoStack.length) { e.preventDefault(); beRedo(); }
+    return;
+  }
   if (touche !== 'b' && touche !== 'i') return;
   const cible = e.target.closest && e.target.closest('.block-content, td, th');
   if (!cible || (cible.closest('.block') && cible.closest('.block').dataset.type === 'code')) return;
   e.preventDefault();
+  bePushUndo();
   toggleMark(touche === 'b' ? 'strong' : 'em');
 });
 
@@ -2541,6 +2701,7 @@ function wireDrag(wrapper, b) {
     const toIdx = blockIndex(b.id);
     dragSourceId = null;
     if (fromIdx < 0 || toIdx < 0) return;
+    bePushUndo();
     syncLiveBlocksIntoModel();
     const [moved] = blocks.splice(fromIdx, 1);
     blocks.splice(blockIndex(b.id) + (fromIdx < toIdx ? 1 : 0), 0, moved);
@@ -2556,6 +2717,7 @@ function wireBlockEvents() {
     if (!b) return;
     wireDrag(wrapper, b);
     wrapper.querySelector('.block-del').addEventListener('click', () => {
+      bePushUndo();
       if (blocks.length <= 1) {
         b.type = 'paragraphe'; b.content = ''; b.data = {};
         renderBlockList();
@@ -2572,6 +2734,17 @@ function wireBlockEvents() {
     const contenu = wrapper.querySelector(':scope > .block-body > .block-content');
     if (contenu) {
       contenu.addEventListener('input', () => {
+        const now = Date.now();
+        if (now - beLastTypingPushAt > 900) {
+          // Capture l'etat juste avant cette rafale de frappe (b.content porte
+          // encore la valeur precedente).
+          const snapAvant = JSON.stringify(blocks.map(x => ({
+            id: x.id, type: x.type, content: x.content,
+            data: x.data ? JSON.parse(JSON.stringify(x.data)) : {}
+          })));
+          bePushUndo(snapAvant);
+          beLastTypingPushAt = now;
+        }
         b.content = contenu.innerHTML;   // filet de securite, voir syncLiveBlocksIntoModel()
         const texte = contenu.textContent;
         if (texte.startsWith('/')) showSlash(b, contenu, texte.slice(1));
@@ -2592,6 +2765,7 @@ function wireBlockEvents() {
         if (e.key === 'Enter' && !e.shiftKey && b.type !== 'code') {
           if (isTextType(b.type) && (b.type === 'liste-puce' || b.type === 'liste-num') && contenu.textContent.trim() === '') {
             e.preventDefault();
+            bePushUndo();
             syncLiveBlocksIntoModel(b.id);
             b.type = 'paragraphe';
             renderBlockList();
@@ -2618,6 +2792,7 @@ function wireBlockEvents() {
     if (b.type === 'image') {
       wrapper.querySelectorAll('[data-imgsize]').forEach(btn => {
         btn.addEventListener('click', () => {
+          bePushUndo();
           syncLiveBlocksIntoModel();
           b.data.width = parseInt(btn.dataset.imgsize, 10);
           renderBlockList();
@@ -2625,6 +2800,7 @@ function wireBlockEvents() {
       });
       wrapper.querySelectorAll('[data-imgalign]').forEach(btn => {
         btn.addEventListener('click', () => {
+          bePushUndo();
           syncLiveBlocksIntoModel();
           b.data.align = btn.dataset.imgalign;
           renderBlockList();
@@ -2642,27 +2818,32 @@ function wireBlockEvents() {
     if (b.type === 'tableau') {
       const syncRows = () => { syncLiveBlocksIntoModel(b.id); b.data.rows = tableLiveRows(b); };
       wrapper.querySelector('[data-trow]').addEventListener('click', () => {
+        bePushUndo();
         syncRows();
         const cols = (b.data.rows[0] || ['']).length;
         b.data.rows.push(new Array(cols).fill(''));
         renderBlockList();
       });
       wrapper.querySelector('[data-tcol]').addEventListener('click', () => {
+        bePushUndo();
         syncRows();
         b.data.rows.forEach(r => r.push(''));
         renderBlockList();
       });
       wrapper.querySelector('[data-trowdel]').addEventListener('click', () => {
+        bePushUndo();
         syncRows();
         if (b.data.rows.length > 1) b.data.rows.pop();
         renderBlockList();
       });
       wrapper.querySelector('[data-tcoldel]').addEventListener('click', () => {
+        bePushUndo();
         syncRows();
         if ((b.data.rows[0] || []).length > 1) b.data.rows.forEach(r => r.pop());
         renderBlockList();
       });
       wrapper.querySelector('[data-thead]').addEventListener('click', () => {
+        bePushUndo();
         syncRows();
         b.data.header = !b.data.header;
         renderBlockList();
@@ -2683,6 +2864,7 @@ var BlockEditor = {
     closeSlash(); closeInlineBar();
     blocks = htmlToBlocks(html);
     if (!blocks.length) blocks = [newBlock('paragraphe', '')];
+    beResetHistory();
     renderBlockList();
   },
   getHtml() { return blocksToHtml(blocks); },
@@ -2693,7 +2875,10 @@ var BlockEditor = {
     return !blockLiveContent(b).replace(/<[^>]*>/g, '').trim();
   },
   focus() { if (blocks[0]) focusBlockStart(blocks[0].id); },
+  undo() { beUndo(); },
+  redo() { beRedo(); },
   insertImageBlock(url, name) {
+    bePushUndo();
     syncLiveBlocksIntoModel();
     const nb = newBlock('image', '', { src: url, alt: name || '', width: 100, align: '', caption: '' });
     const idFocus = currentFocusedBlockId();
@@ -2703,6 +2888,7 @@ var BlockEditor = {
   }
 };
 document.getElementById('btn-be-add-end').addEventListener('click', () => {
+  bePushUndo();
   syncLiveBlocksIntoModel();
   const nb = newBlock('paragraphe', '');
   blocks.push(nb);
@@ -2713,12 +2899,14 @@ document.getElementById('btn-be-add-end').addEventListener('click', () => {
 // --- Barre d'outils permanente de l'editeur HTML (#be-toolbar) ----------------
 // Boutons simples : mousedown + preventDefault, comme le menu / et la mini-barre
 // flottante, pour que le focus ne quitte jamais le bloc en cours d'edition.
-document.getElementById('be-bold').addEventListener('mousedown', (e) => { e.preventDefault(); toggleMark('strong'); });
-document.getElementById('be-italic').addEventListener('mousedown', (e) => { e.preventDefault(); toggleMark('em'); });
-document.getElementById('be-underline').addEventListener('mousedown', (e) => { e.preventDefault(); toggleMark('u'); });
-document.getElementById('be-code').addEventListener('mousedown', (e) => { e.preventDefault(); toggleMark('code'); });
-document.getElementById('be-link').addEventListener('mousedown', (e) => { e.preventDefault(); makeLink(); });
-document.getElementById('be-clear').addEventListener('mousedown', (e) => { e.preventDefault(); clearFormatting(); });
+document.getElementById('be-undo').addEventListener('mousedown', (e) => { e.preventDefault(); beUndo(); });
+document.getElementById('be-redo').addEventListener('mousedown', (e) => { e.preventDefault(); beRedo(); });
+document.getElementById('be-bold').addEventListener('mousedown', (e) => { e.preventDefault(); bePushUndo(); toggleMark('strong'); });
+document.getElementById('be-italic').addEventListener('mousedown', (e) => { e.preventDefault(); bePushUndo(); toggleMark('em'); });
+document.getElementById('be-underline').addEventListener('mousedown', (e) => { e.preventDefault(); bePushUndo(); toggleMark('u'); });
+document.getElementById('be-code').addEventListener('mousedown', (e) => { e.preventDefault(); bePushUndo(); toggleMark('code'); });
+document.getElementById('be-link').addEventListener('mousedown', (e) => { e.preventDefault(); bePushUndo(); makeLink(); });
+document.getElementById('be-clear').addEventListener('mousedown', (e) => { e.preventDefault(); bePushUndo(); clearFormatting(); });
 document.getElementById('be-insert-image').addEventListener('mousedown', (e) => {
   e.preventDefault();
   applySlashChoice(resolveTargetBlock(currentFocusedBlockId()), 'image');
@@ -2878,12 +3066,20 @@ document.getElementById('btn-md-help-close').addEventListener('click', () => {
 
 // --- Documents ------------------------------------------------------------------
 let docFileData = null;
+let docFileName = null;
 
 function startDocEdit(doc) {
   editingDocId = doc ? doc.id : null;
   docFileData = null;
+  docFileName = null;
   document.getElementById('doc-edit-title').textContent = doc ? 'Modifier le document' : 'Ajouter un document';
-  document.getElementById('doc-file-row').style.display = doc ? 'none' : '';
+  document.getElementById('doc-file-row').style.display = '';
+  const lbl = document.getElementById('doc-file-label');
+  if (lbl) {
+    lbl.textContent = doc
+      ? 'Remplacer le fichier (optionnel — laisser vide pour conserver le fichier actuel)'
+      : 'Fichier (PDF ou autre, 20 Mo maximum)';
+  }
   document.getElementById('d-file').value = '';
   document.getElementById('d-name').value = doc ? doc.name : '';
   document.getElementById('d-categorie').innerHTML = categorySelectOptions(
@@ -2896,9 +3092,10 @@ function startDocEdit(doc) {
 
 document.getElementById('d-file').addEventListener('change', async (e) => {
   const file = e.target.files[0];
-  if (!file) { docFileData = null; return; }
+  if (!file) { docFileData = null; docFileName = null; return; }
   if (file.size > 20 * 1024 * 1024) { alert('Fichier trop volumineux (20 Mo maximum)'); e.target.value = ''; return; }
   docFileData = await readFileAsDataURL(file);
+  docFileName = file.name;
   if (!document.getElementById('d-name').value.trim()) {
     document.getElementById('d-name').value = file.name;
   }
@@ -2913,6 +3110,10 @@ async function saveDoc() {
   };
   try {
     if (editingDocId) {
+      if (docFileData) {
+        payload.dataBase64 = docFileData;
+        payload.fileName = docFileName || payload.name;
+      }
       await api('/api/documents/' + editingDocId, { method: 'PUT', body: JSON.stringify(payload) });
     } else {
       if (!docFileData) { alert('Choisissez un fichier'); return; }
@@ -3172,25 +3373,41 @@ async function openRevisions(article) {
 
 // Comparaison ligne a ligne (plus longue sous-sequence commune) entre la version
 // archivee et la version actuelle. Purement visuel, cote client.
+// On ecarte d'abord le prefixe et le suffixe communs pour eviter une matrice
+// O(m*n) inutilement grande sur les longs articles.
 function diffLines(oldText, newText) {
-  const a = String(oldText || '').split('\n');
-  const b = String(newText || '').split('\n');
-  const m = a.length, n = b.length;
-  const lcs = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
-  for (let i = m - 1; i >= 0; i--) {
-    for (let j = n - 1; j >= 0; j--) {
-      lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
-    }
-  }
+  const aFull = String(oldText || '').split('\n');
+  const bFull = String(newText || '').split('\n');
+  let start = 0;
+  while (start < aFull.length && start < bFull.length && aFull[start] === bFull[start]) start++;
+  let endA = aFull.length - 1, endB = bFull.length - 1;
+  while (endA >= start && endB >= start && aFull[endA] === bFull[endB]) { endA--; endB--; }
   const out = [];
-  let i = 0, j = 0;
-  while (i < m && j < n) {
-    if (a[i] === b[j]) { out.push({ t: '=', l: a[i] }); i++; j++; }
-    else if (lcs[i + 1][j] >= lcs[i][j + 1]) { out.push({ t: '-', l: a[i] }); i++; }
-    else { out.push({ t: '+', l: b[j] }); j++; }
+  for (let k = 0; k < start; k++) out.push({ t: '=', l: aFull[k] });
+  const a = aFull.slice(start, endA + 1);
+  const b = bFull.slice(start, endB + 1);
+  const m = a.length, n = b.length;
+  if (m * n > 2000000) {
+    // garde-fou memoire sur un diff gigantesque : affichage direct avant/apres
+    a.forEach(l => out.push({ t: '-', l }));
+    b.forEach(l => out.push({ t: '+', l }));
+  } else {
+    const lcs = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+      }
+    }
+    let i = 0, j = 0;
+    while (i < m && j < n) {
+      if (a[i] === b[j]) { out.push({ t: '=', l: a[i] }); i++; j++; }
+      else if (lcs[i + 1][j] >= lcs[i][j + 1]) { out.push({ t: '-', l: a[i] }); i++; }
+      else { out.push({ t: '+', l: b[j] }); j++; }
+    }
+    while (i < m) { out.push({ t: '-', l: a[i++] }); }
+    while (j < n) { out.push({ t: '+', l: b[j++] }); }
   }
-  while (i < m) { out.push({ t: '-', l: a[i++] }); }
-  while (j < n) { out.push({ t: '+', l: b[j++] }); }
+  for (let k = endA + 1; k < aFull.length; k++) out.push({ t: '=', l: aFull[k] });
   return out;
 }
 
@@ -3216,6 +3433,7 @@ async function restoreRevision(rev) {
     await api('/api/articles/' + revArticle.id + '/revisions/' + rev + '/restore', { method: 'POST' });
     document.getElementById('modal-revisions').classList.remove('open');
     await loadAll();
+    notify('Version ' + rev + ' restaurée.');
   } catch (e) { alert(e.message); }
 }
 
@@ -3277,7 +3495,7 @@ async function loadBackups() {
   document.getElementById('backup-info').textContent =
     'Sauvegarde automatique toutes les ' + data.intervalHours + ' h, ' + data.keep +
     ' conservées. Contenu : articles, documents (métadonnées et fichiers déposés), catégories, ' +
-    'groupes, comptes et historique. Une restauration ne supprime jamais un fichier déjà présent ' +
+    'groupes, préférences, versions et historique. Une restauration ne supprime jamais un fichier déjà présent ' +
     'sur le disque, elle ne fait qu’y ajouter ou remplacer ceux de la sauvegarde choisie.';
   document.getElementById('backups-table').innerHTML = data.backups.length
     ? '<table class="data"><thead><tr><th>Fichier</th><th>Date</th><th>Taille</th><th>Fichiers déposés</th><th></th></tr></thead><tbody>' +
@@ -3454,11 +3672,46 @@ async function browseTag(tag) {
 // --- Recherche plein texte ------------------------------------------------------
 // Le filtrage local ne voyait que titre, resume et tags. La recherche serveur
 // porte sur le CONTENU complet et renvoie un extrait autour de la correspondance.
-function highlight(text, needle) {
-  const safe = esc(text);
-  if (!needle) return safe;
-  const re = new RegExp('(' + needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
-  return safe.replace(re, '<mark>$1</mark>');
+// Surlignage multi-termes et insensible aux accents, travaille sur le texte
+// brut avant echappement HTML (ne casse jamais une entite &amp; ou &#39;).
+function highlight(text, terms) {
+  const raw = String(text == null ? '' : text);
+  const liste = (Array.isArray(terms) ? terms : [terms])
+    .map(t => foldAccentsClient(t).trim())
+    .filter(Boolean);
+  if (!raw || !liste.length) return esc(raw);
+  let folded = '';
+  const map = [];
+  for (let i = 0; i < raw.length; i++) {
+    const piece = raw[i].normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    for (let k = 0; k < piece.length; k++) { folded += piece[k]; map.push(i); }
+  }
+  const ranges = [];
+  liste.forEach(term => {
+    let idx = folded.indexOf(term);
+    while (idx !== -1) {
+      const start = map[idx];
+      const end = map[idx + term.length - 1] + 1;
+      ranges.push([start, end]);
+      idx = folded.indexOf(term, idx + term.length);
+    }
+  });
+  if (!ranges.length) return esc(raw);
+  ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged = [ranges[0]];
+  for (let i = 1; i < ranges.length; i++) {
+    const prev = merged[merged.length - 1];
+    if (ranges[i][0] <= prev[1]) prev[1] = Math.max(prev[1], ranges[i][1]);
+    else merged.push(ranges[i]);
+  }
+  let out = '', cur = 0;
+  merged.forEach(([s, e]) => {
+    if (s > cur) out += esc(raw.slice(cur, s));
+    out += '<mark>' + esc(raw.slice(s, e)) + '</mark>';
+    cur = e;
+  });
+  if (cur < raw.length) out += esc(raw.slice(cur));
+  return out;
 }
 
 async function runSearch(q) {
@@ -3467,6 +3720,9 @@ async function runSearch(q) {
     Object.entries(advFilters()).forEach(([k, v]) => { if (v) params.set(k, v); });
     const data = await api('/api/search?' + params.toString());
     goToTab('contenu');
+    const termesRequis = (data.termes && data.termes.requis && data.termes.requis.length)
+      ? data.termes.requis
+      : (q ? [q] : []);
     const total = data.articles.length + data.documents.length;
     const critere = q ? 'pour « ' + esc(q) + ' »' : 'selon les filtres';
     let html = '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
@@ -3482,25 +3738,25 @@ async function runSearch(q) {
       html += '<h2 style="margin:14px 0 8px 0">Articles (' + data.articles.length + ')</h2>' +
         data.articles.map(a =>
           '<div class="article-row" data-art="' + a.id + '">' +
-            '<div class="title">' + highlight(a.titre, q) +
+            '<div class="title">' + highlight(a.titre, termesRequis) +
               '<span class="badge ' + esc(a.statut) + '">' + esc(STATUS_LABELS[a.statut] || a.statut) + '</span>' +
               (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') + '</div>' +
             '<div class="meta">' + esc(a.ref) +
               (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') +
               ' - trouvé dans : ' + esc(a.champ) +
               (a.occurrences > 1 ? ' (' + a.occurrences + ' occurrences)' : '') + '</div>' +
-            '<div class="search-extract">' + highlight(a.extrait, q) + '</div>' +
+            '<div class="search-extract">' + highlight(a.extrait, termesRequis) + '</div>' +
           '</div>').join('');
     }
     if (data.documents.length) {
       html += '<h2 style="margin:14px 0 8px 0">Documents (' + data.documents.length + ')</h2>' +
         data.documents.map(d =>
           '<div class="doc-row"><div style="flex:1;min-width:200px">' +
-            '<div class="title">' + highlight(d.name, q) + '</div>' +
+            '<div class="title">' + highlight(d.name, termesRequis) + '</div>' +
             '<div class="meta">' + esc(d.ref) + ' - ' + fmtSize(d.size) +
               (d.categoryId ? ' - ' + esc(catPath(d.categoryId)) : '') +
               (d.champ === 'contenu' ? ' - trouvé dans le texte du document' : '') + '</div>' +
-            (d.extrait ? '<div class="search-extract">' + highlight(d.extrait, q) + '</div>' : '') +
+            (d.extrait ? '<div class="search-extract">' + highlight(d.extrait, termesRequis) + '</div>' : '') +
           '</div><div><button class="btn primary small" data-sres-doc="' + d.id + '">Consulter</button></div></div>').join('');
     }
     showSearchResults(html);
@@ -3560,9 +3816,9 @@ async function refreshPreview() {
 }
 
 // --- Liens internes et sommaire d'article ------------------------------------------
-// Le serveur produit <a href="#ART-0007">. On remplace ici le libelle par le TITRE
-// ACTUEL de la cible (ou on signale un lien mort), et on numerote les titres pour
-// construire le sommaire de l'article.
+// Le serveur produit <a href="#ART-0007"> ou <a href="#DOC-0001">. On remplace
+// ici le libelle par le TITRE ACTUEL de la cible (ou on signale un lien mort),
+// et on numerote les titres pour construire le sommaire de l'article.
 function decorateContent(root) {
   // les images s'ouvrent en taille reelle dans un onglet
   root.querySelectorAll('img[src^="/api/"]').forEach(img => {
@@ -3570,12 +3826,14 @@ function decorateContent(root) {
     img.title = img.alt ? img.alt + ' (cliquer pour agrandir)' : 'Cliquer pour agrandir';
     img.addEventListener('click', () => window.open(img.getAttribute('src'), '_blank', 'noopener'));
   });
-  root.querySelectorAll('a[href^="#ART-"]').forEach(a => {
+  root.querySelectorAll('a[href^="#ART-"], a[href^="#DOC-"]').forEach(a => {
     const ref = a.getAttribute('href').slice(1).toUpperCase();
-    const cible = ARTICLES.find(x => x.ref === ref);
+    const estDoc = ref.startsWith('DOC-');
+    const cible = estDoc ? DOCUMENTS.find(x => x.ref === ref) : ARTICLES.find(x => x.ref === ref);
     if (cible) {
-      if (a.textContent.trim().toUpperCase() === ref) a.textContent = cible.titre;
-      a.title = ref + ' - ' + cible.titre;
+      const nom = estDoc ? cible.name : cible.titre;
+      if (a.textContent.trim().toUpperCase() === ref) a.textContent = nom;
+      a.title = ref + ' - ' + nom;
       a.classList.add('internal-link');
     } else {
       a.classList.add('internal-link', 'broken');
@@ -3763,20 +4021,22 @@ function computeGraph() {
   const vus = new Set();
   const edges = [];
   const degres = new Map(nodes.map(n => [n.id, 0]));
+  const linkRe = /href="#(ART-\d{1,6})"/gi;
   ARTICLES.forEach(a => {
-    const tmp = document.createElement('div');
-    tmp.innerHTML = a.contenuHtml || '';
-    tmp.querySelectorAll('a[href^="#ART-"]').forEach(lien => {
-      const ref = lien.getAttribute('href').slice(1).toUpperCase();
+    const html = String(a.contenuHtml || '');
+    linkRe.lastIndex = 0;
+    let m;
+    while ((m = linkRe.exec(html)) !== null) {
+      const ref = m[1].toUpperCase();
       const targetId = byRef.get(ref);
-      if (targetId == null || targetId === a.id) return;
+      if (targetId == null || targetId === a.id) continue;
       const cle = a.id < targetId ? a.id + '-' + targetId : targetId + '-' + a.id;
-      if (vus.has(cle)) return;
+      if (vus.has(cle)) continue;
       vus.add(cle);
       edges.push({ source: a.id, target: targetId });
       degres.set(a.id, (degres.get(a.id) || 0) + 1);
       degres.set(targetId, (degres.get(targetId) || 0) + 1);
-    });
+    }
   });
   nodes.forEach(n => { n.degre = degres.get(n.id) || 0; });
   return { nodes, edges };
@@ -3986,25 +4246,30 @@ function renderGraph() {
     graphSetViewBox(svg);
   }, { passive: false });
 
-  let drag = null;
+  graphDrag = null;
+  graphActiveSvg = svg;
   svg.addEventListener('mousedown', (e) => {
     if (e.target.closest('[data-node]')) return;
-    drag = { x: e.clientX, y: e.clientY, vx: graphView.x, vy: graphView.y };
+    graphDrag = { x: e.clientX, y: e.clientY, vx: graphView.x, vy: graphView.y };
   });
-  window.addEventListener('mousemove', (e) => {
-    if (!drag) return;
-    const rect = svg.getBoundingClientRect();
-    graphView.x = drag.vx - (e.clientX - drag.x) / rect.width * graphView.w;
-    graphView.y = drag.vy - (e.clientY - drag.y) / rect.height * graphView.h;
-    graphSetViewBox(svg);
-  });
-  window.addEventListener('mouseup', () => { drag = null; });
 
   document.getElementById('btn-graph-reset').onclick = () => {
     graphView = { x: graphFullView.x, y: graphFullView.y, w: graphFullView.w, h: graphFullView.h };
     graphSetViewBox(svg);
   };
 }
+
+let graphDrag = null;
+let graphActiveSvg = null;
+window.addEventListener('mousemove', (e) => {
+  if (!graphDrag || !graphActiveSvg || !graphView) return;
+  const rect = graphActiveSvg.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  graphView.x = graphDrag.vx - (e.clientX - graphDrag.x) / rect.width * graphView.w;
+  graphView.y = graphDrag.vy - (e.clientY - graphDrag.y) / rect.height * graphView.h;
+  graphSetViewBox(graphActiveSvg);
+});
+window.addEventListener('mouseup', () => { graphDrag = null; });
 
 // --- Navigation par onglets et par adresse -------------------------------------------
 function goToTab(name) {
@@ -4462,14 +4727,30 @@ document.getElementById('btn-cancel-article').addEventListener('click', () => {
   else { closeView(); showList(); }
 });
 document.getElementById('btn-save-doc').addEventListener('click', saveDoc);
-// Raccourci Ctrl+S (brief 3f) : globale plutot que sur un champ precis, pour
-// intercepter avant le "Enregistrer sous" du navigateur quel que soit l'endroit du
-// formulaire ou se trouve le focus (bloc, cellule, champ simple, textarea Markdown).
-// Un seul des deux panneaux d'edition peut etre visible a la fois (setView()).
+// Raccourcis globaux : Ctrl+S (enregistrer en edition) et Ctrl+K ou / (focus
+// recherche globale hors champ de saisie).
 document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return;
-  if (document.getElementById('edit-panel').style.display !== 'none') { e.preventDefault(); saveArticle(false); }
-  else if (document.getElementById('doc-edit-panel').style.display !== 'none') { e.preventDefault(); saveDoc(); }
+  const touche = e.key.toLowerCase();
+  if ((e.ctrlKey || e.metaKey) && touche === 's') {
+    if (document.getElementById('edit-panel').style.display !== 'none') { e.preventDefault(); saveArticle(false); }
+    else if (document.getElementById('doc-edit-panel').style.display !== 'none') { e.preventDefault(); saveDoc(); }
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && touche === 'k') {
+    e.preventDefault();
+    const champ = document.getElementById('search');
+    if (champ) { champ.focus(); champ.select(); }
+    return;
+  }
+  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const t = e.target;
+    const enSaisie = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    if (!enSaisie) {
+      e.preventDefault();
+      const champ = document.getElementById('search');
+      if (champ) { champ.focus(); champ.select(); }
+    }
+  }
 });
 document.getElementById('btn-cancel-doc').addEventListener('click', () => {
   if (editingDocId) openDocument(editingDocId); else showList();
@@ -4489,13 +4770,13 @@ document.getElementById('btn-save-settings').addEventListener('click', async () 
   try {
     await api('/api/settings', { method: 'PUT', body: JSON.stringify({ title: titre, commentsEnabled }) });
     await loadSettings();
-    alert('Réglages enregistrés.');
+    notify('Réglages enregistrés.');
   } catch (e) { alert(e.message); }
 });
 document.getElementById('btn-new-backup').addEventListener('click', async () => {
   try {
     const out = await api('/api/backups', { method: 'POST' });
-    alert('Sauvegarde créée : ' + out.file);
+    notify('Sauvegarde créée : ' + out.file);
     await loadBackups();
   } catch (e) { alert(e.message); }
 });

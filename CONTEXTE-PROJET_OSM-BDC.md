@@ -185,6 +185,23 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   panneau Administration. **`package.json` (déjà à `1.0.0`) devient à partir d'ici
   la référence de version de l'outil** ; la série `v1`-`v8.28` ne continue pas, voir
   l'en-tête de ce document. **OSM-BDC est en version stable 1.0.0.**
+- **1.1.0** — améliorations rétrocompatibles (schéma inchangé à 4) : recherche plein
+  texte et surlignage multi-termes insensibles aux accents + tri des documents ; liens
+  internes étendus aux documents `[[DOC-xxxx]]` (rendu, autocomplétion, rapport
+  d'entretien, export Markdown) ; résolution des titres des liens internes et ancres
+  intra-branche dans les exports PDF ; remplacement du fichier binaire d'un document
+  existant sans changer sa référence `DOC-xxxx` ; pile Annuler/Rétablir (`Ctrl+Z` /
+  `Ctrl+Shift+Z`), synchronisation de `#be-type` et barres collantes (`.tb`,
+  `.edit-actions`) dans l'éditeur par blocs ; raccourci recherche globale (`Ctrl+K`,
+  `/`), autocomplétion des tags (`<datalist>`) et notifications discrètes (toasts) ;
+  verrouillage optimiste (`expectedUpdatedAt` → 409) et mises à jour partielles
+  (`moveArticleToCategory`) ; sauvegardes incluant `revisions/`, hardlinks sur les
+  binaires immuables et contrôle de schéma + migration dans `/api/backups/restore` ;
+  fermeture de la fuite des noms de catégories restreintes et groupes dans
+  `/api/history` ; alignement client/serveur sur la date de revue du jour ; générateur
+  d'identifiants monotone (`newId`) ; cache `stat` sur `annuaire.json`, cache mémoire
+  `doctext`, optimisation de `diffLines()` et correction de la fuite d'écouteurs
+  `window` dans la vue Graphe.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre
