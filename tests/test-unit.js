@@ -218,3 +218,43 @@ test('printableHtml et branchPrintableHtml respectent autoPrint et échappent le
   assert.ok(branchAuto.includes('href="#art-10"'));
   assert.ok(branchAuto.includes('window.print'));
 });
+
+// --- lib/users.js (mode autonome sans OSM-ANNUAIRE) ---------------------------
+
+const { createLocalUsersStore } = require('../lib/users');
+const { verifyPassword } = require('../lib/common/auth');
+
+test('createLocalUsersStore crée admin par défaut, gère CRUD, mot de passe et garde-fou S8', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'osm-bdc-users-'));
+  const file = path.join(dir, 'users.json');
+  try {
+    const store = createLocalUsersStore(file, 'ChangeMoi123!');
+    const admin = store.find('admin');
+    assert.ok(admin && admin.role === 'admin');
+    assert.equal(verifyPassword('ChangeMoi123!', admin.hash), true);
+
+    // Garde-fou S8 : impossible de retrograder ou supprimer le dernier admin
+    assert.equal(store.update('admin', { role: 'redacteur' }).status, 400);
+    assert.equal(store.remove('admin', 'autre').status, 400);
+
+    // Creation d'un redacteur + mot de passe trop court refuse
+    assert.equal(store.create({ username: 'alice', displayName: 'Alice', role: 'redacteur', password: '123' }).status, 400);
+    const created = store.create({ username: 'alice', displayName: 'Alice', role: 'redacteur', password: 'Password123!' });
+    assert.equal(created.user.username, 'alice');
+    assert.equal(store.create({ username: 'alice', displayName: 'Dup', role: 'lecture', password: 'Password123!' }).status, 409);
+
+    // Changement de mot de passe personnel
+    assert.equal(store.changeOwnPassword('alice', 'mauvais', 'NouveauPass123!').status, 400);
+    assert.equal(store.changeOwnPassword('alice', 'Password123!', 'NouveauPass123!').ok, true);
+    assert.equal(verifyPassword('NouveauPass123!', store.find('alice').hash), true);
+
+    // Roster sans hachage + suppression
+    assert.equal(store.roster().every(u => u.hash === undefined), true);
+    assert.equal(store.remove('alice', 'alice').status, 400);
+    assert.equal(store.remove('alice', 'admin').ok, true);
+    assert.equal(store.find('alice'), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+

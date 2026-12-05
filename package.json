@@ -1,6 +1,6 @@
 {
   "name": "osm-bdc",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "OSM-BDC - Base de connaissance de la suite OSM",
   "main": "server.js",
   "scripts": {

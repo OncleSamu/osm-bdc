@@ -62,6 +62,7 @@ const {
 const { NEVER_INLINE, fileKind, sendFile, writeBinaryAtomic, copyDirInto } = require('./lib/files');
 const { SCHEMA_VERSION, defaultTemplates, migrateStateObject } = require('./lib/migrations');
 const { printableHtml, branchPrintableHtml } = require('./lib/print');
+const { createLocalUsersStore } = require('./lib/users');
 void NEVER_INLINE; // reference conservee pour la verification S18 de test-conventions.js
 
 const PORT = parseInt(process.env.PORT || '3005', 10);
@@ -194,23 +195,37 @@ if (state.meta.version > SCHEMA_VERSION) {
 }
 
 // ---------------------------------------------------------------------------
-// Hachage des mots de passe [CONVENTION SUITE S1/S2] : common/auth.js
-// (verifyPassword importe en tete de fichier).
+// Comptes : deux modes de deploiement pris en charge
+//   1) Mode suite (OSM-ANNUAIRE) : actif des que OSM_ANNUAIRE_FILE est defini
+//      ou que ../osm-annuaire/data/annuaire.json existe (sauf OSM_STANDALONE=1).
+//      L'ancien users.json local, s'il existe encore, est archive une fois pour
+//      toutes en users.json.pre-annuaire.
+//   2) Mode autonome (sans OSM-ANNUAIRE) : actif si OSM_STANDALONE=1, ou si
+//      OSM_ANNUAIRE_FILE n'est pas defini et qu'aucun annuaire voisin n'existe.
+//      Les comptes sont alors stockes localement dans <OSM_DATA_DIR>/users.json
+//      (hachage scrypt via lib/common/auth.js, garde-fou S8 dernier admin).
 // ---------------------------------------------------------------------------
-// Comptes : lus depuis l'annuaire partage de la suite (chantier 4 option A).
-// OSM-BDC ne stocke plus aucun compte localement ; l'ancien fichier, s'il
-// existe encore d'un demarrage anterieur, est archive une fois pour toutes.
-// ---------------------------------------------------------------------------
-if (fs.existsSync(FILES.users)) {
+const DEFAULT_ANNUAIRE_PATH = path.join(__dirname, '..', 'osm-annuaire', 'data', 'annuaire.json');
+const ANNUAIRE_FILE = process.env.OSM_ANNUAIRE_FILE || DEFAULT_ANNUAIRE_PATH;
+const STANDALONE_MODE = process.env.OSM_STANDALONE === '1'
+  || (!process.env.OSM_ANNUAIRE_FILE && !fs.existsSync(DEFAULT_ANNUAIRE_PATH));
+
+let localUsers = null;
+if (STANDALONE_MODE) {
+  try {
+    localUsers = createLocalUsersStore(FILES.users, 'ChangeMoi123!');
+  } catch (e) {
+    console.error('[OSM-BDC] ' + e.message);
+    process.exit(1);
+  }
+} else if (fs.existsSync(FILES.users)) {
   fs.renameSync(FILES.users, FILES.users + '.pre-annuaire');
   console.log('[OSM-BDC] Ancien fichier de comptes archive : users.json.pre-annuaire');
 }
 
-const ANNUAIRE_FILE = process.env.OSM_ANNUAIRE_FILE
-  || path.join(__dirname, '..', 'osm-annuaire', 'data', 'annuaire.json');
-
 let annuaireCache = { key: null, data: null };
 function lireAnnuaire() {
+  if (STANDALONE_MODE) return { users: [] };
   try {
     const st = fs.statSync(ANNUAIRE_FILE, { bigint: true });
     const key = st.mtimeNs.toString() + ':' + st.size.toString() + ':' + st.ino.toString();
@@ -224,10 +239,9 @@ function lireAnnuaire() {
   }
 }
 
-// Adapte un compte de l'annuaire partage a la forme attendue par le reste du
-// fichier (mêmes noms de champs qu'avant le retrofit : username, displayName,
-// role, hash), pour ne rien changer a la logique de session/CSRF existante.
+// Resout un compte (mode autonome : users.json ; mode suite : annuaire.json).
 function utilisateurAnnuaire(username) {
+  if (STANDALONE_MODE && localUsers) return localUsers.find(username);
   const annuaire = lireAnnuaire();
   const u = (annuaire.users || []).find(x => x.username === username);
   if (!u || u.deleted || u.disabled) return null;
@@ -236,8 +250,9 @@ function utilisateurAnnuaire(username) {
   return { username: u.username, displayName: u.displayName, role, hash: u.passwordHash };
 }
 
-// Roster en lecture seule : comptes ayant un role pour OSM-BDC.
+// Liste des comptes ayant acces a OSM-BDC (sans jamais exposer le hachage).
 function rosterAnnuaire() {
+  if (STANDALONE_MODE && localUsers) return localUsers.roster();
   const annuaire = lireAnnuaire();
   return (annuaire.users || [])
     .filter(u => !u.deleted && !u.disabled && u.roles && u.roles['osm-bdc'])
@@ -245,17 +260,17 @@ function rosterAnnuaire() {
 }
 
 // Etat actif/inactif de l'outil (chantier "OSM-ANNUAIRE gere les autres") :
-// echoue ouvert si le fichier est illisible ou sans entree pour osm-bdc.
+// toujours actif en mode autonome ; echoue ouvert si l'annuaire est illisible.
 function estActif() {
+  if (STANDALONE_MODE) return true;
   const annuaire = lireAnnuaire();
   if (!annuaire.outils || !annuaire.outils['osm-bdc']) return true;
   return annuaire.outils['osm-bdc'].enabled !== false;
 }
 
-// Theme partage (palette, police, arrondi), absent = variables statiques
-// d'osm-theme.css inchangees. Valeurs deja resolues cote OSM-ANNUAIRE (couleurs
-// hexa, police en pile CSS complete, arrondi en px) : rien a interpreter ici.
+// Theme partage (palette, police, arrondi), absent en mode autonome ou si non defini.
 function themePartage() {
+  if (STANDALONE_MODE) return {};
   const annuaire = lireAnnuaire();
   return annuaire.theme || {};
 }
@@ -445,7 +460,9 @@ function deleteDocText(docId) {
 const { backupList, makeBackup, lastBackupAge } = buildBackupManager({
   dir: BACKUP_DIR,
   keep: BACKUP_KEEP,
-  getSnapshot: () => ({ state, groups, history, prefs })
+  getSnapshot: () => (STANDALONE_MODE && localUsers
+    ? { state, groups, history, prefs, users: localUsers.all() }
+    : { state, groups, history, prefs })
 });
 
 function filesDirFor(jsonFile) {
@@ -775,6 +792,8 @@ app.get('/api/me', requireAuth, (req, res) => {
     csrf: csrfTokenFor(req.session),
     // signal non bloquant, affiche en bandeau par le client
     defaultPassword: !!req.session.defaultPassword,
+    // mode de gestion des comptes : 'annuaire' (suite OSM) ou 'standalone' (autonome)
+    authMode: STANDALONE_MODE ? 'standalone' : 'annuaire',
     // theme partage (OSM-ANNUAIRE) : cles absentes si non defini, le client
     // garde alors les variables statiques d'osm-theme.css.
     theme: themePartage()
@@ -1972,6 +1991,7 @@ app.post('/api/backups/restore', requireAdmin, (req, res) => {
   if (Array.isArray(data.groups)) { groups = data.groups; saveGroups(); }
   if (Array.isArray(data.history)) { history = data.history.slice(0, HISTORY_MAX); saveHistory(); }
   if (data.prefs && typeof data.prefs === 'object') { prefs = data.prefs; savePrefs(); }
+  if (STANDALONE_MODE && localUsers && Array.isArray(data.users)) { localUsers.replaceAll(data.users); }
   addHistory(req.session.user.username, 'restauration_sauvegarde', null,
     file + ' (sauvegarde de sécurité : ' + safety + ')' +
     (filesRestored ? '' : ' — binaires non couverts par cette sauvegarde (antérieure à leur inclusion)'));
@@ -2130,13 +2150,61 @@ app.post('/api/import', requireAdmin, (req, res) => {
   res.json({ ok: true, articles: state.articles.length, documents: state.documents.length, safety });
 });
 
-// --- Utilisateurs (admin) -----------------------------------------------------
-// Gestion des comptes centralisee dans OSM-ANNUAIRE depuis le chantier 4 option
-// A : OSM-BDC n'ecrit plus jamais de compte, ce roster est en lecture seule.
+// --- Utilisateurs (admin) et mot de passe personnel ---------------------------
+// En mode suite (OSM-ANNUAIRE), le roster est en lecture seule et toute route
+// d'ecriture renvoie 404. En mode autonome (OSM_STANDALONE=1 ou absence
+// d'annuaire), OSM-BDC gere ses propres comptes locaux dans data/users.json.
 
 app.get('/api/users', requireAdmin, (req, res) => {
   res.json(rosterAnnuaire());
 });
+
+if (STANDALONE_MODE) {
+  app.post('/api/me/password', (req, res) => {
+    const { currentPassword, newPassword } = req.body || {};
+    const out = localUsers.changeOwnPassword(req.session.user.username, currentPassword, newPassword);
+    if (out.error) return res.status(out.status).json({ error: out.error });
+    req.session.defaultPassword = (newPassword === 'ChangeMoi123!');
+    addHistory(req.session.user.username, 'modification', null, 'Changement de mot de passe personnel', { adminOnly: true });
+    res.json({ ok: true, defaultPassword: req.session.defaultPassword });
+  });
+
+  app.post('/api/users', requireAdmin, (req, res) => {
+    const out = localUsers.create(req.body || {});
+    if (out.error) return res.status(out.status).json({ error: out.error });
+    addHistory(req.session.user.username, 'creation', null, 'Compte local : ' + out.user.username + ' (' + out.user.role + ')', { adminOnly: true });
+    res.json(out.user);
+  });
+
+  app.put('/api/users/:username', requireAdmin, (req, res) => {
+    const out = localUsers.update(req.params.username, req.body || {});
+    if (out.error) return res.status(out.status).json({ error: out.error });
+    if (req.session.user.username === out.user.username) {
+      req.session.user.displayName = out.user.displayName;
+      req.session.user.role = out.user.role;
+      if (req.body && req.body.password) req.session.defaultPassword = (req.body.password === 'ChangeMoi123!');
+    }
+    addHistory(req.session.user.username, 'modification', null, 'Compte local : ' + out.user.username + ' (' + out.user.role + ')', { adminOnly: true });
+    res.json(out.user);
+  });
+
+  app.delete('/api/users/:username', requireAdmin, (req, res) => {
+    const uname = String(req.params.username || '').trim().toLowerCase();
+    const out = localUsers.remove(uname, req.session.user.username);
+    if (out.error) return res.status(out.status).json({ error: out.error });
+    // Retire aussi le compte supprime des groupes d'acces locaux
+    let groupsChanged = false;
+    groups.forEach(g => {
+      if (Array.isArray(g.members) && g.members.includes(uname)) {
+        g.members = g.members.filter(m => m !== uname);
+        groupsChanged = true;
+      }
+    });
+    if (groupsChanged) saveGroups();
+    addHistory(req.session.user.username, 'suppression', null, 'Compte local : ' + uname, { adminOnly: true });
+    res.json({ ok: true });
+  });
+}
 
 // ---------------------------------------------------------------------------
 
@@ -2145,7 +2213,11 @@ app.listen(PORT, () => {
   console.log('[OSM-BDC] Données : ' + DATA_DIR);
   console.log('[OSM-BDC] Sauvegardes automatiques toutes les 24 h, ' + BACKUP_KEEP + ' conservées');
   console.log('[OSM-BDC] Rétention de la corbeille : ' + TRASH_RETENTION_DAYS + ' jours');
-  console.log('[OSM-BDC] Comptes lus depuis l\'annuaire partagé : ' + ANNUAIRE_FILE);
+  if (STANDALONE_MODE) {
+    console.log('[OSM-BDC] Mode autonome (sans OSM-ANNUAIRE) — comptes stockés dans : ' + FILES.users);
+  } else {
+    console.log('[OSM-BDC] Comptes lus depuis l\'annuaire partagé : ' + ANNUAIRE_FILE);
+  }
   scheduledMaintenance();
   setInterval(scheduledMaintenance, 60 * 60 * 1000).unref(); // verification horaire
 });

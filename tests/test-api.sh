@@ -1033,6 +1033,39 @@ print('ok' if any(h.get('titre')=='Secret ancien' for h in d) else 'ko')")"
 kill $SRV6 2>/dev/null
 rm -rf "$DATA6" "$ANNUAIRE_DATA6" "$J6"
 
+# --- Mode autonome sans OSM-ANNUAIRE (OSM_STANDALONE=1) -----------------------
+DATA7=$(mktemp -d)
+PORT7=$((PORT + 6))
+B7="http://127.0.0.1:$PORT7"
+OSM_DATA_DIR="$DATA7" OSM_STANDALONE=1 SESSION_SECRET=test PORT=$PORT7 node server.js > "$DATA7/log" 2>&1 &
+SRV7=$!
+for i in $(seq 1 20); do curl -s -o /dev/null "$B7/login.html" && break; sleep 0.3; done
+J7=$(mktemp)
+check "mode autonome : connexion admin/ChangeMoi123! cree automatiquement -> 200" 200 \
+  "$(code -c $J7 -X POST $B7/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"ChangeMoi123!"}')"
+ME7=$(curl -s -b $J7 $B7/api/me)
+CSRF7=$(echo "$ME7" | python3 -c "import sys,json;print(json.load(sys.stdin)['csrf'])")
+check "mode autonome : /api/me expose authMode=standalone et defaultPassword=true" ok "$(echo "$ME7" | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print('ok' if d.get('authMode')=='standalone' and d.get('defaultPassword') is True else 'ko : '+str(d))")"
+check "mode autonome : changement de mot de passe personnel -> 200 et defaultPassword=false" ok \
+  "$(curl -s -b $J7 -X POST $B7/api/me/password -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF7" \
+    -d '{"currentPassword":"ChangeMoi123!","newPassword":"NouveauPass2026!"}' | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print('ok' if d.get('ok') and d.get('defaultPassword') is False else 'ko : '+str(d))")"
+check "mode autonome : creation d'un compte redacteur -> 200" 200 \
+  "$(code -b $J7 -X POST $B7/api/users -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF7" \
+    -d '{"username":"alice","displayName":"Alice","role":"redacteur","password":"AlicePass123!"}')"
+check "mode autonome : garde-fou S8 (retrogradation du dernier admin refusee -> 400)" 400 \
+  "$(code -b $J7 -X PUT $B7/api/users/admin -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF7" \
+    -d '{"role":"redacteur"}')"
+check "mode autonome : connexion avec le nouveau compte redacteur -> 200" 200 \
+  "$(code -X POST $B7/login -H 'Content-Type: application/json' -d '{"username":"alice","password":"AlicePass123!"}')"
+check "mode autonome : suppression du compte redacteur -> 200" 200 \
+  "$(code -b $J7 -X DELETE $B7/api/users/alice -H "X-CSRF-Token: $CSRF7")"
+kill $SRV7 2>/dev/null
+rm -rf "$DATA7" "$J7"
+
 rm -f "$JR" "$JT" "$JL"
 echo ""
 echo "Resultat : $PASS reussis, $FAIL echoues"

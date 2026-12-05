@@ -19,6 +19,7 @@
   <button class="btn secondary small" id="btn-export" style="display:none" title="Structure et métadonnées uniquement, sans les fichiers déposés (pièces jointes, documents) : voir l'onglet Administration &gt; Sauvegardes pour une sauvegarde complète">Exporter JSON</button>
   <button class="btn secondary small" id="btn-import" style="display:none" title="Remplace la structure et les métadonnées ; les fichiers déjà déposés sur cette instance ne sont ni supprimés ni modifiés">Importer JSON</button>
   <input type="file" id="import-file" accept="application/json" style="display:none">
+  <button class="btn secondary small" id="btn-my-password" style="display:none">Mot de passe</button>
   <a class="btn secondary small" href="/logout" style="text-decoration:none">Déconnexion</a>
 </header>
 
@@ -548,8 +549,11 @@ systemctl restart nginx
   <!-- Onglet Administration -->
   <section id="tab-utilisateurs" style="display:none">
     <div class="panel">
-      <h2 style="margin:0 0 10px">Comptes utilisateurs</h2>
-      <div class="muted" style="margin-bottom:10px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <h2 style="margin:0;flex:1">Comptes utilisateurs</h2>
+        <button class="btn primary small" id="btn-new-user" style="display:none">Nouveau compte</button>
+      </div>
+      <div class="muted" id="users-mode-desc" style="margin:8px 0 10px 0">
         Gestion des comptes centralisée : création, mot de passe et rôle se
         gèrent désormais dans OSM-ANNUAIRE (port 3007). Cette liste est en
         lecture seule.
@@ -672,6 +676,53 @@ systemctl restart nginx
     <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
       <button class="btn secondary" id="btn-cancel-group">Annuler</button>
       <button class="btn primary" id="btn-save-group">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modale compte local (mode autonome sans OSM-ANNUAIRE) -->
+<div class="modal" id="modal-user">
+  <div class="modal-box" style="max-width:460px">
+    <h2 id="modal-user-title">Nouveau compte</h2>
+    <label class="field">Identifiant (lettres minuscules, chiffres, ., _, -)
+      <input type="text" id="u-username" maxlength="40" autocomplete="off">
+    </label>
+    <label class="field">Nom affiché
+      <input type="text" id="u-display" maxlength="80">
+    </label>
+    <label class="field">Rôle
+      <select id="u-role">
+        <option value="lecture">Lecture seule</option>
+        <option value="redacteur">Rédacteur</option>
+        <option value="admin">Administrateur</option>
+      </select>
+    </label>
+    <label class="field"><span id="u-password-label">Mot de passe (8 caractères minimum)</span>
+      <input type="password" id="u-password" autocomplete="new-password">
+    </label>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+      <button class="btn secondary" id="btn-cancel-user">Annuler</button>
+      <button class="btn primary" id="btn-save-user">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modale changement de mot de passe personnel (mode autonome) -->
+<div class="modal" id="modal-password">
+  <div class="modal-box" style="max-width:420px">
+    <h2>Changer mon mot de passe</h2>
+    <label class="field">Mot de passe actuel
+      <input type="password" id="p-current" autocomplete="current-password">
+    </label>
+    <label class="field">Nouveau mot de passe (8 caractères minimum)
+      <input type="password" id="p-new" autocomplete="new-password">
+    </label>
+    <label class="field">Confirmer le nouveau mot de passe
+      <input type="password" id="p-confirm" autocomplete="new-password">
+    </label>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+      <button class="btn secondary" id="btn-cancel-password">Annuler</button>
+      <button class="btn primary" id="btn-save-password">Enregistrer</button>
     </div>
   </div>
 </div>

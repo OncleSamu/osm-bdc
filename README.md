@@ -134,39 +134,79 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   bouton *Copier* sur chaque bloc de code, aperçu au survol des liens internes,
   duplication d'article, index des tags en barre latérale, tri et vue compacte.
 
-## Lancement
+## Déploiement : deux modes au choix
 
-### Node.js direct (Node >= 18)
+OSM-BDC peut tourner **seul (mode autonome, sans OSM-ANNUAIRE)** ou **intégré à la suite OSM (avec OSM-ANNUAIRE)**. Toutes les fonctionnalités du wiki (articles, documents, PDF, groupes d'accès, sauvegardes) sont strictement identiques dans les deux cas — seule la gestion des comptes change.
+
+| | Mode autonome *(sans OSM-ANNUAIRE)* | Mode suite *(avec OSM-ANNUAIRE)* |
+|---|---|---|
+| **Pour qui ?** | Utiliser OSM-BDC tout seul (perso ou équipe), sans rien d'autre à installer | Intégrer OSM-BDC aux autres outils OSM avec un annuaire unique (et SSO/OIDC optionnel) |
+| **Où sont les comptes ?** | Localement dans `./data/users.json` (gérés dans Administration > Comptes) | Centralisés dans `../osm-annuaire/data/annuaire.json` (gérés dans OSM-ANNUAIRE) |
+| **Commande Docker** | `docker compose -f docker-compose.standalone.yml up -d --build` | `docker compose up -d --build` |
+| **Commande Node.js** | `OSM_STANDALONE=1 npm start` *(ou simplement `npm start` si aucun annuaire voisin n'existe)* | `OSM_ANNUAIRE_FILE=/chemin/annuaire.json npm start` |
+| **Premier compte** | Créé automatiquement : `admin` / `ChangeMoi123!` (changeable directement dans OSM-BDC) | Celui d'OSM-ANNUAIRE (`admin` / `ChangeMoi123!`, à changer dans OSM-ANNUAIRE) |
+
+> **Règle de détection automatique** : si `OSM_STANDALONE=1` est défini, le mode autonome est toujours forcé. Sinon, OSM-BDC utilise OSM-ANNUAIRE dès que `OSM_ANNUAIRE_FILE` est défini ou que `../osm-annuaire/data/annuaire.json` existe ; à défaut, il bascule automatiquement en mode autonome.
+
+---
+
+### Option A — Déployer SANS OSM-ANNUAIRE (mode autonome)
+
+#### Avec Docker (recommandé)
+
+```bash
+# 1. Préparer le dossier de données (une seule fois — uid 1000 requis par le conteneur)
+mkdir -p data && sudo chown -R 1000:1000 data
+
+# 2. Construire et démarrer en mode autonome
+docker compose -f docker-compose.standalone.yml up -d --build
+
+# 3. Vérifier
+docker compose -f docker-compose.standalone.yml ps
+docker compose -f docker-compose.standalone.yml logs -f
+```
+
+Journal attendu :
+
+```
+[OSM-BDC] Serveur démarré sur le port 3000
+[OSM-BDC] Données : /data
+[OSM-BDC] Sauvegardes automatiques toutes les 24 h, 14 conservées
+[OSM-BDC] Rétention de la corbeille : 30 jours
+[OSM-BDC] Mode autonome (sans OSM-ANNUAIRE) — comptes stockés dans : /data/users.json
+[OSM-BDC] Sauvegarde automatique : backup-....json
+```
+
+Ouvrez `http://localhost:3005`, connectez-vous avec **`admin`** / **`ChangeMoi123!`**, puis cliquez sur **Changer mon mot de passe** dans le bandeau rouge. Vous pouvez ensuite créer d'autres comptes dans **Administration > Comptes utilisateurs**.
+
+#### Avec Node.js direct (Node >= 18, sans Docker)
 
 ```bash
 npm install
-npm start          # http://localhost:3005
+OSM_STANDALONE=1 npm start     # http://localhost:3005
 ```
 
-### Docker (recommandé)
+---
 
-**Sous Windows avec WSL** : placez le projet dans le système de fichiers Linux
-(`~/osm/osm-bdc`), **jamais** sous `/mnt/c/...` ni dans un dossier synchronisé
-(OneDrive, Dropbox). Les permissions Linux n'y sont pas réelles, les écritures
-atomiques s'y comportent mal, et une synchronisation cloud peut corrompre la base en
-cours d'écriture.
+### Option B — Déployer AVEC OSM-ANNUAIRE (suite OSM)
+
+Prérequis : le dépôt `osm-annuaire` est placé à côté d'`osm-bdc` (`../osm-annuaire/data/annuaire.json`).
+
+#### Avec Docker (recommandé)
 
 ```bash
 # 1. Préparer le dossier de données (une seule fois)
-#    Le conteneur tourne en utilisateur non-root (uid 1000) : sans ce chown,
-#    le serveur ne pourra pas écrire dans ./data.
 mkdir -p data && sudo chown -R 1000:1000 data
 
-# 2. Construire et démarrer
+# 2. Construire et démarrer avec le montage lecture seule de l'annuaire
 docker compose up -d --build
 
 # 3. Vérifier
-docker compose ps          # l'état doit passer à "healthy" au bout de ~15 s
-docker compose logs -f     # journal de démarrage, Ctrl+C pour quitter
+docker compose ps
+docker compose logs -f
 ```
 
-L'application est ensuite sur `http://localhost:3005` (ou l'adresse de la machine
-hôte). Le journal attendu au premier démarrage :
+Journal attendu :
 
 ```
 [OSM-BDC] Serveur démarré sur le port 3000
@@ -177,7 +217,24 @@ hôte). Le journal attendu au premier démarrage :
 [OSM-BDC] Sauvegarde automatique : backup-....json
 ```
 
-Commandes utiles :
+#### Avec Node.js direct (Node >= 18, sans Docker)
+
+```bash
+npm install
+OSM_ANNUAIRE_FILE=../osm-annuaire/data/annuaire.json npm start   # http://localhost:3005
+```
+
+---
+
+### Remarques Docker et dépannage
+
+**Sous Windows avec WSL** : placez le projet dans le système de fichiers Linux
+(`~/osm/osm-bdc`), **jamais** sous `/mnt/c/...` ni dans un dossier synchronisé
+(OneDrive, Dropbox). Les permissions Linux n'y sont pas réelles, les écritures
+atomiques s'y comportent mal, et une synchronisation cloud peut corrompre la base en
+cours d'écriture.
+
+Commandes utiles *(ajoutez `-f docker-compose.standalone.yml` en mode autonome)* :
 
 ```bash
 docker compose restart              # redémarrer
@@ -191,14 +248,14 @@ docker compose exec osm-bdc sh      # ouvrir un terminal dans le conteneur
 | Symptôme | Cause probable | Correction |
 |---|---|---|
 | `EACCES` / `permission denied` dans les journaux | dossier `./data` non accessible à l'uid 1000 | `sudo chown -R 1000:1000 data` puis `docker compose restart` |
-| `port is already allocated` | le port 3005 est déjà pris | changer `3005:3000` en `3006:3000` dans `docker-compose.yml` |
+| `port is already allocated` | le port 3005 est déjà pris | changer `3005:3000` en `3006:3000` dans le fichier compose utilisé |
 | état `unhealthy` | le serveur n'a pas démarré | `docker compose logs` pour voir l'erreur |
 | page inaccessible depuis une autre machine | pare-feu de l'hôte | ouvrir le port, ou passer par un reverse proxy |
 | `npm ci` échoue au build | `package-lock.json` désynchronisé | `npm install --package-lock-only` puis reconstruire |
 | `permission denied ... docker.sock` | utilisateur sans accès au démon Docker | Docker Desktop : activer l'intégration WSL de la distribution. Docker dans WSL : `sudo usermod -aG docker $USER` puis rouvrir la session |
 | `EACCES` persistant malgré le `chown` | projet placé sous `/mnt/c/...` (Windows/WSL) | déplacer le projet dans le système de fichiers Linux, par exemple `~/osm/osm-bdc` |
 
-**Avant une mise en service réelle**, décommentez dans `docker-compose.yml` :
+**Avant une mise en service réelle**, décommentez dans votre fichier compose (`docker-compose.standalone.yml` ou `docker-compose.yml`) :
 `SESSION_SECRET` (une longue chaîne aléatoire, sinon les sessions ne survivent pas à un
 redémarrage) et `TRUST_PROXY=1` si vous êtes derrière un reverse proxy HTTPS.
 
@@ -206,19 +263,14 @@ redémarrage) et `TRUST_PROXY=1` si vous êtes derrière un reverse proxy HTTPS.
 
 À dérouler dans l'ordre avant d'ouvrir l'outil à d'autres personnes.
 
-1. **Secret de session** : générez-le puis décommentez la ligne dans
-   `docker-compose.yml` :
+1. **Secret de session** : générez-le puis décommentez `SESSION_SECRET` dans votre fichier compose :
    ```bash
    openssl rand -hex 32
    ```
    Sans secret fixe, chaque redémarrage du conteneur déconnecte tout le monde.
-2. **Comptes et mot de passe administrateur** : les comptes sont gérés de façon
-   centralisée dans **OSM-ANNUAIRE** (port 3007, `../osm-annuaire/data` monté en
-   lecture seule ci-dessus) — OSM-BDC n'en crée ni n'en modifie aucun localement.
-   Créez-y les comptes nominatifs (pas de compte partagé), attribuez le rôle
-   minimal nécessaire pour OSM-BDC, et changez-y le mot de passe par défaut du
-   compte administrateur : tant qu'il ne l'est pas, un bandeau rouge le rappelle à
-   chaque connexion sur OSM-BDC.
+2. **Comptes et mot de passe administrateur** :
+   - **En mode autonome** : connectez-vous avec `admin` / `ChangeMoi123!`, changez le mot de passe immédiatement via le bouton du bandeau rouge (ou *Mot de passe* dans l'en-tête), puis créez vos comptes nominatifs dans **Administration > Comptes utilisateurs**.
+   - **En mode suite (OSM-ANNUAIRE)** : créez les comptes nominatifs et changez le mot de passe administrateur dans **OSM-ANNUAIRE** (port 3007) ; OSM-BDC les lit en lecture seule.
 3. **Titre de l'instance** : Administration, section Réglages (ou variable
    `APP_TITLE` au premier démarrage).
 4. **Groupes d'accès** : créez les groupes et restreignez les branches sensibles
@@ -227,7 +279,7 @@ redémarrage) et `TRUST_PROXY=1` si vous êtes derrière un reverse proxy HTTPS.
    en plus des sauvegardes internes (qui couvrent déjà les fichiers déposés).
 6. **HTTPS** : l'outil parle HTTP ; en dehors d'un usage strictement local, placez-le
    derrière un reverse proxy TLS et activez `TRUST_PROXY=1` et `COOKIE_SECURE=1`.
-7. **Authentification déléguée (optionnel)** : OSM-BDC peut aussi s'authentifier via
+7. **Authentification déléguée (optionnel, mode suite uniquement)** : OSM-BDC peut aussi s'authentifier via
    OSM-ANNUAIRE en OIDC (Authorization Code + PKCE) plutôt qu'en session locale —
    désactivé par défaut, voir `OIDC_ISSUER`/`OIDC_CLIENT_ID`/`OIDC_REDIRECT_URI`
    ci-dessous. Sans effet sur le reste tant que `OIDC_ISSUER` n'est pas défini.
@@ -292,11 +344,12 @@ Les migrations de données sont automatiques et journalisées au démarrage
 
 ### Sécurité : ce qui est en place
 
-- Comptes centralisés dans **OSM-ANNUAIRE** (création, mot de passe, rôle), lus par
-  OSM-BDC en lecture seule à chaque connexion — mots de passe hachés en **scrypt**
-  (module `crypto` de Node, fonction mémoire-dure, comparaison en temps constant),
-  rôles lecture / rédacteur / admin. Authentification déléguée en OIDC également
-  possible (Authorization Code + PKCE), désactivée par défaut.
+- **Deux modes de comptes** au choix : **autonome** (`data/users.json`, création/gestion
+  dans Administration > Comptes avec protection du dernier administrateur) ou **centralisé
+  dans OSM-ANNUAIRE** (lecture seule à chaque connexion, OIDC Authorization Code + PKCE
+  optionnel). Dans les deux modes : mots de passe hachés en **scrypt** (module `crypto`
+  de Node, fonction mémoire-dure, comparaison en temps constant) et rôles
+  `lecture` / `redacteur` / `admin`.
 - Sessions httpOnly + SameSite, jeton **CSRF** sur toute écriture, verrouillage
   15 minutes après 5 échecs de connexion par adresse IP, alerte tant que le mot de
   passe par défaut est en service.
@@ -319,10 +372,8 @@ Ce que l'outil ne fait **pas** : HTTPS (à déléguer au reverse proxy), double 
 et antivirus sur les fichiers déposés — les documents sont stockés et servis tels
 quels, en téléchargement forcé pour les types à risque.
 
-
-Compte initial : celui déjà créé dans **OSM-ANNUAIRE** (par défaut `admin` /
-`ChangeMoi123!` sur une instance neuve de la suite, à changer immédiatement là-bas) —
-OSM-BDC n'en crée aucun lui-même.
+Compte initial : `admin` / `ChangeMoi123!` (créé automatiquement dans `data/users.json`
+en mode autonome, ou fourni par OSM-ANNUAIRE en mode suite — à changer immédiatement).
 
 ### Variables d'environnement
 
@@ -331,13 +382,14 @@ OSM-BDC n'en crée aucun lui-même.
 | `PORT` | 3005 (3000 dans l'image Docker) | port d'écoute |
 | `APP_TITLE` | `OSM-BDC` | titre affiché au premier démarrage (modifiable ensuite dans Administration) |
 | `OSM_DATA_DIR` | `./data` (`/data` en Docker) | répertoire des données |
-| `OSM_ANNUAIRE_FILE` | *(voir docker-compose.yml)* | chemin de l'annuaire de comptes partagé (`annuaire.json`), obligatoire |
+| `OSM_STANDALONE` | auto | `1` pour forcer le mode autonome (sans OSM-ANNUAIRE, comptes dans `data/users.json`) |
+| `OSM_ANNUAIRE_FILE` | *(voir docker-compose.yml)* | chemin de l'annuaire partagé (`annuaire.json`) ; si absent et aucun annuaire voisin trouvé, bascule en mode autonome |
 | `SESSION_SECRET` | aléatoire | secret de session (à définir en production) |
 | `BACKUP_KEEP` | 14 | nombre de sauvegardes automatiques conservées |
 | `TRASH_RETENTION_DAYS` | 30 | jours avant purge automatique de la corbeille (0 = jamais) |
 | `TRUST_PROXY` | désactivé | `1` derrière un reverse proxy (active aussi le cookie Secure) |
 | `COOKIE_SECURE` | désactivé | `1` pour forcer le cookie Secure |
-| `COOKIE_DOMAIN` | désactivé | cookie de session partagé entre outils (chantier suite 4B) ; sans effet si absent |
+| `COOKIE_DOMAIN` | désactivé | cookie de session partagé entre outils (mode suite) ; sans effet si absent |
 | `OSM_SESSIONS_DIR` | répertoire local | répertoire de sessions partagé, utile seulement avec `COOKIE_DOMAIN` |
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_REDIRECT_URI` | désactivé | authentification déléguée à OSM-ANNUAIRE en OIDC ; sans effet si `OIDC_ISSUER` est absent |
 | `SUMMARY_TOKEN` | aucun (route refusée) | jeton exigé sur `GET /api/osm-summary` (widget OSM-DASHBOARD) |
@@ -359,6 +411,7 @@ OSM-BDC n'en crée aucun lui-même.
 | Supprimer une catégorie (vide) | non | non | oui |
 | Créer / restaurer une sauvegarde | non | non | oui |
 | Gérer les groupes d'accès, export / import JSON | non | non | oui |
+| Gérer les comptes utilisateurs *(mode autonome uniquement)* | non | non | oui |
 
 Les **rôles** définissent ce qu'on peut faire, les **groupes** définissent ce qu'on peut
 voir : un rédacteur ne voit et ne modifie que les branches auxquelles ses groupes lui
@@ -369,11 +422,11 @@ donnent accès.
 Tout est dans `OSM_DATA_DIR` (jamais dans le code de l'application) :
 `bdc.json` (articles, documents, catégories, modèles), `groups.json`, `history.json`,
 `prefs.json` (favoris et récemment consultés, personnel à chaque compte),
-`attachments/` (pièces jointes), `documents/` (bibliothèque), `doctext/` (texte
-extrait des PDF, pour la recherche), `revisions/` (versions d'articles), `backups/`
-(sauvegardes automatiques), `sessions/` (sessions persistantes). Les comptes ne sont
-plus stockés ici : voir OSM-ANNUAIRE. Une base d'une version antérieure est migrée
-automatiquement au démarrage.
+`users.json` *(en mode autonome uniquement ; en mode suite les comptes vivent dans
+OSM-ANNUAIRE)*, `attachments/` (pièces jointes), `documents/` (bibliothèque), `doctext/`
+(texte extrait des PDF, pour la recherche), `revisions/` (versions d'articles),
+`backups/` (sauvegardes automatiques), `sessions/` (sessions persistantes). Une base
+d'une version antérieure est migrée automatiquement au démarrage.
 
 **Important** : les sauvegardes automatiques couvrent tout ce qui précède, fichiers
 déposés et versions d'articles (`revisions/`) compris. Seul l'export/import JSON

@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : 1.3.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
+> **État actuel : 1.4.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
 > le semver de `package.json` (voir la promesse de compatibilité au §5) — la série
 > `v1` à `v8.28` ci-dessous reste le repère historique, elle ne continue pas. Voir §0
 > pour le résumé version par version. Étapes : v1 base minimale ; v2 Markdown, documents,
@@ -227,6 +227,17 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   dans la barre latérale ; tri multi-critères et vue compacte de la liste ; graphe
   enrichi avec filtres par catégorie/tag, recherche de nœud, documents cités et
   surbrillance du voisinage au survol.
+- **1.4.0** — double mode de déploiement **avec ou sans OSM-ANNUAIRE** (rétrocompatibilité
+  totale en mode suite, `docker-compose.yml` inchangé, schéma inchangé à 4) : ajout du
+  mode autonome (`OSM_STANDALONE=1`, ou bascule automatique si `OSM_ANNUAIRE_FILE` est
+  absent et aucun annuaire voisin n'existe) adossé à `lib/users.js` (`data/users.json`
+  haché en `scrypt` via `lib/common/auth.js`, compte initial `admin` / `ChangeMoi123!`,
+  routes `POST /api/me/password` et `POST/PUT/DELETE /api/users` actives uniquement en
+  mode autonome avec garde-fou S8 sur le dernier administrateur, inclusion dans les
+  sauvegardes/restaurations) ; exposition de `authMode` dans `/api/me` ; interface
+  adaptative (bouton *Mot de passe*, gestion des comptes dans Administration et bandeau
+  d'alerte adapté) ; ajout de `docker-compose.standalone.yml` et refonte de la section
+  déploiement du `README.md`.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre

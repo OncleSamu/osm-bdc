@@ -1443,17 +1443,104 @@ async function loadHistory() {
 }
 
 // --- Utilisateurs et groupes -----------------------------------------------------
+function isStandalone() { return !!(ME && ME.authMode === 'standalone'); }
+let editingUsername = null;
+
+function openUserModal(user) {
+  editingUsername = user ? user.username : null;
+  document.getElementById('modal-user-title').textContent = user ? 'Modifier le compte' : 'Nouveau compte';
+  const uInput = document.getElementById('u-username');
+  uInput.value = user ? user.username : '';
+  uInput.disabled = !!user;
+  document.getElementById('u-display').value = user ? user.displayName : '';
+  document.getElementById('u-role').value = user ? user.role : 'redacteur';
+  document.getElementById('u-password').value = '';
+  document.getElementById('u-password-label').textContent = user
+    ? 'Nouveau mot de passe (laisser vide pour ne pas changer)'
+    : 'Mot de passe (8 caractères minimum)';
+  document.getElementById('modal-user').classList.add('open');
+  (user ? document.getElementById('u-display') : uInput).focus();
+}
+
+async function saveUser() {
+  const username = document.getElementById('u-username').value.trim();
+  const displayName = document.getElementById('u-display').value.trim();
+  const role = document.getElementById('u-role').value;
+  const password = document.getElementById('u-password').value;
+  try {
+    if (editingUsername) {
+      const payload = { displayName, role };
+      if (password) payload.password = password;
+      await api('/api/users/' + encodeURIComponent(editingUsername), { method: 'PUT', body: JSON.stringify(payload) });
+      notify('Compte mis à jour.');
+    } else {
+      await api('/api/users', { method: 'POST', body: JSON.stringify({ username, displayName, role, password }) });
+      notify('Compte créé.');
+    }
+    document.getElementById('modal-user').classList.remove('open');
+    await loadUsers();
+  } catch (e) { alert(e.message); }
+}
+
+async function deleteUser(username) {
+  if (!confirm('Supprimer définitivement le compte « ' + username + ' » ?')) return;
+  try {
+    await api('/api/users/' + encodeURIComponent(username), { method: 'DELETE' });
+    notify('Compte supprimé.');
+    await loadUsers();
+  } catch (e) { alert(e.message); }
+}
+
+function openPasswordModal() {
+  document.getElementById('p-current').value = '';
+  document.getElementById('p-new').value = '';
+  document.getElementById('p-confirm').value = '';
+  document.getElementById('modal-password').classList.add('open');
+  document.getElementById('p-current').focus();
+}
+
+async function saveOwnPassword() {
+  const currentPassword = document.getElementById('p-current').value;
+  const newPassword = document.getElementById('p-new').value;
+  const confirmPass = document.getElementById('p-confirm').value;
+  if (newPassword !== confirmPass) { alert('Les deux nouveaux mots de passe ne correspondent pas'); return; }
+  try {
+    const out = await api('/api/me/password', { method: 'POST', body: JSON.stringify({ currentPassword, newPassword }) });
+    document.getElementById('modal-password').classList.remove('open');
+    if (!out.defaultPassword) document.getElementById('default-pass-banner').style.display = 'none';
+    notify('Mot de passe mis à jour.');
+  } catch (e) { alert(e.message); }
+}
+
 async function loadUsers() {
   [USERS, GROUPS] = await Promise.all([api('/api/users'), api('/api/groups')]);
+  const autonome = isStandalone();
   document.getElementById('users-table').innerHTML = USERS.length ?
-    '<table class="data"><thead><tr><th>Identifiant</th><th>Nom affiché</th><th>Rôle</th><th>Groupes</th></tr></thead><tbody>' +
+    '<table class="data"><thead><tr><th>Identifiant</th><th>Nom affiché</th><th>Rôle</th><th>Groupes</th>' +
+    (autonome ? '<th></th>' : '') + '</tr></thead><tbody>' +
     USERS.map(u =>
       '<tr><td>' + esc(u.username) + '</td><td>' + esc(u.displayName) + '</td>' +
       '<td><span class="badge role">' + esc(ROLE_LABELS[u.role] || u.role) + '</span></td>' +
       '<td>' + esc(GROUPS.filter(g => (g.members || []).includes(u.username)).map(g => g.name).join(', ') || '-') + '</td>' +
+      (autonome
+        ? '<td style="text-align:right;white-space:nowrap">' +
+            '<button class="btn secondary small" data-uedit="' + esc(u.username) + '">Modifier</button> ' +
+            (ME && u.username !== ME.username
+              ? '<button class="btn danger small" data-udel="' + esc(u.username) + '">Supprimer</button>'
+              : '') +
+          '</td>'
+        : '') +
       '</tr>'
     ).join('') + '</tbody></table>'
     : '<div class="muted">Aucun compte avec un accès à OSM-BDC.</div>';
+  if (autonome) {
+    document.querySelectorAll('#users-table [data-uedit]').forEach(btn => {
+      btn.addEventListener('click', () => openUserModal(USERS.find(u => u.username === btn.dataset.uedit)));
+    });
+    document.querySelectorAll('#users-table [data-udel]').forEach(btn => {
+      btn.addEventListener('click', () => deleteUser(btn.dataset.udel));
+    });
+  }
 
   document.getElementById('groups-table').innerHTML = GROUPS.length ?
     '<table class="data"><thead><tr><th>Groupe</th><th>Membres</th><th></th></tr></thead><tbody>' +
@@ -3113,6 +3200,22 @@ document.getElementById('btn-save-group').addEventListener('click', saveGroup);
 document.getElementById('btn-cancel-group').addEventListener('click', () => {
   document.getElementById('modal-group').classList.remove('open');
 });
+const newUserBtn = document.getElementById('btn-new-user');
+if (newUserBtn) newUserBtn.addEventListener('click', () => openUserModal(null));
+const saveUserBtn = document.getElementById('btn-save-user');
+if (saveUserBtn) saveUserBtn.addEventListener('click', saveUser);
+const cancelUserBtn = document.getElementById('btn-cancel-user');
+if (cancelUserBtn) cancelUserBtn.addEventListener('click', () => {
+  document.getElementById('modal-user').classList.remove('open');
+});
+const myPassBtn = document.getElementById('btn-my-password');
+if (myPassBtn) myPassBtn.addEventListener('click', openPasswordModal);
+const savePassBtn = document.getElementById('btn-save-password');
+if (savePassBtn) savePassBtn.addEventListener('click', saveOwnPassword);
+const cancelPassBtn = document.getElementById('btn-cancel-password');
+if (cancelPassBtn) cancelPassBtn.addEventListener('click', () => {
+  document.getElementById('modal-password').classList.remove('open');
+});
 
 wireTagInput('f-tags', 'f-tags-chips', 'f-tags-entry');
 wireTagInput('d-tags', 'd-tags-chips', 'd-tags-entry');
@@ -3135,7 +3238,24 @@ wireTagInput('d-tags', 'd-tags-chips', 'd-tags-entry');
     }
     document.getElementById('user-info').textContent =
       (ME.displayName || ME.username) + ' (' + (ROLE_LABELS[ME.role] || ME.role) + ')';
-    if (ME.defaultPassword) document.getElementById('default-pass-banner').style.display = '';
+    if (isStandalone()) {
+      if (myPassBtn) myPassBtn.style.display = '';
+      if (newUserBtn) newUserBtn.style.display = '';
+      const desc = document.getElementById('users-mode-desc');
+      if (desc) {
+        desc.textContent = 'Mode autonome (sans OSM-ANNUAIRE) : les comptes sont stockés localement dans data/users.json (mots de passe hachés en scrypt).';
+      }
+    }
+    if (ME.defaultPassword) {
+      const banner = document.getElementById('default-pass-banner');
+      if (isStandalone()) {
+        banner.innerHTML = 'Le mot de passe par défaut est toujours en service. Changez-le sans attendre. ' +
+          '<button type="button" class="btn secondary small" id="btn-banner-pass" style="margin-left:8px">Changer mon mot de passe</button>';
+        const bp = document.getElementById('btn-banner-pass');
+        if (bp) bp.addEventListener('click', openPasswordModal);
+      }
+      banner.style.display = '';
+    }
     if (canWrite()) {
       document.getElementById('tab-maint').style.display = '';
       if (homeNewBtn) homeNewBtn.style.display = '';

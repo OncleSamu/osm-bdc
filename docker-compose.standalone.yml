@@ -1,0 +1,30 @@
+# OSM-BDC - Deploiement autonome (SANS OSM-ANNUAIRE)
+# Usage :
+#   mkdir -p data && sudo chown -R 1000:1000 data
+#   docker compose -f docker-compose.standalone.yml up -d --build
+#
+# Premier compte cree automatiquement dans ./data/users.json :
+#   Identifiant : admin
+#   Mot de passe : ChangeMoi123!  (a changer immediatement apres connexion)
+
+services:
+  osm-bdc:
+    build: .
+    container_name: osm-bdc
+    ports:
+      - "3005:3000"
+    volumes:
+      - ./data:/data
+    environment:
+      - NODE_ENV=production
+      - OSM_STANDALONE=1
+      # A definir imperativement avant une mise en service reelle :
+      # - SESSION_SECRET=une-longue-chaine-aleatoire
+      # Nom affiche dans l'en-tete et les exports PDF :
+      # - APP_TITLE=Ma base de connaissance
+      # Retention et sauvegardes (valeurs par defaut indiquees) :
+      # - BACKUP_KEEP=14
+      # - TRASH_RETENTION_DAYS=30
+      # Derriere un reverse proxy HTTPS :
+      # - TRUST_PROXY=1
+    restart: unless-stopped
