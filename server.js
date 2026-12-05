@@ -19,10 +19,15 @@ const { marked } = require('marked');
 // un meme niveau logique. Le contenu source (article.contenu) n'est pas
 // touche, seul le rendu (contenuHtml) l'est - voir aussi buildArticleMarkdown()
 // cote client, meme correction a l'export inverse.
-marked.use({ renderer: { heading({ tokens, depth }) {
-  const d = Math.min(depth + 1, 6);
-  return '<h' + d + '>' + this.parser.parseInline(tokens) + '</h' + d + '>\n';
-} } });
+marked.use({ renderer: {
+  heading({ tokens, depth }) {
+    const d = Math.min(depth + 1, 6);
+    return '<h' + d + '>' + this.parser.parseInline(tokens) + '</h' + d + '>\n';
+  },
+  checkbox({ checked }) {
+    return checked ? '[x] ' : '[ ] ';
+  }
+} });
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -42,7 +47,7 @@ const { tokenFor: csrfTokenFor, csrfProtection, safeEqual: csrfSafeEqual } = req
 const { LoginLimiter } = require('./lib/common/ratelimit');
 const { readJSON, writeJSON } = require('./lib/common/atomic');
 const { hardeningHeaders, DEFAULT_CSP } = require('./lib/common/http');
-const { buildSanitizer } = require('./lib/common/sanitize');
+const { buildSanitizer, DEFAULT_ALLOWED_TAGS } = require('./lib/common/sanitize');
 const { buildBackupManager } = require('./lib/common/backup');
 const { exportHeaders } = require('./lib/common/exchange');
 const { buildSsoResolver } = require('./lib/common/sso');
@@ -334,7 +339,10 @@ function addHistory(user, action, item, details, opts) {
 // ---------------------------------------------------------------------------
 
 const INTERNAL_IMG_RE = /^\/api\/(attachments\/[^"'\s]+|documents\/\d+\/file)(\?[\w=&%.-]*)?$/;
-const sanitizeHtml = buildSanitizer({ internalImgPattern: INTERNAL_IMG_RE });
+const sanitizeHtml = buildSanitizer({
+  allowedTags: [...DEFAULT_ALLOWED_TAGS, 'details', 'summary'],
+  internalImgPattern: INTERNAL_IMG_RE
+});
 
 // Rendu du contenu d'un article : Markdown -> HTML via marked, puis
 // assainissement dans tous les cas (le HTML brut inclus dans du Markdown
@@ -1378,6 +1386,37 @@ app.put('/api/articles/:id', requireWrite, (req, res) => {
     (changed.length ? 'Champs : ' + changed.join(', ') : 'Aucun champ suivi') +
     (rev ? ' (version ' + rev + ' archivée)' : ''));
   res.json(article);
+});
+
+app.post('/api/articles/:id/duplicate', requireWrite, (req, res) => {
+  const source = findArticle(req, res);
+  if (!source) return;
+  const now = new Date().toISOString();
+  const who = req.session.user.displayName || req.session.user.username;
+  state.meta.counterArt = (state.meta.counterArt || 0) + 1;
+  const ref = 'ART-' + String(state.meta.counterArt).padStart(4, '0');
+  const copie = {
+    id: newId(),
+    ref,
+    titre: ('Copie de ' + source.titre).slice(0, 300),
+    categoryId: source.categoryId || null,
+    format: source.format || 'html',
+    contenu: source.contenu || '',
+    contenuHtml: renderContent(source.format || 'html', source.contenu || ''),
+    resume: source.resume || '',
+    tags: Array.isArray(source.tags) ? source.tags.slice() : [],
+    statut: 'brouillon',
+    epingle: false,
+    dateRevue: source.dateRevue || null,
+    attachments: [],
+    deleted: false, deletedAt: null, deletedBy: null,
+    createdAt: now, createdBy: who,
+    updatedAt: now, updatedBy: who
+  };
+  state.articles.push(copie);
+  saveState();
+  addHistory(req.session.user.username, 'duplication', copie, 'Depuis ' + source.ref);
+  res.json(copie);
 });
 
 // --- Version imprimable d'un article ou d'une branche (export PDF par le navigateur) --

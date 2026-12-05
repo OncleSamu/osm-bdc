@@ -1008,8 +1008,13 @@ function placerCurseurDebut(win, el) {
     !!contenuMef.querySelector('em'), contenuMef.innerHTML);
 
   doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }));
+  await wait(1200);
+  check('Ctrl+S : enregistrement sur place sans quitter l\'editeur',
+    estVisible(win, $('#edit-panel')) && /Enregistré à/.test(txt('#edit-draft-status')), txt('#edit-draft-status'));
+
+  doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
   await wait(2500);   // enregistrement + rechargement des listes + rendu de la page
-  check('Ctrl+S : enregistrement puis retour sur la page de l\'article, comme le bouton',
+  check('Ctrl+Entree : enregistrement puis retour sur la page de l\'article',
     !estVisible(win, $('#edit-panel')) && estVisible(win, $('#article-view')));
 
   // --- coherence des deux editeurs (brief 3g) --------------------------------------
@@ -1118,10 +1123,75 @@ function placerCurseurDebut(win, el) {
   $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(300);
 
-  // Raccourci global Ctrl+K -> focus sur la recherche
+  // --- Ameliorations 1.3.0 (UX ecriture, lecture, navigation) -------------------
+  // 1. Palette de saut rapide Ctrl+K
   doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
-  check('raccourci Ctrl+K : focalise la barre de recherche globale',
-    doc.activeElement === $('#search'));
+  check('raccourci Ctrl+K : ouvre la palette de saut rapide et focalise le champ',
+    $('#quick-jump-modal').classList.contains('open') && doc.activeElement === $('#quick-jump-input'));
+  $('#quick-jump-input').value = 'Guide';
+  $('#quick-jump-input').dispatchEvent(new win.Event('input', { bubbles: true }));
+  check('palette Ctrl+K : filtre les articles correspondants',
+    doc.querySelectorAll('#quick-jump-list .qj-item').length >= 1 && /Guide/.test(txt('#quick-jump-list')));
+  $('#quick-jump-input').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  check('palette Ctrl+K : Echap ferme la palette', !$('#quick-jump-modal').classList.contains('open'));
+
+  // 2. Raccourci / -> focus recherche plein texte
+  doc.body.dispatchEvent(new win.KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+  check('raccourci / : focalise la barre de recherche plein texte', doc.activeElement === $('#search'));
+
+  // 3. Mode Focus, puces de tags, compteur de mots, raccourcis Markdown et blocs taches/depliable
+  $('#btn-edit-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+  $('#btn-focus-mode').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  check('edition : Mode Focus active et replie les proprietes',
+    doc.body.classList.contains('focus-mode') && !$('#edit-props').open);
+  $('#btn-focus-mode').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  check('edition : quitter Mode Focus retire la classe', !doc.body.classList.contains('focus-mode'));
+
+  $('#f-tags-entry').value = 'architecture';
+  $('#f-tags-entry').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  check('edition : saisie de tags en puces synchronisee avec #f-tags',
+    doc.querySelectorAll('#f-tags-chips .tag-pill').length >= 1 && $('#f-tags').value.includes('architecture'),
+    $('#f-tags').value);
+
+  win.BlockEditor.mount('<p></p>');
+  const blocMd = doc.querySelector('#f-contenu .block .block-content');
+  blocMd.textContent = '# Titre rapide';
+  blocMd.dispatchEvent(new win.Event('input', { bubbles: true }));
+  check('editeur par blocs : raccourci "# " convertit le bloc en titre1',
+    win.BlockEditor.getHtml().includes('<h2>Titre rapide</h2>'), win.BlockEditor.getHtml());
+
+  win.BlockEditor.mount('<ul><li>[ ] Etape 1</li><li>[x] Etape 2</li></ul><details><summary>Annexe</summary><p>Detail</p></details>');
+  const roundTrip13 = win.BlockEditor.getHtml();
+  check('editeur par blocs : aller-retour liste de taches et section repliable',
+    roundTrip13.includes('[ ] Etape 1') && roundTrip13.includes('[x] Etape 2') &&
+    roundTrip13.includes('<details><summary>Annexe</summary><p>Detail</p></details>'), roundTrip13);
+  check('edition : compteur de mots affiche', /\d+\s+mot/.test(txt('#edit-word-count')), txt('#edit-word-count'));
+
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+
+  // 4. Lecture : bouton Copier code, checklists interactives, menu Actions et Dupliquer
+  const zone13 = doc.createElement('div');
+  zone13.innerHTML = '<pre><code>echo bonjour</code></pre><ul><li>[ ] Faire</li><li>[x] Fait</li></ul>';
+  win.decorateContent(zone13);
+  check('decorateContent : bouton Copier ajoute sur chaque bloc <pre>',
+    !!zone13.querySelector('pre .code-copy-btn'));
+  check('decorateContent : listes [ ] / [x] transformees en cases a cocher',
+    zone13.querySelectorAll('li.task-item input[type="checkbox"]').length === 2 &&
+    zone13.querySelectorAll('li.task-item.done').length === 1);
+  check('page article : menu Actions et bouton Dupliquer presents',
+    !!$('#article-action-menu') && !!$('#btn-duplicate-article') && !!$('#btn-copy-ref'));
+
+  // 5. Barre laterale tags, tri et vue compacte
+  $('#btn-close-view').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  check('barre laterale : index des tags affiche', doc.querySelectorAll('#sidebar-tags .sidebar-tag-chip').length >= 1);
+  $('#list-sort').value = 'titre';
+  $('#list-sort').dispatchEvent(new win.Event('change', { bubbles: true }));
+  $('#btn-list-density').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  check('liste : vue compacte activee', !!doc.querySelector('#content-list .content-row.compact'));
+  $('#btn-list-density').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
 
   // Remplacement de fichier propose aussi en modification d'un document existant
   win.startDocEdit(unDoc);

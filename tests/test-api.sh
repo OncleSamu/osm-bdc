@@ -846,6 +846,23 @@ check "entretien : date de revue du jour non classee depassee" ok "$(A "$B/api/m
 import sys,json;rd=json.load(sys.stdin)['revueDepassee']
 print('ok' if not any(x['id']==$TODAY_ART for x in rd) else 'ko')")"
 
+# --- Ameliorations 1.3.0 : details/summary, taches Markdown, duplication -----
+DET_JSON=$(A -X POST $B/api/articles -d '{"titre":"Fiche 1.3","format":"markdown","statut":"publie","contenu":"- [ ] Première tâche\n- [x] Seconde tâche\n\n<details><summary>Voir le détail</summary><p>Contenu</p><script>evil()</script></details>"}')
+DET_ID=$(echo "$DET_JSON" | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+check "Markdown : cases a cocher conservees en [ ] / [x]" ok "$(echo "$DET_JSON" | python3 -c "
+import sys,json;h=json.load(sys.stdin)['contenuHtml']
+print('ok' if '[ ] Première tâche' in h and '[x] Seconde tâche' in h else 'ko : '+h)")"
+check "assainisseur : details/summary conserves et script retire" ok "$(echo "$DET_JSON" | python3 -c "
+import sys,json;h=json.load(sys.stdin)['contenuHtml']
+print('ok' if '<details>' in h and '<summary>Voir le détail</summary>' in h and 'script' not in h else 'ko : '+h)")"
+DUP_JSON=$(A -X POST $B/api/articles/$DET_ID/duplicate)
+check "duplication article : brouillon copie avec nouvelle reference" ok "$(echo "$DUP_JSON" | python3 -c "
+import sys,json;d=json.load(sys.stdin)
+print('ok' if d.get('titre')=='Copie de Fiche 1.3' and d.get('statut')=='brouillon' and d.get('id')!=$DET_ID and '[ ] Première tâche' in d.get('contenu','') else 'ko : '+str(d))")"
+CSRF_JL=$(curl -s -b $JL $B/api/me | python3 -c "import sys,json;print(json.load(sys.stdin)['csrf'])")
+check "duplication en lecture seule -> 403" 403 \
+  "$(code -b $JL -X POST $B/api/articles/$DET_ID/duplicate -H "X-CSRF-Token: $CSRF_JL")"
+
 # --- Anti-bruteforce (en dernier : verrouille l'IP) ------------------------------
 for i in 1 2 3 4 5; do curl -s -o /dev/null -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"faux"}'; done
 check "6e tentative -> 429"                429 "$(code -X POST $B/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"faux"}')"

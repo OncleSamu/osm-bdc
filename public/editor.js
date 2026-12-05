@@ -127,9 +127,24 @@ function mdBlocks(node) {
       return;
     }
     if (tag === 'ul' || tag === 'ol') {
-      const items = [...child.children].filter(li => li.tagName === 'LI')
-        .map((li, i) => (tag === 'ul' ? '-' : (i + 1) + '.') + ' ' + mdInline(li).trim());
+      const items = [...child.children].filter(li => li.tagName === 'LI').map((li, i) => {
+        if (li.classList && li.classList.contains('task-item')) {
+          const cb = li.querySelector('input[type="checkbox"]');
+          const txt = li.querySelector('.task-text');
+          return '- [' + (cb && cb.checked ? 'x' : ' ') + '] ' + mdInline(txt || li).trim();
+        }
+        return (tag === 'ul' ? '-' : (i + 1) + '.') + ' ' + mdInline(li).trim();
+      });
       blocs.push(items.join('\n'));
+      return;
+    }
+    if (tag === 'details') {
+      const sum = child.querySelector('summary');
+      const clone = child.cloneNode(true);
+      const cloneSum = clone.querySelector('summary');
+      if (cloneSum) cloneSum.remove();
+      const bodyMd = mdBlocks(clone).join('\n\n').trim();
+      blocs.push('<details>\n<summary>' + (sum ? sum.textContent.trim() : 'Détails') + '</summary>\n\n' + bodyMd + '\n\n</details>');
       return;
     }
     if (tag === 'hr') { blocs.push('---'); return; }
@@ -328,8 +343,9 @@ wireLinkAutocomplete(document.getElementById('f-contenu-md'), true);
 
 const BLOCK_LABELS = {
   paragraphe: 'Texte', titre1: 'Titre 1', titre2: 'Titre 2', titre3: 'Titre 3',
-  'liste-puce': 'Liste à puces', 'liste-num': 'Liste numérotée', citation: 'Citation',
-  code: 'Bloc de code', 'encadre-info': 'Encadré d’information',
+  'liste-puce': 'Liste à puces', 'liste-num': 'Liste numérotée', taches: 'Liste de tâches',
+  citation: 'Citation', code: 'Bloc de code', depliable: 'Section repliable',
+  'encadre-info': 'Encadré d’information',
   'encadre-avertissement': 'Encadré d’avertissement', separateur: 'Séparateur',
   image: 'Image', tableau: 'Tableau', 'html-brut': 'Contenu existant'
 };
@@ -348,7 +364,8 @@ const BLOCK_PLACEHOLDERS = {
 // Ordre et sous-ensemble propose par le menu / (les blocs non textuels s'inserent via
 // leur propre flux : image -> selecteur de fichier, tableau -> gabarit par defaut).
 const SLASH_TYPES = ['paragraphe', 'titre1', 'titre2', 'titre3', 'liste-puce', 'liste-num',
-  'citation', 'code', 'encadre-info', 'encadre-avertissement', 'separateur', 'image', 'tableau'];
+  'taches', 'citation', 'code', 'depliable', 'encadre-info', 'encadre-avertissement',
+  'separateur', 'image', 'tableau'];
 const TEXT_TYPES = ['paragraphe', 'titre1', 'titre2', 'titre3', 'liste-puce', 'liste-num',
   'citation', 'code', 'encadre-info', 'encadre-avertissement'];
 const HEADING_TAG = { titre1: 'h2', titre2: 'h3', titre3: 'h4' };
@@ -407,6 +424,8 @@ function imageNodeToBlock(img, figure) {
   });
 }
 
+const TASK_PREFIX_RE = /^\s*\[([ xX])\]\s*(.*)$/;
+
 function htmlToBlocks(html) {
   const root = document.createElement('div');
   root.innerHTML = String(html || '');
@@ -436,8 +455,29 @@ function htmlToBlocks(html) {
       out.push(newBlock(niveau, node.innerHTML)); return;
     }
     if (tag === 'ul' || tag === 'ol') {
+      const lis = [...node.children].filter(x => x.tagName === 'LI');
+      if (tag === 'ul' && lis.length && lis.every(li => TASK_PREFIX_RE.test(li.textContent))) {
+        const items = lis.map(li => {
+          const m = TASK_PREFIX_RE.exec(li.textContent);
+          return { checked: m[1].toLowerCase() === 'x', text: m[2] };
+        });
+        out.push(newBlock('taches', '', { items }));
+        return;
+      }
       const type = tag === 'ul' ? 'liste-puce' : 'liste-num';
-      [...node.children].forEach(li => out.push(newBlock(type, li.innerHTML)));
+      lis.forEach(li => out.push(newBlock(type, li.innerHTML)));
+      return;
+    }
+    if (tag === 'details') {
+      const sum = node.querySelector('summary');
+      const title = sum ? sum.textContent.trim() : 'Détails';
+      const clone = node.cloneNode(true);
+      const cloneSum = clone.querySelector('summary');
+      if (cloneSum) cloneSum.remove();
+      const firstP = clone.children.length === 1 && clone.firstElementChild.tagName === 'P'
+        ? clone.firstElementChild.innerHTML
+        : clone.innerHTML.trim();
+      out.push(newBlock('depliable', '', { title, body: firstP }));
       return;
     }
     if (tag === 'blockquote') { out.push(newBlock('citation', node.innerHTML)); return; }
@@ -479,6 +519,15 @@ function blockLiveContent(b) {
   return el ? el.innerHTML : (b.content || '');
 }
 
+function taskLiveItems(b) {
+  const rows = document.querySelectorAll('.block[data-id="' + b.id + '"] .block-task-row');
+  if (!rows.length) return (b.data && b.data.items) || [{ checked: false, text: '' }];
+  return [...rows].map(row => ({
+    checked: !!(row.querySelector('input[type="checkbox"]') || {}).checked,
+    text: (row.querySelector('.block-task-text') || {}).textContent || ''
+  }));
+}
+
 function blocksToHtml(list) {
   let html = '';
   let i = 0;
@@ -506,6 +555,19 @@ function renderBlockToHtml(b) {
     case 'code': {
       const el = blockLiveEl(b.id);
       return '<pre><code>' + esc(el ? el.textContent : b.content) + '</code></pre>';
+    }
+    case 'taches': {
+      const items = taskLiveItems(b);
+      return '<ul>' + items.map(it =>
+        '<li>' + (it.checked ? '[x] ' : '[ ] ') + esc(it.text || '') + '</li>').join('') + '</ul>';
+    }
+    case 'depliable': {
+      const wrap = document.querySelector('.block[data-id="' + b.id + '"]');
+      const titreEl = wrap && wrap.querySelector('.block-depliable-title');
+      const corpsEl = wrap && wrap.querySelector('.block-depliable-body');
+      const titre = titreEl ? titreEl.textContent.trim() : ((b.data && b.data.title) || 'Détails');
+      const corps = corpsEl ? corpsEl.innerHTML : ((b.data && b.data.body) || '');
+      return '<details><summary>' + esc(titre || 'Détails') + '</summary><p>' + corps + '</p></details>';
     }
     case 'encadre-info': case 'encadre-avertissement': {
       const couleur = b.type === 'encadre-avertissement' ? '#f97316' : '#3b82f6';
@@ -607,6 +669,28 @@ function blockHtml(b) {
       '<button type="button" class="btn secondary small" data-thead="1">En-tête</button>' +
       '</div></div>' + blockOuterClose();
   }
+  if (b.type === 'taches') {
+    const items = (b.data && Array.isArray(b.data.items) && b.data.items.length)
+      ? b.data.items
+      : [{ checked: false, text: '' }];
+    const lignes = items.map(it =>
+      '<div class="block-task-row' + (it.checked ? ' done' : '') + '">' +
+        '<input type="checkbox"' + (it.checked ? ' checked' : '') + '>' +
+        '<div class="block-task-text" contenteditable="true" data-placeholder="Tâche à effectuer…">' + esc(it.text || '') + '</div>' +
+        '<button type="button" class="block-task-del" title="Retirer cette tâche">×</button>' +
+      '</div>').join('');
+    return blockOuterOpen(b, 'block-tasks-wrap') + '<div class="block-body"><div class="block-tasks">' + lignes +
+      '<button type="button" class="btn secondary small block-task-add" data-task-add="1">+ Tâche</button>' +
+      '</div></div>' + blockOuterClose();
+  }
+  if (b.type === 'depliable') {
+    return blockOuterOpen(b, 'block-depliable-wrap') + '<div class="block-body"><div class="block-depliable">' +
+      '<div class="block-depliable-title" contenteditable="true" data-placeholder="Titre de la section repliable…">' +
+        esc((b.data && b.data.title) || '') + '</div>' +
+      '<div class="block-depliable-body" contenteditable="true" data-placeholder="Contenu masqué par défaut…">' +
+        ((b.data && b.data.body) || '') + '</div>' +
+      '</div></div>' + blockOuterClose();
+  }
   if (b.type === 'separateur') {
     return blockOuterOpen(b, 'block-separator') + '<div class="block-body"><hr></div>' + blockOuterClose();
   }
@@ -633,6 +717,7 @@ function renderBlockList() {
   root.innerHTML = blocks.map(blockHtml).join('');
   numberListItems();
   wireBlockEvents();
+  if (typeof updateWordCount === 'function') updateWordCount();
 }
 
 // Recopie dans le modele (blocks[]) le texte actuellement affiche par chaque bloc,
@@ -650,6 +735,13 @@ function syncLiveBlocksIntoModel(exceptId) {
     const b = blocks.find(x => x.id === id);
     if (!b) return;
     if (b.type === 'tableau') { b.data.rows = tableLiveRows(b); return; }
+    if (b.type === 'taches') { b.data.items = taskLiveItems(b); return; }
+    if (b.type === 'depliable') {
+      const t = wrapper.querySelector('.block-depliable-title');
+      const c = wrapper.querySelector('.block-depliable-body');
+      b.data = { title: t ? t.textContent : (b.data.title || ''), body: c ? c.innerHTML : (b.data.body || '') };
+      return;
+    }
     const contenu = wrapper.querySelector(':scope > .block-body > .block-content');
     if (contenu) b.content = contenu.innerHTML;
   });
@@ -882,11 +974,91 @@ function applySlashChoice(b, type) {
     renderBlockList();
     return;
   }
+  if (type === 'taches') {
+    const existant = (!etaitSlash && liveEl) ? liveEl.textContent.trim() : '';
+    b.type = 'taches';
+    b.data = { items: [{ checked: false, text: existant }] };
+    b.content = '';
+    renderBlockList();
+    const first = document.querySelector('.block[data-id="' + b.id + '"] .block-task-text');
+    if (first) first.focus();
+    return;
+  }
+  if (type === 'depliable') {
+    const existant = (!etaitSlash && liveEl) ? liveEl.innerHTML : '';
+    b.type = 'depliable';
+    b.data = { title: 'Détails', body: existant };
+    b.content = '';
+    renderBlockList();
+    const titre = document.querySelector('.block[data-id="' + b.id + '"] .block-depliable-title');
+    if (titre) titre.focus();
+    return;
+  }
   b.type = type;
   if (etaitSlash || type === 'separateur') b.content = '';
   else if (liveEl) b.content = liveEl.innerHTML;
   renderBlockList();
   focusBlockStart(b.id);
+}
+
+// Raccourcis Markdown a la volee en debut de paragraphe (# , ## , - , 1. , [] , > , >>> , ::: , ``` , --- ).
+const MD_BLOCK_SHORTCUTS = [
+  [/^###[\s\u00A0](.*)$/, 'titre3'],
+  [/^##[\s\u00A0](.*)$/, 'titre2'],
+  [/^#[\s\u00A0](.*)$/, 'titre1'],
+  [/^[-*][\s\u00A0](.*)$/, 'liste-puce'],
+  [/^1\.[\s\u00A0](.*)$/, 'liste-num'],
+  [/^\[\s?\][\s\u00A0](.*)$/, 'taches'],
+  [/^>>>[\s\u00A0](.*)$/, 'depliable'],
+  [/^>[\s\u00A0](.*)$/, 'citation'],
+  [/^:::[\s\u00A0](.*)$/, 'encadre-info'],
+  [/^```[\s\u00A0](.*)$/, 'code'],
+  [/^---[\s\u00A0]$/, 'separateur']
+];
+
+function tryBlockMarkdownShortcut(b, contenu, texte) {
+  if (!texte || texte.includes('\n')) return false;
+  for (const [re, targetType] of MD_BLOCK_SHORTCUTS) {
+    const m = re.exec(texte);
+    if (!m) continue;
+    const reste = m[1] || '';
+    closeSlash();
+    bePushUndo();
+    syncLiveBlocksIntoModel(b.id);
+    if (targetType === 'taches') {
+      b.type = 'taches';
+      b.data = { items: [{ checked: false, text: reste }] };
+      b.content = '';
+      renderBlockList();
+      const first = document.querySelector('.block[data-id="' + b.id + '"] .block-task-text');
+      if (first) first.focus();
+      return true;
+    }
+    if (targetType === 'depliable') {
+      b.type = 'depliable';
+      b.data = { title: reste || 'Détails', body: '' };
+      b.content = '';
+      renderBlockList();
+      const titre = document.querySelector('.block[data-id="' + b.id + '"] .block-depliable-title');
+      if (titre) titre.focus();
+      return true;
+    }
+    if (targetType === 'separateur') {
+      b.type = 'separateur';
+      b.content = '';
+      const suivant = newBlock('paragraphe', '');
+      insertBlockAfter(b, suivant);
+      renderBlockList();
+      focusBlockStart(suivant.id);
+      return true;
+    }
+    b.type = targetType;
+    b.content = esc(reste);
+    renderBlockList();
+    focusBlockEnd(b.id);
+    return true;
+  }
+  return false;
 }
 
 // --- Mini-barre de mise en forme en ligne (remplace document.execCommand) ---------
@@ -1178,8 +1350,10 @@ function wireBlockEvents() {
         }
         b.content = contenu.innerHTML;   // filet de securite, voir syncLiveBlocksIntoModel()
         const texte = contenu.textContent;
+        if (b.type === 'paragraphe' && tryBlockMarkdownShortcut(b, contenu, texte)) return;
         if (texte.startsWith('/')) showSlash(b, contenu, texte.slice(1));
         else closeSlash();
+        if (typeof updateWordCount === 'function') updateWordCount();
       });
       contenu.addEventListener('keydown', (e) => {
         // priorite au menu d'autocompletion [[ (chantier 2, acBox global) s'il est ouvert :
@@ -1218,6 +1392,82 @@ function wireBlockEvents() {
           if (suivant && isTextType(suivant.type)) { e.preventDefault(); focusBlockStart(suivant.id); }
         }
       });
+    }
+
+    if (b.type === 'taches') {
+      const syncTasks = () => {
+        b.data.items = taskLiveItems(b);
+        if (typeof updateWordCount === 'function') updateWordCount();
+      };
+      wrapper.querySelectorAll('.block-task-row').forEach((row, idx) => {
+        const cb = row.querySelector('input[type="checkbox"]');
+        const txt = row.querySelector('.block-task-text');
+        const del = row.querySelector('.block-task-del');
+        if (cb) cb.addEventListener('change', () => {
+          bePushUndo();
+          row.classList.toggle('done', cb.checked);
+          syncTasks();
+        });
+        if (txt) {
+          txt.addEventListener('input', syncTasks);
+          txt.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              bePushUndo();
+              syncLiveBlocksIntoModel();
+              b.data.items = taskLiveItems(b);
+              b.data.items.splice(idx + 1, 0, { checked: false, text: '' });
+              renderBlockList();
+              const rows = document.querySelectorAll('.block[data-id="' + b.id + '"] .block-task-text');
+              if (rows[idx + 1]) rows[idx + 1].focus();
+            } else if (e.key === 'Backspace' && txt.textContent === '' && b.data.items.length > 1) {
+              e.preventDefault();
+              bePushUndo();
+              syncLiveBlocksIntoModel();
+              b.data.items = taskLiveItems(b);
+              b.data.items.splice(idx, 1);
+              renderBlockList();
+              const rows = document.querySelectorAll('.block[data-id="' + b.id + '"] .block-task-text');
+              if (rows[Math.max(0, idx - 1)]) rows[Math.max(0, idx - 1)].focus();
+            }
+          });
+        }
+        if (del) del.addEventListener('click', () => {
+          bePushUndo();
+          syncLiveBlocksIntoModel();
+          b.data.items = taskLiveItems(b);
+          if (b.data.items.length > 1) b.data.items.splice(idx, 1);
+          else b.data.items = [{ checked: false, text: '' }];
+          renderBlockList();
+        });
+      });
+      const addBtn = wrapper.querySelector('[data-task-add]');
+      if (addBtn) addBtn.addEventListener('click', () => {
+        bePushUndo();
+        syncLiveBlocksIntoModel();
+        b.data.items = taskLiveItems(b);
+        b.data.items.push({ checked: false, text: '' });
+        renderBlockList();
+        const rows = document.querySelectorAll('.block[data-id="' + b.id + '"] .block-task-text');
+        if (rows.length) rows[rows.length - 1].focus();
+      });
+    }
+
+    if (b.type === 'depliable') {
+      const titreEl = wrapper.querySelector('.block-depliable-title');
+      const corpsEl = wrapper.querySelector('.block-depliable-body');
+      const syncDep = () => {
+        if (titreEl) b.data.title = titreEl.textContent;
+        if (corpsEl) b.data.body = corpsEl.innerHTML;
+        if (typeof updateWordCount === 'function') updateWordCount();
+      };
+      if (titreEl) {
+        titreEl.addEventListener('input', syncDep);
+        titreEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') { e.preventDefault(); if (corpsEl) corpsEl.focus(); }
+        });
+      }
+      if (corpsEl) corpsEl.addEventListener('input', syncDep);
     }
 
     if (b.type === 'image') {
@@ -1458,6 +1708,7 @@ document.getElementById('md-toolbar').addEventListener('click', (e) => {
     case 'taches': mdBlock('- [ ] À faire\n- [x] Fait'); break;
     case 'citation': mdInsert('> ', '', 'Citation', true); break;
     case 'bloccode': mdBlock('```bash\ncommande à exécuter\n```'); break;
+    case 'depliable': mdBlock('<details>\n<summary>Titre de la section</summary>\n\nContenu masqué ici.\n\n</details>'); break;
     case 'separateur': mdBlock('---'); break;
     case 'lien': {
       const url = prompt('Adresse du lien (https://...) :', 'https://');

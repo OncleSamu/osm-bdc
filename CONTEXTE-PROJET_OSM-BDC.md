@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : 1.2.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
+> **État actuel : 1.3.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
 > le semver de `package.json` (voir la promesse de compatibilité au §5) — la série
 > `v1` à `v8.28` ci-dessous reste le repère historique, elle ne continue pas. Voir §0
 > pour le résumé version par version. Étapes : v1 base minimale ; v2 Markdown, documents,
@@ -210,6 +210,23 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   (suppression complète de `'unsafe-inline'`, les deux routes d'impression conservant
   `DEFAULT_CSP` pour leur script autonome `window.print`) ; ajout d'une suite de tests
   unitaires natifs Node (`tests/test-unit.js`, intégrée à `npm test`).
+- **1.3.0** — confort d'écriture, de lecture et d'organisation (schéma inchangé à 4,
+  zéro dépendance ajoutée) : palette de saut rapide `Ctrl+K` (récents, favoris,
+  articles, documents, catégories, actions rapides) ; enregistrement sur place sans
+  quitter l'éditeur (`Ctrl+S` + bouton *Enregistrer*, `Ctrl+Entrée` pour *Enregistrer
+  et lire*) ; Mode Focus (masquage de la barre latérale et repli des propriétés) ;
+  saisie des tags en puces et compteur de mots/temps de lecture en direct ; raccourcis
+  Markdown à la volée dans l'éditeur par blocs (`# `, `- `, `[] `, `> `, `>>> `,
+  ```` ``` ````) et nouveaux blocs *Liste de tâches* et *Section repliable*
+  (`<details><summary>` autorisé via `buildSanitizer`, cases à cocher Markdown
+  préservées et interactives en lecture) ; barre d'actions d'article épurée (menu
+  *Actions ▾*, duplication d'article `POST /api/articles/:id/duplicate`, préférences
+  locales de taille/largeur de lecture) ; bouton *Copier* sur chaque bloc de code et
+  sur les références `[[ART-xxxx]]`/`[[DOC-xxxx]]` ; aperçu au survol des liens
+  internes et création rapide depuis un lien mort ; index des tags et création rapide
+  dans la barre latérale ; tri multi-critères et vue compacte de la liste ; graphe
+  enrichi avec filtres par catégorie/tag, recherche de nœud, documents cités et
+  surbrillance du voisinage au survol.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre

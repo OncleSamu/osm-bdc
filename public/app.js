@@ -11,9 +11,12 @@ let INSTANCE_SETTINGS = { title: '', commentsEnabled: false };
 // tableau {type, id}, rafraichi apres chaque bascule pour que le bouton de la
 // fiche ouverte reflete toujours l'etat reel.
 let MY_FAVORIS = [];
+let MY_RECENTS = [];
 let GROUPS = [];
 let USERS = [];
-let currentFilter = { catId: undefined, pinned: false, status: '', type: '', search: '' };
+let currentFilter = { catId: undefined, pinned: false, status: '', type: '', search: '', tag: '', sort: 'updated' };
+let listCompact = false;
+try { listCompact = localStorage.getItem('osm-bdc-list-compact') === '1'; } catch (e) {}
 // catId : undefined = tout ; null = sans categorie ; nombre = categorie (+ descendantes)
 let currentArticleId = null;
 let currentDocId = null;
@@ -42,6 +45,37 @@ function notify(message, kind) {
   el.textContent = String(message || '');
   stack.appendChild(el);
   setTimeout(() => { if (el.parentNode) el.remove(); }, 3500);
+}
+
+function copyToClipboard(text, message) {
+  const done = () => notify(message || 'Copié dans le presse-papiers.');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(String(text || '')).then(done).catch(() => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = String(text || '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        done();
+      } catch (e) { notify('Copie impossible.', 'warn'); }
+    });
+    return;
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = String(text || '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    done();
+  } catch (e) { notify('Copie impossible.', 'warn'); }
 }
 
 function fmtDate(iso) {
@@ -224,6 +258,55 @@ function countFor(catId) {
     DOCUMENTS.filter(d => ids.includes(d.categoryId)).length;
 }
 
+function renderSidebarTags() {
+  const box = document.getElementById('sidebar-tags');
+  const panel = document.getElementById('sidebar-tags-panel');
+  if (!box || !panel) return;
+  const counts = new Map();
+  const display = new Map();
+  const push = (t) => {
+    const k = foldAccentsClient(t);
+    if (!k) return;
+    counts.set(k, (counts.get(k) || 0) + 1);
+    if (!display.has(k)) display.set(k, t);
+  };
+  ARTICLES.forEach(a => (a.tags || []).forEach(push));
+  DOCUMENTS.forEach(d => (d.tags || []).forEach(push));
+  const sorted = [...counts.entries()].sort((a, b) => (b[1] - a[1]) || display.get(a[0]).localeCompare(display.get(b[0]), 'fr'));
+  if (!sorted.length) {
+    box.innerHTML = '<span class="muted" style="font-size:0.82rem">Aucun tag.</span>';
+    return;
+  }
+  box.innerHTML = sorted.map(([k, n]) => {
+    const nom = display.get(k);
+    const active = currentFilter.tag && foldAccentsClient(currentFilter.tag) === k;
+    return '<button type="button" class="sidebar-tag-chip' + (active ? ' active' : '') +
+      '" data-stag="' + esc(nom) + '">' + esc(nom) + '<span class="tag-count">' + n + '</span></button>';
+  }).join('');
+  box.querySelectorAll('[data-stag]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!leaveEditIfNeeded()) return;
+      closeView();
+      const t = btn.dataset.stag;
+      currentFilter.tag = (currentFilter.tag && foldAccentsClient(currentFilter.tag) === foldAccentsClient(t)) ? '' : t;
+      renderSidebarTags();
+      renderList();
+    });
+  });
+}
+
+async function quickAddSubCategory(parentId) {
+  const parent = catById(parentId);
+  const nom = prompt('Nom de la sous-catégorie sous « ' + (parent ? parent.name : '') + ' » :');
+  if (!nom || !nom.trim()) return;
+  try {
+    await api('/api/categories', { method: 'POST', body: JSON.stringify({ name: nom.trim(), parentId }) });
+    collapsed.delete(parentId);
+    await loadAll();
+    notify('Sous-catégorie « ' + nom.trim() + ' » créée.');
+  } catch (e) { alert(e.message); }
+}
+
 function renderSidebar() {
   const noneCount = ARTICLES.filter(a => !a.categoryId).length + DOCUMENTS.filter(d => !d.categoryId).length;
   const pinnedCount = ARTICLES.filter(a => a.epingle).length;
@@ -239,6 +322,19 @@ function renderSidebar() {
   document.getElementById('cat-list').innerHTML = html;
   document.querySelectorAll('.branch-toggle').forEach(b => {
     b.addEventListener('click', (e) => { e.stopPropagation(); toggleBranch(parseInt(b.dataset.branch, 10)); });
+  });
+  document.querySelectorAll('[data-cat-new-art]').forEach(b => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!leaveEditIfNeeded()) return;
+      startArticleEdit(null, { categoryId: parseInt(b.dataset.catNewArt, 10) });
+    });
+  });
+  document.querySelectorAll('[data-cat-new-sub]').forEach(b => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      quickAddSubCategory(parseInt(b.dataset.catNewSub, 10));
+    });
   });
   document.querySelectorAll('.cat-item').forEach(el => {
     el.addEventListener('click', () => selectCategory(el.dataset.cat, el.dataset.pinned === '1'));
@@ -260,6 +356,7 @@ function renderSidebar() {
     ? '<button class="btn secondary small" id="btn-edit-cats">Gérer les catégories</button>' : '';
   const btn = document.getElementById('btn-edit-cats');
   if (btn) btn.addEventListener('click', openCatsModal);
+  renderSidebarTags();
 }
 
 // Branches repliables : on memorise les categories fermees
@@ -312,11 +409,17 @@ function catItem(key, pinned, label, count, depth, restricted, catId, hasChildre
     ? '<button class="branch-toggle' + (open ? ' is-open' : '') + '" data-branch="' + catId +
       '" title="' + (open ? 'Replier' : 'Déplier') + '">' + chevronSvg() + '</button>'
     : (catId ? '<span class="branch-spacer"></span>' : '');
+  const quick = (catId && canWrite())
+    ? '<span class="cat-quick-actions">' +
+        '<button type="button" class="cat-quick-btn" data-cat-new-art="' + catId + '" title="Nouvel article dans cette catégorie">+Art</button>' +
+        '<button type="button" class="cat-quick-btn" data-cat-new-sub="' + catId + '" title="Nouvelle sous-catégorie">+Cat</button>' +
+      '</span>'
+    : '';
   return '<div class="cat-item' + (active ? ' active' : '') + '" data-cat="' + key +
     '" data-pinned="' + (pinned ? '1' : '') + '" style="padding-left:' + (8 + depth * 18) + 'px">' +
     chevron + '<span class="cat-label">' + esc(label) +
     (restricted ? ' <span class="lock-mark" title="Accès restreint">[R]</span>' : '') +
-    '</span><span class="count">' + count + '</span></div>';
+    '</span>' + quick + '<span class="count">' + count + '</span></div>';
 }
 
 // --- Fil d'Ariane et vignettes de sous-categories (zone de contenu) ----------
@@ -371,25 +474,53 @@ function inCurrentCat(categoryId) {
 }
 
 function matchSearch(haystack) {
-  const q = currentFilter.search.toLowerCase();
-  return !q || haystack.toLowerCase().includes(q);
+  const q = foldAccentsClient(currentFilter.search);
+  return !q || foldAccentsClient(haystack).includes(q);
+}
+
+function matchTagFilter(tags) {
+  if (!currentFilter.tag) return true;
+  const want = foldAccentsClient(currentFilter.tag);
+  return (tags || []).some(t => foldAccentsClient(t) === want);
+}
+
+function sortArticles(list) {
+  const mode = currentFilter.sort || 'updated';
+  const statusOrder = { publie: 0, brouillon: 1, archive: 2 };
+  return list.sort((a, b) => {
+    if (b.epingle !== a.epingle) return b.epingle - a.epingle;
+    if (mode === 'titre') return String(a.titre || '').localeCompare(String(b.titre || ''), 'fr');
+    if (mode === 'created') return (b.createdAt || '') > (a.createdAt || '') ? 1 : -1;
+    if (mode === 'statut') {
+      const ds = (statusOrder[a.statut] ?? 9) - (statusOrder[b.statut] ?? 9);
+      return ds || ((b.updatedAt || '') > (a.updatedAt || '') ? 1 : -1);
+    }
+    return (b.updatedAt || '') > (a.updatedAt || '') ? 1 : -1;
+  });
 }
 
 function filteredArticles() {
-  return ARTICLES.filter(a =>
+  return sortArticles(ARTICLES.filter(a =>
     (!currentFilter.pinned || a.epingle) &&
     inCurrentCat(a.categoryId) &&
     (!currentFilter.status || a.statut === currentFilter.status) &&
+    matchTagFilter(a.tags) &&
     matchSearch(a.titre + ' ' + a.resume + ' ' + (a.tags || []).join(' ') + ' ' + a.ref)
-  ).sort((a, b) => (b.epingle - a.epingle) || (b.updatedAt > a.updatedAt ? 1 : -1));
+  ));
 }
 
 function filteredDocuments() {
   if (currentFilter.pinned) return [];
+  const mode = currentFilter.sort || 'updated';
   return DOCUMENTS.filter(d =>
     inCurrentCat(d.categoryId) &&
+    matchTagFilter(d.tags) &&
     matchSearch(d.name + ' ' + (d.description || '') + ' ' + (d.tags || []).join(' ') + ' ' + d.ref)
-  ).sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
+  ).sort((a, b) => {
+    if (mode === 'titre') return String(a.name || '').localeCompare(String(b.name || ''), 'fr');
+    if (mode === 'created') return (b.at || '') > (a.at || '') ? 1 : -1;
+    return (b.updatedAt || b.at || '') > (a.updatedAt || a.at || '') ? 1 : -1;
+  });
 }
 
 function renderList() {
@@ -397,11 +528,17 @@ function renderList() {
   const showDocs = currentFilter.type !== 'articles';
   const articles = showArticles ? filteredArticles() : [];
   const docs = showDocs ? filteredDocuments() : [];
+  const tagBadge = currentFilter.tag
+    ? ' <span class="tag-pill">#' + esc(currentFilter.tag) +
+      '<button type="button" id="btn-clear-tag-filter" title="Retirer ce filtre tag">×</button></span>'
+    : '';
   document.getElementById('list-crumbs').innerHTML =
-    breadcrumbHtml() + '<span class="crumb-count">' + (articles.length + docs.length) + '</span>';
+    breadcrumbHtml() + tagBadge + '<span class="crumb-count">' + (articles.length + docs.length) + '</span>';
   document.querySelectorAll('#list-crumbs [data-crumb]').forEach(btn => {
     btn.addEventListener('click', () => selectCategory(btn.dataset.crumb));
   });
+  const clrTag = document.getElementById('btn-clear-tag-filter');
+  if (clrTag) clrTag.addEventListener('click', () => { currentFilter.tag = ''; renderSidebarTags(); renderList(); });
   document.getElementById('write-actions').style.display = canWrite() ? '' : 'none';
   // Export de branche : uniquement quand un vrai filtre de categorie est actif
   // (pas "Tout le contenu", "Sans categorie" ni "Articles epingles").
@@ -454,15 +591,15 @@ function renderList() {
 function articleRow(a) {
   // Glisser-deposer vers une categorie de la barre laterale : reserve a l'ecriture,
   // comme le reste des actions de modification (voir renderList/renderSidebar).
-  return '<div class="article-row' + (a.epingle ? ' pinned' : '') + '" data-art="' + a.id + '"' +
+  return '<div class="article-row content-row' + (a.epingle ? ' pinned' : '') + (listCompact ? ' compact' : '') + '" data-art="' + a.id + '"' +
     (canWrite() ? ' draggable="true"' : '') + '>' +
     '<div class="title">' + esc(a.titre) +
       '<span class="badge ' + esc(a.statut) + '">' + esc(STATUS_LABELS[a.statut] || a.statut) + '</span>' +
       (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') +
       revueBadge(a.dateRevue) + '</div>' +
-    '<div class="meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') +
+    '<div class="meta row-meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') +
       ' - modifié le ' + fmtDate(a.updatedAt) + ' par ' + esc(a.updatedBy) + '</div>' +
-    ((a.tags || []).length ? '<div>' + a.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
+    ((a.tags || []).length ? '<div class="row-tags">' + a.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
   '</div>';
 }
 
@@ -474,14 +611,14 @@ function docRow(d) {
     '/file?download=1">Télécharger</a>';
   if (canWrite()) actions += ' <button class="btn secondary small" data-doc-edit="' + d.id + '">Modifier</button>';
   if (isAdmin()) actions += ' <button class="btn danger small" data-doc-del="' + d.id + '">Supprimer</button>';
-  return '<div class="doc-row" data-doc-row="' + d.id + '">' +
+  return '<div class="doc-row content-row' + (listCompact ? ' compact' : '') + '" data-doc-row="' + d.id + '">' +
     '<div style="flex:1;min-width:200px"><div class="title">' + esc(d.name) +
       (consultable ? '<span class="badge format">' + esc(d.vue.toUpperCase()) + '</span>' : '') + '</div>' +
-    '<div class="meta">' + esc(d.ref) + ' - ' + fmtSize(d.size) +
+    '<div class="meta row-meta">' + esc(d.ref) + ' - ' + fmtSize(d.size) +
       (d.categoryId ? ' - ' + esc(catPath(d.categoryId)) : '') +
       ' - déposé par ' + esc(d.by) + ' le ' + fmtDate(d.at) + '</div>' +
-    (d.description ? '<div class="meta">' + esc(d.description) + '</div>' : '') +
-    ((d.tags || []).length ? '<div>' + d.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
+    (d.description ? '<div class="meta row-summary">' + esc(d.description) + '</div>' : '') +
+    ((d.tags || []).length ? '<div class="row-tags">' + d.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
     '</div><div style="white-space:nowrap">' + actions + '</div></div>';
 }
 
@@ -533,27 +670,78 @@ function closeView() {
   }
 }
 
+function getReaderPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem('osm-bdc-reader-prefs') || '{}');
+    return { size: p.size || 'normal', wide: !!p.wide };
+  } catch (e) { return { size: 'normal', wide: false }; }
+}
+function saveReaderPrefs(p) {
+  try { localStorage.setItem('osm-bdc-reader-prefs', JSON.stringify(p)); } catch (e) {}
+}
+function applyReaderPrefs(viewEl) {
+  if (!viewEl) return;
+  const p = getReaderPrefs();
+  viewEl.classList.toggle('reader-compact', p.size === 'compact');
+  viewEl.classList.toggle('reader-confort', p.size === 'confort');
+  viewEl.classList.toggle('reader-wide', !!p.wide);
+}
+
+async function duplicateArticle(article) {
+  try {
+    const copie = await api('/api/articles/' + article.id + '/duplicate', { method: 'POST' });
+    await loadAll();
+    notify('Article dupliqué (' + copie.ref + ').');
+    startArticleEdit(copie);
+  } catch (e) { alert(e.message); }
+}
+
 function renderView(article) {
   const view = document.getElementById('article-view');
   view.style.display = '';
-  // Favori (brief 3e) : personnel, disponible a tout compte authentifie, y
-  // compris en lecture seule - a la difference d'"epingle" (editorial, reserve
-  // a la redaction, pose depuis le formulaire d'edition).
-  let actions = favoriButtonHtml('article', article.id) +
-    ' <button class="btn secondary small" id="btn-close-view">Retour à la liste</button>';
-  actions = '<button class="btn secondary small" id="btn-print">Exporter en PDF</button> ' +
-    '<button class="btn secondary small" id="btn-export-md">Exporter en Markdown</button> ' +
-    '<button class="btn secondary small" id="btn-revisions">Versions</button> ' + actions;
+  const rp = getReaderPrefs();
+
+  let primaryActions = '';
+  if (canWrite()) primaryActions += '<button class="btn primary small" id="btn-edit-article">Modifier</button>';
+  primaryActions += favoriButtonHtml('article', article.id);
+
+  let menuItems =
+    '<button type="button" id="btn-copy-ref">Copier la référence [[' + esc(article.ref) + ']]</button>';
   if (canWrite()) {
-    actions = '<button class="btn primary small" id="btn-edit-article">Modifier</button> ' +
-      '<button class="btn secondary small" id="btn-attach">Ajouter une pièce jointe</button> ' +
-      '<button class="btn secondary small" id="btn-as-template">Enregistrer comme modèle</button> ' + actions;
+    menuItems +=
+      '<button type="button" id="btn-duplicate-article">Dupliquer l’article</button>' +
+      '<button type="button" id="btn-attach">Ajouter une pièce jointe</button>' +
+      '<button type="button" id="btn-as-template">Enregistrer comme modèle</button>';
   }
-  if (isAdmin()) actions += ' <button class="btn danger small" id="btn-delete-article">Supprimer</button>';
-  // Commentaires (activables, brief 3d) : desactives par defaut, bascule
-  // globale dans l'onglet Administration. Tout compte authentifie peut
-  // ecrire ici, y compris en lecture seule - canWrite() n'entre pour rien
-  // dans cette section, contrairement au reste de la page.
+  menuItems +=
+    '<div class="action-menu-sep"></div>' +
+    '<button type="button" id="btn-revisions">Versions de l’article</button>' +
+    '<button type="button" id="btn-print">Exporter en PDF</button>' +
+    '<button type="button" id="btn-export-md">Exporter en Markdown</button>' +
+    '<div class="action-menu-sep"></div>' +
+    '<div class="reader-prefs-row"><span>Texte</span><span class="reader-prefs-btns">' +
+      '<button type="button" data-rsize="compact"' + (rp.size === 'compact' ? ' class="active"' : '') + '>A−</button>' +
+      '<button type="button" data-rsize="normal"' + (rp.size === 'normal' ? ' class="active"' : '') + '>A</button>' +
+      '<button type="button" data-rsize="confort"' + (rp.size === 'confort' ? ' class="active"' : '') + '>A+</button>' +
+    '</span></div>' +
+    '<div class="reader-prefs-row"><span>Largeur</span><span class="reader-prefs-btns">' +
+      '<button type="button" data-rwide="0"' + (!rp.wide ? ' class="active"' : '') + '>Centré</button>' +
+      '<button type="button" data-rwide="1"' + (rp.wide ? ' class="active"' : '') + '>Large</button>' +
+    '</span></div>';
+  if (isAdmin()) {
+    menuItems += '<div class="action-menu-sep"></div>' +
+      '<button type="button" class="danger-item" id="btn-delete-article">Mettre à la corbeille</button>';
+  }
+
+  const actions = '<div class="article-actions-bar">' +
+    primaryActions +
+    '<details class="action-menu" id="article-action-menu">' +
+      '<summary class="btn secondary small">Actions ▾</summary>' +
+      '<div class="action-menu-pop">' + menuItems + '</div>' +
+    '</details>' +
+    '<button class="btn secondary small" id="btn-close-view">Retour à la liste</button>' +
+  '</div>';
+
   const comments = INSTANCE_SETTINGS.commentsEnabled
     ? '<div class="comments-section" id="comments-section">' +
         '<h2>Commentaires</h2>' +
@@ -574,16 +762,17 @@ function renderView(article) {
       '</div>').join('');
   }
   view.innerHTML =
-    '<div class="article-view">' +
+    '<div class="article-view" id="article-view-inner">' +
       '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap">' +
         '<h1 style="flex:1">' + esc(article.titre) +
           '<span class="badge ' + esc(article.statut) + '">' + esc(STATUS_LABELS[article.statut] || article.statut) + '</span>' +
           (article.format === 'markdown' ? '<span class="badge format">MD</span>' : '') +
           revueBadge(article.dateRevue) + '</h1>' +
-        '<div>' + actions + '</div>' +
+        actions +
       '</div>' +
       '<div class="breadcrumb">' + breadcrumb(article.categoryId) + '</div>' +
       '<div class="muted" style="margin-bottom:10px">' + esc(article.ref) +
+        ' <button type="button" class="copy-ref-btn" data-copy-ref="[[' + esc(article.ref) + ']]" title="Copier le lien interne">Copier [[' + esc(article.ref) + ']]</button>' +
         ' - créé le ' + fmtDate(article.createdAt) + ' par ' + esc(article.createdBy) +
         ' - modifié le ' + fmtDate(article.updatedAt) + ' par ' + esc(article.updatedBy) +
         (readingTime(article.contenuHtml) ? ' - ' + readingTime(article.contenuHtml) : '') +
@@ -603,9 +792,12 @@ function renderView(article) {
       comments +
     '</div>';
 
-  // enrichissement du contenu rendu : liens internes resolus + sommaire de l'article
+  const innerView = document.getElementById('article-view-inner');
+  applyReaderPrefs(innerView);
+
+  // enrichissement du contenu rendu : liens internes resolus, copier code, taches, sommaire
   const body = document.getElementById('article-body');
-  decorateContent(body);
+  decorateContent(body, article);
   document.getElementById('article-toc').innerHTML = buildToc(body);
   document.querySelectorAll('#article-toc a[data-toc]').forEach(a => {
     a.addEventListener('click', (e) => {
@@ -630,32 +822,54 @@ function renderView(article) {
   view.querySelectorAll('[data-tag]').forEach(chip => {
     chip.addEventListener('click', () => browseTag(chip.dataset.tag).catch(e => alert(e.message)));
   });
-  // les liens internes du corps ouvrent l'article sans recharger la page
-  body.querySelectorAll('a.internal-link:not(.broken)').forEach(a => {
-    a.addEventListener('click', (e) => {
-      const ref = a.getAttribute('href').slice(1).toUpperCase();
-      const cible = ARTICLES.find(x => x.ref === ref);
-      if (cible) { e.preventDefault(); openArticle(cible.id); }
-    });
+  view.querySelectorAll('[data-copy-ref]').forEach(btn => {
+    btn.addEventListener('click', () => copyToClipboard(btn.dataset.copyRef, 'Référence copiée : ' + btn.dataset.copyRef));
   });
+
+  const menu = document.getElementById('article-action-menu');
+  const closeMenu = () => { if (menu) menu.open = false; };
   document.getElementById('btn-close-view').addEventListener('click', closeView);
+  const copyRefBtn = document.getElementById('btn-copy-ref');
+  if (copyRefBtn) copyRefBtn.addEventListener('click', () => {
+    closeMenu();
+    copyToClipboard('[[' + article.ref + ']]', 'Référence copiée : [[' + article.ref + ']]');
+  });
+  const dupBtn = document.getElementById('btn-duplicate-article');
+  if (dupBtn) dupBtn.addEventListener('click', () => { closeMenu(); duplicateArticle(article); });
   const editBtn = document.getElementById('btn-edit-article');
   if (editBtn) editBtn.addEventListener('click', () => startArticleEdit(article));
   const editBas = document.getElementById('btn-edit-bottom');
   if (editBas) editBas.addEventListener('click', () => startArticleEdit(article));
   const delBtn = document.getElementById('btn-delete-article');
-  if (delBtn) delBtn.addEventListener('click', () => deleteArticle(article));
+  if (delBtn) delBtn.addEventListener('click', () => { closeMenu(); deleteArticle(article); });
   const attachBtn = document.getElementById('btn-attach');
-  if (attachBtn) attachBtn.addEventListener('click', () => uploadAttachment(article));
+  if (attachBtn) attachBtn.addEventListener('click', () => { closeMenu(); uploadAttachment(article); });
   const tplBtn = document.getElementById('btn-as-template');
-  if (tplBtn) tplBtn.addEventListener('click', () => saveAsTemplate(article));
-  document.getElementById('btn-revisions').addEventListener('click', () => openRevisions(article));
+  if (tplBtn) tplBtn.addEventListener('click', () => { closeMenu(); saveAsTemplate(article); });
+  document.getElementById('btn-revisions').addEventListener('click', () => { closeMenu(); openRevisions(article); });
   document.getElementById('btn-print').addEventListener('click', () => {
-    // page imprimable produite par le serveur : l'utilisateur choisit
-    // "Enregistrer au format PDF" dans la boite d'impression du navigateur
+    closeMenu();
     window.open('/api/articles/' + article.id + '/print', '_blank', 'noopener');
   });
-  document.getElementById('btn-export-md').addEventListener('click', () => exportArticleMarkdown(article));
+  document.getElementById('btn-export-md').addEventListener('click', () => { closeMenu(); exportArticleMarkdown(article); });
+  view.querySelectorAll('[data-rsize]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = getReaderPrefs();
+      p.size = btn.dataset.rsize;
+      saveReaderPrefs(p);
+      applyReaderPrefs(innerView);
+      view.querySelectorAll('[data-rsize]').forEach(b => b.classList.toggle('active', b === btn));
+    });
+  });
+  view.querySelectorAll('[data-rwide]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const p = getReaderPrefs();
+      p.wide = btn.dataset.rwide === '1';
+      saveReaderPrefs(p);
+      applyReaderPrefs(innerView);
+      view.querySelectorAll('[data-rwide]').forEach(b => b.classList.toggle('active', b === btn));
+    });
+  });
   view.querySelectorAll('button[data-att]').forEach(btn => {
     btn.addEventListener('click', () => deleteAttachment(article, btn.dataset.att));
   });
@@ -758,10 +972,110 @@ async function deleteAttachment(article, file) {
 }
 
 // --- Edition d'un article -----------------------------------------------------
+// Saisie de tags en puces synchronisee avec le champ cache (#f-tags / #d-tags).
+const TAG_INPUTS = {};
+
+function renderTagChips(hiddenId) {
+  const ctx = TAG_INPUTS[hiddenId];
+  if (!ctx) return;
+  const tags = String(ctx.hidden.value || '').split(',').map(s => s.trim()).filter(Boolean);
+  ctx.chips.innerHTML = tags.map((t, i) =>
+    '<span class="tag-pill">' + esc(t) +
+      '<button type="button" data-tag-rm="' + i + '" title="Retirer ce tag">×</button>' +
+    '</span>').join('');
+  ctx.chips.querySelectorAll('[data-tag-rm]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = parseInt(btn.dataset.tagRm, 10);
+      const next = tags.filter((_, j) => j !== idx);
+      ctx.hidden.value = next.join(', ');
+      renderTagChips(hiddenId);
+    });
+  });
+}
+
+function addTagsToInput(hiddenId, raw) {
+  const ctx = TAG_INPUTS[hiddenId];
+  if (!ctx) return;
+  const existants = String(ctx.hidden.value || '').split(',').map(s => s.trim()).filter(Boolean);
+  const ajouts = String(raw || '').split(',').map(s => s.trim()).filter(Boolean);
+  let modifie = false;
+  ajouts.forEach(t => {
+    if (!existants.some(x => foldAccentsClient(x) === foldAccentsClient(t))) {
+      existants.push(t);
+      modifie = true;
+    }
+  });
+  if (modifie) {
+    ctx.hidden.value = existants.join(', ');
+    renderTagChips(hiddenId);
+  }
+}
+
+function wireTagInput(hiddenId, chipsId, entryId) {
+  const hidden = document.getElementById(hiddenId);
+  const chips = document.getElementById(chipsId);
+  const entry = document.getElementById(entryId);
+  if (!hidden || !chips || !entry) return;
+  TAG_INPUTS[hiddenId] = { hidden, chips, entry };
+  const commit = () => {
+    if (!entry.value.trim()) return;
+    addTagsToInput(hiddenId, entry.value);
+    entry.value = '';
+  };
+  entry.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      commit();
+    } else if (e.key === 'Backspace' && !entry.value) {
+      const tags = String(hidden.value || '').split(',').map(s => s.trim()).filter(Boolean);
+      if (tags.length) {
+        tags.pop();
+        hidden.value = tags.join(', ');
+        renderTagChips(hiddenId);
+      }
+    }
+  });
+  entry.addEventListener('blur', commit);
+  entry.addEventListener('change', commit);
+}
+
+function setFocusMode(on) {
+  document.body.classList.toggle('focus-mode', !!on);
+  const btn = document.getElementById('btn-focus-mode');
+  if (btn) btn.textContent = on ? 'Quitter le mode Focus' : 'Mode Focus';
+  const props = document.getElementById('edit-props');
+  if (props && on) props.open = false;
+}
+
+function updatePropsSummary() {
+  const sum = document.getElementById('edit-props-summary');
+  if (!sum) return;
+  const catSel = document.getElementById('f-categorie');
+  const catTxt = catSel && catSel.selectedOptions[0] ? catSel.selectedOptions[0].textContent.trim() : 'Sans catégorie';
+  const fmt = document.getElementById('f-format').value === 'markdown' ? 'Markdown' : 'Éditeur riche';
+  const statut = STATUS_LABELS[document.getElementById('f-statut').value] || document.getElementById('f-statut').value;
+  const rev = document.getElementById('f-date-revue').value;
+  sum.textContent = catTxt + ' · ' + fmt + ' · ' + statut + (rev ? ' · revue ' + fmtDateOnly(rev) : '');
+}
+
+function updateWordCount() {
+  const el = document.getElementById('edit-word-count');
+  if (!el) return;
+  const isMd = document.getElementById('f-format').value === 'markdown';
+  const brut = isMd
+    ? document.getElementById('f-contenu-md').value
+    : BlockEditor.getHtml().replace(/<[^>]*>/g, ' ');
+  const mots = brut.trim() ? brut.trim().split(/\s+/).length : 0;
+  const mins = Math.max(1, Math.round(mots / 200));
+  el.textContent = mots ? (mots + ' mot' + (mots > 1 ? 's' : '') + ' · ~' + mins + ' min') : '0 mot';
+}
+
 function syncFormatEditors() {
   const md = document.getElementById('f-format').value === 'markdown';
   document.getElementById('editor-html').style.display = md ? 'none' : '';
   document.getElementById('editor-md').style.display = md ? '' : 'none';
+  updatePropsSummary();
+  updateWordCount();
   if (md) schedulePreview();
 }
 // Bascule entre editeur riche et Markdown : le contenu deja saisi dans l'autre
@@ -822,20 +1136,25 @@ function autosaveTick() {
   } catch (e) {}
 }
 
-function startArticleEdit(article) {
+function startArticleEdit(article, opts) {
+  const opt = opts || {};
   editingArticleId = article ? article.id : null;
   editingArticleUpdatedAt = article ? (article.updatedAt || null) : null;
   document.getElementById('edit-title').textContent = article ? 'Modifier l\u2019article' : 'Nouvel article';
   const st = document.getElementById('edit-draft-status');
   if (st) st.textContent = '';
-  document.getElementById('f-titre').value = article ? article.titre : '';
-  document.getElementById('f-categorie').innerHTML = categorySelectOptions(
-    article ? article.categoryId :
-    (typeof currentFilter.catId === 'number' ? currentFilter.catId : null), true);
+  document.getElementById('f-titre').value = article ? article.titre : (opt.initialTitle || '');
+  const defaultCat = article ? article.categoryId
+    : (opt.categoryId !== undefined ? opt.categoryId
+      : (typeof currentFilter.catId === 'number' ? currentFilter.catId : null));
+  document.getElementById('f-categorie').innerHTML = categorySelectOptions(defaultCat, true);
   document.getElementById('f-format').value = article ? article.format : 'html';
   document.getElementById('f-statut').value = article ? article.statut : 'brouillon';
   document.getElementById('f-epingle').value = article && article.epingle ? '1' : '';
   document.getElementById('f-tags').value = article ? (article.tags || []).join(', ') : '';
+  const tagEntry = document.getElementById('f-tags-entry');
+  if (tagEntry) tagEntry.value = '';
+  renderTagChips('f-tags');
   document.getElementById('f-date-revue').value = article && article.dateRevue ? article.dateRevue : '';
   if (article && article.format === 'markdown') {
     document.getElementById('f-contenu-md').value = article.contenu || '';
@@ -861,6 +1180,7 @@ function startArticleEdit(article) {
       document.getElementById('f-statut').value = statut;
       document.getElementById('f-epingle').value = epingle;
       document.getElementById('f-tags').value = tags;
+      renderTagChips('f-tags');
       document.getElementById('f-date-revue').value = dateRevue;
       BlockEditor.mount(contenuHtml);
       document.getElementById('f-contenu-md').value = contenuMd;
@@ -875,7 +1195,14 @@ function startArticleEdit(article) {
   autosaveTimer = setInterval(autosaveTick, 4000);
 }
 
-async function saveArticle(silencieux, forceOverwrite) {
+// mode : false = enregistrer et revenir sur la page ; 'stay' = enregistrer en
+// restant dans l'editeur (Ctrl+S) ; true = silencieux (avant ajout d'image).
+async function saveArticle(mode, forceOverwrite) {
+  const tagEntry = document.getElementById('f-tags-entry');
+  if (tagEntry && tagEntry.value.trim()) {
+    addTagsToInput('f-tags', tagEntry.value);
+    tagEntry.value = '';
+  }
   const format = document.getElementById('f-format').value;
   const payload = {
     titre: document.getElementById('f-titre').value,
@@ -900,26 +1227,33 @@ async function saveArticle(silencieux, forceOverwrite) {
     } else {
       saved = await api('/api/articles', { method: 'POST', body: JSON.stringify(payload) });
     }
-    // mode silencieux : enregistrement intermediaire (insertion d'image), la
-    // modale reste ouverte et l'edition se poursuit sur l'article cree
     editingArticleId = saved.id;
     editingArticleUpdatedAt = saved.updatedAt || null;
-    if (!silencieux) {
+    if (!mode) {
       formInitial = formSnapshot();
       clearDraft();
+      setFocusMode(false);
       await loadAll();
       openArticle(saved.id);   // retour sur la page de l'article enregistre
     } else {
-      // enregistrement intermediaire (insertion d'image) : on reste en edition
       formInitial = formSnapshot();
       clearDraft();
       ARTICLES = await api('/api/articles');
+      renderSidebar();
+      if (mode === 'stay') {
+        const heure = new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+        const st = document.getElementById('edit-draft-status');
+        if (st) st.textContent = 'Enregistré à ' + heure;
+        document.getElementById('edit-title').textContent = 'Modifier l\u2019article';
+        document.getElementById('f-template-row').style.display = 'none';
+        notify('Article enregistré à ' + heure + '.');
+      }
     }
     return saved;
   } catch (e) {
     if (e.status === 409 && !forceOverwrite) {
       if (confirm(e.message + '\n\nEnregistrer quand même votre version (la version serveur restera archivée dans l\u2019historique des versions) ?')) {
-        return saveArticle(silencieux, true);
+        return saveArticle(mode, true);
       }
       return null;
     }
@@ -950,6 +1284,9 @@ function startDocEdit(doc) {
     doc ? doc.categoryId : (typeof currentFilter.catId === 'number' ? currentFilter.catId : null), true);
   document.getElementById('d-description').value = doc ? (doc.description || '') : '';
   document.getElementById('d-tags').value = doc ? (doc.tags || []).join(', ') : '';
+  const dTagEntry = document.getElementById('d-tags-entry');
+  if (dTagEntry) dTagEntry.value = '';
+  renderTagChips('d-tags');
   setView('editionDoc');
   document.getElementById('d-name').focus();
 }
@@ -1683,13 +2020,121 @@ async function refreshPreview() {
 // Le serveur produit <a href="#ART-0007"> ou <a href="#DOC-0001">. On remplace
 // ici le libelle par le TITRE ACTUEL de la cible (ou on signale un lien mort),
 // et on numerote les titres pour construire le sommaire de l'article.
-function decorateContent(root) {
+let linkPreviewTimer = null;
+function hideLinkPreview() {
+  clearTimeout(linkPreviewTimer);
+  const card = document.getElementById('link-preview-card');
+  if (card) card.style.display = 'none';
+}
+
+function showLinkPreview(anchor, ref) {
+  const card = document.getElementById('link-preview-card');
+  if (!card) return;
+  const estDoc = ref.startsWith('DOC-');
+  const cible = estDoc ? DOCUMENTS.find(x => x.ref === ref) : ARTICLES.find(x => x.ref === ref);
+  if (!cible) return;
+  const titre = estDoc ? cible.name : cible.titre;
+  const cat = cible.categoryId ? catPath(cible.categoryId) : 'Sans catégorie';
+  const extrait = estDoc
+    ? (cible.description || fmtSize(cible.size))
+    : (cible.resume || 'Aucun extrait.');
+  card.innerHTML =
+    '<div class="link-preview-head"><span class="ac-ref">' + esc(ref) + '</span>' +
+    '<span class="link-preview-title">' + esc(titre) + '</span></div>' +
+    '<div class="link-preview-meta">' + esc(cat) + (estDoc ? ' · Document' : ' · ' + esc(STATUS_LABELS[cible.statut] || cible.statut)) + '</div>' +
+    '<div class="link-preview-excerpt">' + esc(extrait.slice(0, 180)) + '</div>';
+  card.style.display = '';
+  const r = anchor.getBoundingClientRect();
+  const left = Math.min(Math.max(12, r.left), Math.max(12, window.innerWidth - 360));
+  const top = (r.bottom + 140 > window.innerHeight) ? Math.max(12, r.top - 120) : (r.bottom + 8);
+  card.style.left = Math.round(left) + 'px';
+  card.style.top = Math.round(top) + 'px';
+}
+
+async function toggleTaskInArticle(articleId, taskIndex, checked) {
+  const art = ARTICLES.find(a => a.id === articleId);
+  if (!art) return;
+  let count = 0;
+  let updated = null;
+  if (art.format === 'markdown') {
+    updated = String(art.contenu || '').replace(/^(\s*[-*]\s+)\[([ xX])\]/gm, (full, prefix) => {
+      if (count++ === taskIndex) return prefix + (checked ? '[x]' : '[ ]');
+      return full;
+    });
+  } else {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = String(art.contenu || '');
+    tmp.querySelectorAll('li').forEach(li => {
+      const m = /^(\s*)\[([ xX])\](\s*)/.exec(li.innerHTML);
+      if (m) {
+        if (count++ === taskIndex) {
+          li.innerHTML = m[1] + (checked ? '[x]' : '[ ]') + m[3] + li.innerHTML.slice(m[0].length);
+        }
+      }
+    });
+    updated = tmp.innerHTML;
+  }
+  if (updated === null || updated === art.contenu) return;
+  try {
+    const saved = await api('/api/articles/' + articleId, {
+      method: 'PUT',
+      body: JSON.stringify({ contenu: updated, expectedUpdatedAt: art.updatedAt })
+    });
+    const idx = ARTICLES.findIndex(a => a.id === articleId);
+    if (idx !== -1) ARTICLES[idx] = saved;
+    notify(checked ? 'Tâche cochée.' : 'Tâche décochée.');
+  } catch (e) {
+    alert(e.message);
+    openArticle(articleId);
+  }
+}
+
+function decorateContent(root, articleCtx) {
   // les images s'ouvrent en taille reelle dans un onglet
   root.querySelectorAll('img[src^="/api/"]').forEach(img => {
     img.classList.add('content-image');
     img.title = img.alt ? img.alt + ' (cliquer pour agrandir)' : 'Cliquer pour agrandir';
     img.addEventListener('click', () => window.open(img.getAttribute('src'), '_blank', 'noopener'));
   });
+  // bouton Copier sur chaque bloc de code <pre>
+  root.querySelectorAll('pre').forEach(pre => {
+    if (pre.querySelector('.code-copy-btn')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'code-copy-btn';
+    btn.textContent = 'Copier';
+    btn.title = 'Copier ce bloc de code';
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const code = pre.querySelector('code');
+      copyToClipboard((code || pre).textContent, 'Bloc de code copié.');
+    });
+    pre.appendChild(btn);
+  });
+  // listes de taches [ ] / [x] -> cases a cocher visuelles (et interactives en lecture)
+  let taskIdx = 0;
+  root.querySelectorAll('li').forEach(li => {
+    if (li.classList.contains('task-item')) return;
+    const raw = li.innerHTML;
+    const m = /^\s*\[([ xX])\]\s*(.*)$/s.exec(raw);
+    if (!m) return;
+    const idx = taskIdx++;
+    const done = m[1].toLowerCase() === 'x';
+    if (li.parentElement && li.parentElement.tagName === 'UL') li.parentElement.classList.add('task-list');
+    li.classList.add('task-item');
+    if (done) li.classList.add('done');
+    const editable = !!(articleCtx && canWrite());
+    li.innerHTML = '<input type="checkbox"' + (done ? ' checked' : '') + (editable ? '' : ' disabled') + '>' +
+      '<span class="task-text">' + m[2] + '</span>';
+    if (editable) {
+      const cb = li.querySelector('input[type="checkbox"]');
+      cb.addEventListener('change', () => {
+        li.classList.toggle('done', cb.checked);
+        toggleTaskInArticle(articleCtx.id, idx, cb.checked);
+      });
+    }
+  });
+  // liens internes [[ART-xxxx]] et [[DOC-xxxx]] + apercu au survol + creation sur lien mort
   root.querySelectorAll('a[href^="#ART-"], a[href^="#DOC-"]').forEach(a => {
     const ref = a.getAttribute('href').slice(1).toUpperCase();
     const estDoc = ref.startsWith('DOC-');
@@ -1699,9 +2144,27 @@ function decorateContent(root) {
       if (a.textContent.trim().toUpperCase() === ref) a.textContent = nom;
       a.title = ref + ' - ' + nom;
       a.classList.add('internal-link');
+      a.addEventListener('mouseenter', () => {
+        clearTimeout(linkPreviewTimer);
+        linkPreviewTimer = setTimeout(() => showLinkPreview(a, ref), 220);
+      });
+      a.addEventListener('mouseleave', hideLinkPreview);
+      a.addEventListener('click', (e) => {
+        hideLinkPreview();
+        e.preventDefault();
+        if (estDoc) openDocument(cible.id); else openArticle(cible.id);
+      });
     } else {
       a.classList.add('internal-link', 'broken');
-      a.title = 'Lien mort : ' + ref + ' est introuvable ou inaccessible';
+      a.title = canWrite()
+        ? 'Lien mort : ' + ref + ' — cliquer pour créer un article'
+        : 'Lien mort : ' + ref + ' est introuvable ou inaccessible';
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (canWrite() && confirm('La référence ' + ref + ' est introuvable. Créer un nouvel article maintenant ?')) {
+          startArticleEdit(null, { initialTitle: a.textContent.trim() !== ref ? a.textContent.trim() : '' });
+        }
+      });
     }
     a.removeAttribute('target');
   });
@@ -1746,7 +2209,11 @@ function watchTocScroll(body) {
 // disparait silencieusement, sans jamais avoir besoin d'etre nettoyee cote
 // serveur - la meme discipline qu'ailleurs (rien ne fuit, rien ne casse).
 async function loadMyFavoris() {
-  try { MY_FAVORIS = (await api('/api/prefs')).favoris; } catch (e) { MY_FAVORIS = []; }
+  try {
+    const p = await api('/api/prefs');
+    MY_FAVORIS = p.favoris || [];
+    MY_RECENTS = p.recents || [];
+  } catch (e) { MY_FAVORIS = []; MY_RECENTS = []; }
 }
 function isFavori(type, id) { return MY_FAVORIS.some(f => f.type === type && f.id === id); }
 async function toggleFavori(type, id) {
@@ -1758,6 +2225,7 @@ async function toggleFavori(type, id) {
 // "Recemment consultes" : simple enregistrement, jamais bloquant pour la
 // consultation elle-meme si la requete echoue (page hors ligne, etc.).
 function recordRecent(type, id) {
+  MY_RECENTS = [{ type, id }, ...MY_RECENTS.filter(r => !(r.type === type && r.id === id))].slice(0, 15);
   api('/api/prefs/recent', { method: 'POST', body: JSON.stringify({ type, id }) }).catch(() => {});
 }
 function favoriButtonHtml(type, id) {
@@ -2039,7 +2507,9 @@ async function renderDocumentPage(doc) {
           esc((doc.extension || '').replace('.', '').toUpperCase() || 'FICHIER') + '</span></h1>' +
         '<div>' + actions + '</div>' +
       '</div>' +
-      '<div class="muted doc-meta-line">' + esc(doc.ref) + ' - ' + fmtSize(doc.size) +
+      '<div class="muted doc-meta-line">' + esc(doc.ref) +
+        ' <button type="button" class="copy-ref-btn" data-copy-ref="[[' + esc(doc.ref) + ']]" title="Copier le lien interne">Copier [[' + esc(doc.ref) + ']]</button>' +
+        ' - ' + fmtSize(doc.size) +
         ' - déposé par ' + esc(doc.by) + ' le ' + fmtDate(doc.at) +
         (doc.updatedBy ? ' - modifié par ' + esc(doc.updatedBy) + ' le ' + fmtDate(doc.updatedAt) : '') +
         ' - <a href="#' + esc(doc.ref) + '" class="permalink">lien direct</a></div>' +
@@ -2068,6 +2538,9 @@ async function renderDocumentPage(doc) {
   if (ed) ed.addEventListener('click', () => startDocEdit(DOCUMENTS.find(d => d.id === doc.id) || doc));
   const del = document.getElementById('btn-doc-del');
   if (del) del.addEventListener('click', async () => { await deleteDoc(doc.id); closeView(); });
+  view.querySelectorAll('[data-copy-ref]').forEach(btn => {
+    btn.addEventListener('click', () => copyToClipboard(btn.dataset.copyRef, 'Référence copiée : ' + btn.dataset.copyRef));
+  });
   wireFavoriButton();
   recordRecent('document', doc.id);
   view.querySelectorAll('[data-tag]').forEach(chip => {
@@ -2101,6 +2574,7 @@ function leaveEditIfNeeded() {
   }
   formInitial = null;
   clearDraft();
+  setFocusMode(false);
   return true;
 }
 
@@ -2115,6 +2589,8 @@ function setView(vue) {
     document.getElementById(id).style.display = (nom === vue) ? '' : 'none';
   });
   if (vue !== 'liste') document.getElementById('search-results').style.display = 'none';
+  if (vue !== 'edition') setFocusMode(false);
+  hideLinkPreview();
   window.scrollTo(0, 0);
 }
 
@@ -2268,7 +2744,10 @@ document.getElementById('filter-type').addEventListener('change', (e) => {
   currentFilter.type = e.target.value;
   renderList();
 });
-document.getElementById('f-contenu-md').addEventListener('input', schedulePreview);
+document.getElementById('f-contenu-md').addEventListener('input', () => {
+  schedulePreview();
+  updateWordCount();
+});
 document.getElementById('btn-md-image').addEventListener('click', pickAndInsertImage);
 // coller ou glisser-deposer une image dans l'un ou l'autre editeur
 ['f-contenu', 'f-contenu-md'].forEach(id => {
@@ -2285,6 +2764,13 @@ document.getElementById('btn-toggle-preview').addEventListener('click', () => {
   if (previewVisible) refreshPreview();
 });
 document.getElementById('btn-new').addEventListener('click', () => startArticleEdit(null));
+const homeNewBtn = document.getElementById('home-new-article');
+if (homeNewBtn) {
+  homeNewBtn.addEventListener('click', () => {
+    goToTab('contenu');
+    startArticleEdit(null);
+  });
+}
 document.getElementById('f-template').addEventListener('change', (e) => {
   applyTemplate(parseInt(e.target.value, 10));
 });
@@ -2321,37 +2807,276 @@ document.getElementById('btn-adv-reset').addEventListener('click', () => {
 document.getElementById('btn-import-md').addEventListener('click', () => document.getElementById('md-files').click());
 document.getElementById('btn-new-doc').addEventListener('click', () => startDocEdit(null));
 document.getElementById('btn-save-article').addEventListener('click', () => saveArticle(false));
+const saveStayBtn = document.getElementById('btn-save-stay');
+if (saveStayBtn) saveStayBtn.addEventListener('click', () => saveArticle('stay'));
 document.getElementById('btn-cancel-article').addEventListener('click', () => {
   if (formInitial !== null && formSnapshot() !== formInitial &&
       !confirm('Des modifications ne sont pas enregistrées. Quitter l\u2019édition sans les conserver ?')) return;
   formInitial = null;
   clearDraft();
+  setFocusMode(false);
   if (editingArticleId) openArticle(editingArticleId);
   else { closeView(); showList(); }
 });
 document.getElementById('btn-save-doc').addEventListener('click', saveDoc);
-// Raccourcis globaux : Ctrl+S (enregistrer en edition) et Ctrl+K ou / (focus
-// recherche globale hors champ de saisie).
+
+const focusBtn = document.getElementById('btn-focus-mode');
+if (focusBtn) focusBtn.addEventListener('click', () => setFocusMode(!document.body.classList.contains('focus-mode')));
+['f-categorie', 'f-format', 'f-statut', 'f-epingle', 'f-date-revue'].forEach(id => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('change', updatePropsSummary);
+});
+
+const listSortEl = document.getElementById('list-sort');
+if (listSortEl) {
+  listSortEl.addEventListener('change', () => {
+    currentFilter.sort = listSortEl.value;
+    renderList();
+  });
+}
+const densityBtn = document.getElementById('btn-list-density');
+function syncDensityBtn() {
+  if (densityBtn) densityBtn.textContent = listCompact ? 'Vue détaillée' : 'Vue compacte';
+}
+if (densityBtn) {
+  syncDensityBtn();
+  densityBtn.addEventListener('click', () => {
+    listCompact = !listCompact;
+    try { localStorage.setItem('osm-bdc-list-compact', listCompact ? '1' : '0'); } catch (e) {}
+    syncDensityBtn();
+    renderList();
+  });
+}
+
+// --- Palette de saut rapide (Ctrl+K) ------------------------------------------
+let qjItems = [];
+let qjIndex = 0;
+
+function quickJumpBuildItems(query) {
+  const q = foldAccentsClient(String(query || '').trim());
+  const out = [];
+  const pushAction = (title, sub, run) => {
+    if (!q || foldAccentsClient(title + ' ' + sub).includes(q)) {
+      out.push({ section: 'Actions rapides', kind: 'Action', title, sub, run });
+    }
+  };
+  if (!q) {
+    // Recemment consultes + favoris immediatement accessibles a l'ouverture
+    const seen = new Set();
+    (MY_RECENTS || []).slice(0, 6).forEach(r => {
+      const cle = r.type + ':' + r.id;
+      if (seen.has(cle)) return;
+      const item = r.type === 'article' ? ARTICLES.find(a => a.id === r.id) : DOCUMENTS.find(d => d.id === r.id);
+      if (!item) return;
+      seen.add(cle);
+      out.push({
+        section: 'Récemment consultés',
+        kind: item.ref,
+        title: r.type === 'article' ? item.titre : item.name,
+        sub: item.categoryId ? catPath(item.categoryId) : '',
+        run: () => { goToTab('contenu'); if (r.type === 'article') openArticle(item.id); else openDocument(item.id); }
+      });
+    });
+    (MY_FAVORIS || []).slice(0, 5).forEach(f => {
+      const cle = f.type + ':' + f.id;
+      if (seen.has(cle)) return;
+      const item = f.type === 'article' ? ARTICLES.find(a => a.id === f.id) : DOCUMENTS.find(d => d.id === f.id);
+      if (!item) return;
+      seen.add(cle);
+      out.push({
+        section: 'Mes favoris',
+        kind: item.ref,
+        title: f.type === 'article' ? item.titre : item.name,
+        sub: item.categoryId ? catPath(item.categoryId) : '',
+        run: () => { goToTab('contenu'); if (f.type === 'article') openArticle(item.id); else openDocument(item.id); }
+      });
+    });
+  } else {
+    ARTICLES.filter(a => {
+      const hay = foldAccentsClient(a.titre + ' ' + a.ref + ' ' + (a.tags || []).join(' ') + ' ' + (a.categoryId ? catPath(a.categoryId) : ''));
+      return hay.includes(q);
+    }).slice(0, 10).forEach(a => {
+      out.push({
+        section: 'Articles',
+        kind: a.ref,
+        title: a.titre,
+        sub: a.categoryId ? catPath(a.categoryId) : '',
+        run: () => { goToTab('contenu'); openArticle(a.id); }
+      });
+    });
+    DOCUMENTS.filter(d => {
+      const hay = foldAccentsClient(d.name + ' ' + d.ref + ' ' + (d.tags || []).join(' '));
+      return hay.includes(q);
+    }).slice(0, 6).forEach(d => {
+      out.push({
+        section: 'Documents',
+        kind: d.ref,
+        title: d.name,
+        sub: d.categoryId ? catPath(d.categoryId) : '',
+        run: () => { goToTab('contenu'); openDocument(d.id); }
+      });
+    });
+    CATEGORIES.filter(c => foldAccentsClient(catPath(c.id)).includes(q)).slice(0, 5).forEach(c => {
+      out.push({
+        section: 'Catégories',
+        kind: 'Catégorie',
+        title: catPath(c.id),
+        sub: countFor(c.id) + ' élément(s)',
+        run: () => { goToTab('contenu'); selectCategory(String(c.id), false); }
+      });
+    });
+  }
+  if (canWrite()) {
+    pushAction('Nouvel article', 'Créer une nouvelle fiche', () => { goToTab('contenu'); startArticleEdit(null); });
+    pushAction('Ajouter un document', 'Déposer un fichier (PDF…)', () => { goToTab('contenu'); startDocEdit(null); });
+  }
+  pushAction('Ouvrir le graphe des liens', 'Vue interactive', () => goToTab('graphe'));
+  if (canWrite()) pushAction('Rapport d’entretien', 'Liens morts et revues', () => goToTab('entretien'));
+  if (q.length >= 2) {
+    out.push({
+      section: 'Recherche plein texte',
+      kind: 'Chercher',
+      title: 'Rechercher « ' + query.trim() + ' » dans tout le contenu (y compris PDF)',
+      sub: 'Serveur',
+      run: () => {
+        const champ = document.getElementById('search');
+        if (champ) champ.value = query.trim();
+        currentFilter.search = query.trim();
+        goToTab('contenu');
+        runSearch(query.trim());
+      }
+    });
+  }
+  return out;
+}
+
+function renderQuickJump() {
+  const input = document.getElementById('quick-jump-input');
+  const list = document.getElementById('quick-jump-list');
+  if (!input || !list) return;
+  qjItems = quickJumpBuildItems(input.value);
+  if (qjIndex >= qjItems.length) qjIndex = 0;
+  if (!qjItems.length) {
+    list.innerHTML = '<div class="qj-empty">Aucun résultat.</div>';
+    return;
+  }
+  let html = '';
+  let lastSec = null;
+  qjItems.forEach((it, i) => {
+    if (it.section !== lastSec) {
+      html += '<div class="qj-section">' + esc(it.section) + '</div>';
+      lastSec = it.section;
+    }
+    html += '<div class="qj-item' + (i === qjIndex ? ' active' : '') + '" data-qj="' + i + '">' +
+      '<span class="qj-item-kind">' + esc(it.kind) + '</span>' +
+      '<span class="qj-item-title">' + esc(it.title) + '</span>' +
+      (it.sub ? '<span class="qj-item-sub">' + esc(it.sub) + '</span>' : '') +
+      '</div>';
+  });
+  list.innerHTML = html;
+  list.querySelectorAll('[data-qj]').forEach(el => {
+    el.addEventListener('click', () => {
+      const idx = parseInt(el.dataset.qj, 10);
+      const item = qjItems[idx];
+      closeQuickJump();
+      if (item && item.run) item.run();
+    });
+  });
+}
+
+function openQuickJump() {
+  const modal = document.getElementById('quick-jump-modal');
+  const input = document.getElementById('quick-jump-input');
+  if (!modal || !input) return;
+  modal.classList.add('open');
+  input.value = '';
+  qjIndex = 0;
+  renderQuickJump();
+  input.focus();
+}
+
+function closeQuickJump() {
+  const modal = document.getElementById('quick-jump-modal');
+  if (modal) modal.classList.remove('open');
+}
+
+const qjBtn = document.getElementById('btn-quick-jump');
+if (qjBtn) qjBtn.addEventListener('click', openQuickJump);
+const qjModal = document.getElementById('quick-jump-modal');
+if (qjModal) {
+  qjModal.addEventListener('click', (e) => { if (e.target === qjModal) closeQuickJump(); });
+}
+const qjInput = document.getElementById('quick-jump-input');
+if (qjInput) {
+  qjInput.addEventListener('input', () => { qjIndex = 0; renderQuickJump(); });
+  qjInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); closeQuickJump(); return; }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (qjItems.length) { qjIndex = (qjIndex + 1) % qjItems.length; renderQuickJump(); }
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (qjItems.length) { qjIndex = (qjIndex - 1 + qjItems.length) % qjItems.length; renderQuickJump(); }
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const item = qjItems[qjIndex];
+      closeQuickJump();
+      if (item && item.run) item.run();
+    }
+  });
+}
+
+// Raccourcis globaux : Ctrl+S (enregistrer sur place), Ctrl+Entree (enregistrer et lire),
+// Ctrl+K (palette de saut rapide), / (recherche plein texte), n (nouvel article).
 document.addEventListener('keydown', (e) => {
   const touche = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && touche === 's') {
-    if (document.getElementById('edit-panel').style.display !== 'none') { e.preventDefault(); saveArticle(false); }
-    else if (document.getElementById('doc-edit-panel').style.display !== 'none') { e.preventDefault(); saveDoc(); }
+    if (document.getElementById('edit-panel').style.display !== 'none') {
+      e.preventDefault();
+      saveArticle('stay');
+    } else if (document.getElementById('doc-edit-panel').style.display !== 'none') {
+      e.preventDefault();
+      saveDoc();
+    }
     return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    if (document.getElementById('edit-panel').style.display !== 'none') {
+      e.preventDefault();
+      saveArticle(false);
+      return;
+    }
   }
   if ((e.ctrlKey || e.metaKey) && touche === 'k') {
     e.preventDefault();
-    const champ = document.getElementById('search');
-    if (champ) { champ.focus(); champ.select(); }
+    const modal = document.getElementById('quick-jump-modal');
+    if (modal && modal.classList.contains('open')) closeQuickJump();
+    else openQuickJump();
     return;
   }
-  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (e.key === 'Escape') {
+    const modal = document.getElementById('quick-jump-modal');
+    if (modal && modal.classList.contains('open')) { closeQuickJump(); return; }
+    if (document.body.classList.contains('focus-mode')) { setFocusMode(false); return; }
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey) {
     const t = e.target;
     const enSaisie = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-    if (!enSaisie) {
-      e.preventDefault();
-      const champ = document.getElementById('search');
-      if (champ) { champ.focus(); champ.select(); }
+    const modalOuverte = !!document.querySelector('.modal.open');
+    if (!enSaisie && !modalOuverte) {
+      if (e.key === '/') {
+        e.preventDefault();
+        const champ = document.getElementById('search');
+        if (champ) { champ.focus(); champ.select(); }
+      } else if (touche === 'n' && canWrite()) {
+        e.preventDefault();
+        goToTab('contenu');
+        startArticleEdit(null);
+      }
     }
   }
 });
@@ -2389,6 +3114,9 @@ document.getElementById('btn-cancel-group').addEventListener('click', () => {
   document.getElementById('modal-group').classList.remove('open');
 });
 
+wireTagInput('f-tags', 'f-tags-chips', 'f-tags-entry');
+wireTagInput('d-tags', 'd-tags-chips', 'd-tags-entry');
+
 (async function init() {
   try {
     ME = await api('/api/me');
@@ -2408,7 +3136,10 @@ document.getElementById('btn-cancel-group').addEventListener('click', () => {
     document.getElementById('user-info').textContent =
       (ME.displayName || ME.username) + ' (' + (ROLE_LABELS[ME.role] || ME.role) + ')';
     if (ME.defaultPassword) document.getElementById('default-pass-banner').style.display = '';
-    if (canWrite()) document.getElementById('tab-maint').style.display = '';
+    if (canWrite()) {
+      document.getElementById('tab-maint').style.display = '';
+      if (homeNewBtn) homeNewBtn.style.display = '';
+    }
     if (isAdmin()) {
       document.getElementById('tab-users').style.display = '';
       document.getElementById('tab-trash').style.display = '';

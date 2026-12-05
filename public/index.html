@@ -12,7 +12,8 @@
 
 <header class="app-header">
   <h1 id="app-title">OSM-BDC</h1>
-  <input type="search" class="global-search" id="search" placeholder="Rechercher dans tout le contenu (Ctrl+K)">
+  <input type="search" class="global-search" id="search" placeholder="Rechercher plein texte (/)">
+  <button class="btn secondary small" id="btn-quick-jump" title="Aller rapidement à une page ou une action (Ctrl+K)">Saut rapide <kbd>Ctrl+K</kbd></button>
   <span class="spacer"></span>
   <span class="user-info" id="user-info"></span>
   <button class="btn secondary small" id="btn-export" style="display:none" title="Structure et métadonnées uniquement, sans les fichiers déposés (pièces jointes, documents) : voir l'onglet Administration &gt; Sauvegardes pour une sauvegarde complète">Exporter JSON</button>
@@ -46,6 +47,7 @@
         <div class="muted" id="summary-totals"></div>
       </div>
       <div class="home-hero-actions">
+        <button class="btn primary small" id="home-new-article" style="display:none">Nouvel article</button>
         <button class="btn secondary small" data-hero-goto="contenu">Parcourir tout le contenu</button>
         <button class="btn secondary small" id="home-search-focus">Rechercher</button>
       </div>
@@ -91,13 +93,17 @@
 
   <!-- Onglet Articles et documents -->
   <section id="tab-contenu" style="display:none">
-    <div class="bdc-layout">
-      <div>
+    <div class="bdc-layout" id="bdc-layout">
+      <div class="bdc-sidebar" id="bdc-sidebar">
         <div class="panel">
           <h2>Catégories</h2>
           <div id="cat-list"></div>
           <div style="margin-top:10px" id="cat-actions"></div>
         </div>
+        <details class="panel sidebar-tags" id="sidebar-tags-panel" open>
+          <summary><h2>Tags</h2></summary>
+          <div id="sidebar-tags" class="sidebar-tags-list"></div>
+        </details>
         <div class="panel">
           <h2>Filtres</h2>
           <label class="field">Statut des articles
@@ -119,8 +125,15 @@
       </div>
       <div>
         <div class="panel" id="list-panel">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <div class="crumbs" style="flex:1;min-width:200px" id="list-crumbs"></div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="crumbs" style="flex:1;min-width:180px" id="list-crumbs"></div>
+            <select id="list-sort" class="list-sort-select" title="Ordre de tri">
+              <option value="updated">Modifiés récemment</option>
+              <option value="titre">Titre A → Z</option>
+              <option value="created">Créés récemment</option>
+              <option value="statut">Statut</option>
+            </select>
+            <button class="btn secondary small" id="btn-list-density" title="Basculer entre liste détaillée et compacte">Vue compacte</button>
             <button class="btn secondary small" id="btn-export-branch" style="display:none">Exporter la branche en PDF</button>
             <button class="btn secondary small" id="btn-adv-toggle">Recherche avancée</button>
             <span id="write-actions" style="display:none">
@@ -178,7 +191,10 @@
         </div>
         <div class="panel" id="article-view" style="display:none"></div>
         <div class="panel" id="edit-panel" style="display:none">
-<h2 id="edit-title">Nouvel article</h2>
+    <div class="edit-head">
+      <h2 id="edit-title" style="margin:0;flex:1">Nouvel article</h2>
+      <button type="button" class="btn secondary small" id="btn-focus-mode" title="Masquer la barre latérale et replier les propriétés pour écrire sans distraction">Mode Focus</button>
+    </div>
     <div class="field" id="f-template-row" style="display:none">
       <label for="f-template">Partir d'un modèle</label>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -187,38 +203,48 @@
       </div>
     </div>
     <label class="field">Titre
-      <input type="text" id="f-titre" maxlength="300">
+      <input type="text" id="f-titre" maxlength="300" placeholder="Titre de l’article…">
     </label>
-    <div style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:10px">
-      <label class="field">Catégorie
-        <select id="f-categorie"></select>
-      </label>
-      <label class="field">Format
-        <select id="f-format">
-          <option value="html">Éditeur riche</option>
-          <option value="markdown">Markdown</option>
-        </select>
-      </label>
-      <label class="field">Statut
-        <select id="f-statut">
-          <option value="brouillon">Brouillon</option>
-          <option value="publie">Publié</option>
-          <option value="archive">Archivé</option>
-        </select>
-      </label>
-      <label class="field">Épinglé
-        <select id="f-epingle">
-          <option value="">Non</option>
-          <option value="1">Oui</option>
-        </select>
-      </label>
-    </div>
-    <label class="field">Tags (séparés par des virgules)
-      <input type="text" id="f-tags" list="tags-suggestions">
-    </label>
-    <label class="field">Date de revue (optionnel — rappel de relecture)
-      <input type="date" id="f-date-revue">
-    </label>
+    <details class="edit-props" id="edit-props" open>
+      <summary><span>Propriétés</span> <span class="muted" id="edit-props-summary"></span></summary>
+      <div class="edit-props-grid">
+        <label class="field">Catégorie
+          <select id="f-categorie"></select>
+        </label>
+        <label class="field">Format
+          <select id="f-format">
+            <option value="html">Éditeur riche</option>
+            <option value="markdown">Markdown</option>
+          </select>
+        </label>
+        <label class="field">Statut
+          <select id="f-statut">
+            <option value="brouillon">Brouillon</option>
+            <option value="publie">Publié</option>
+            <option value="archive">Archivé</option>
+          </select>
+        </label>
+        <label class="field">Épinglé
+          <select id="f-epingle">
+            <option value="">Non</option>
+            <option value="1">Oui</option>
+          </select>
+        </label>
+      </div>
+      <div class="edit-props-row2">
+        <div class="field" style="flex:2;min-width:220px">
+          <label for="f-tags-entry">Tags</label>
+          <div class="tag-input-wrap" id="f-tags-box">
+            <span class="tag-input-chips" id="f-tags-chips"></span>
+            <input type="text" id="f-tags-entry" class="tag-input-entry" list="tags-suggestions" placeholder="Ajouter un tag (Entrée ou virgule)…">
+          </div>
+          <input type="hidden" id="f-tags">
+        </div>
+        <label class="field" style="flex:1;min-width:190px">Date de revue (rappel de relecture)
+          <input type="date" id="f-date-revue">
+        </label>
+      </div>
+    </details>
     <label class="field">Contenu</label>
     <div id="editor-html">
       <div class="tb" id="be-toolbar">
@@ -235,16 +261,18 @@
             <option value="titre3">Titre 3</option>
             <option value="liste-puce">Liste à puces</option>
             <option value="liste-num">Liste numérotée</option>
+            <option value="taches">Liste de tâches</option>
             <option value="citation">Citation</option>
             <option value="code">Bloc de code</option>
+            <option value="depliable">Section repliable</option>
             <option value="encadre-info">Encadré d’information</option>
             <option value="encadre-avertissement">Encadré d’avertissement</option>
           </select>
         </div>
         <span class="tb-sep"></span>
         <div class="tb-group">
-          <button type="button" class="tb-btn" id="be-bold" title="Gras"><b>G</b></button>
-          <button type="button" class="tb-btn" id="be-italic" title="Italique"><i>I</i></button>
+          <button type="button" class="tb-btn" id="be-bold" title="Gras (Ctrl+B)"><b>G</b></button>
+          <button type="button" class="tb-btn" id="be-italic" title="Italique (Ctrl+I)"><i>I</i></button>
           <button type="button" class="tb-btn" id="be-underline" title="Souligné"><u>S</u></button>
           <button type="button" class="tb-btn" id="be-code" title="Code en ligne">Code</button>
           <button type="button" class="tb-btn" id="be-link" title="Lien">Lien</button>
@@ -292,11 +320,9 @@
         </div>
       </div>
       <div class="be-hint muted">
-        Utilisez la barre d’outils ci-dessus pour changer le type de bloc ou insérer
-        une image/un tableau/un séparateur — ou tapez <code>/</code> en début de bloc
-        (raccourci). Glissez la poignée <span class="be-handle-sample">⠿</span> pour
-        réordonner. Entrée pour enchaîner, Retour arrière en début de bloc pour
-        fusionner avec le précédent.
+        Raccourcis en début de bloc : <code>/</code> menu, <code># </code> titre, <code>- </code> puces,
+        <code>[] </code> tâches, <code>&gt; </code> citation, <code>&gt;&gt;&gt; </code> repliable,
+        <code>``` </code> code, <code>[[</code> lien interne. Glissez <span class="be-handle-sample">⠿</span> pour réordonner.
       </div>
       <div class="block-list" id="f-contenu"></div>
       <button type="button" class="btn secondary small be-add-end" id="btn-be-add-end">+ Ajouter un bloc</button>
@@ -322,6 +348,7 @@
           <button type="button" class="tb-btn" data-md="taches" title="Liste de tâches à cocher">Tâches</button>
           <button type="button" class="tb-btn" data-md="citation" title="Citation">Citation</button>
           <button type="button" class="tb-btn" data-md="bloccode" title="Bloc de code">Bloc de code</button>
+          <button type="button" class="tb-btn" data-md="depliable" title="Section repliable">Repliable</button>
         </div>
         <span class="tb-sep"></span>
         <div class="tb-group">
@@ -373,6 +400,7 @@
             <table class="md-help-table">
               <tr><td><code>[texte](https://...)</code></td><td>Lien externe</td></tr>
               <tr><td><code>[[ART-0007]]</code></td><td>Lien vers un article de la base</td></tr>
+              <tr><td><code>[[DOC-0001]]</code></td><td>Lien vers un document de la base</td></tr>
               <tr><td><code>[[ART-0007|libellé]]</code></td><td>Lien avec un libellé choisi</td></tr>
               <tr><td><code>![texte](/api/...)</code></td><td>Image (bouton Image pour téléverser)</td></tr>
               <tr><td><code>| a | b |</code></td><td>Tableau (bouton Tableau)</td></tr>
@@ -410,9 +438,12 @@ systemctl restart nginx
       </div>
     </div>
     <div class="edit-actions">
+      <span class="muted edit-metrics" id="edit-word-count"></span>
       <span class="muted" id="edit-draft-status"></span>
-      <button class="btn secondary" id="btn-cancel-article">Annuler</button>
-      <button class="btn primary" id="btn-save-article">Enregistrer</button>
+      <span style="flex:1"></span>
+      <button type="button" class="btn secondary" id="btn-cancel-article">Annuler</button>
+      <button type="button" class="btn secondary" id="btn-save-stay" title="Enregistrer sans quitter l’éditeur (Ctrl+S)">Enregistrer</button>
+      <button type="button" class="btn primary" id="btn-save-article" title="Enregistrer et afficher l’article (Ctrl+Entrée)">Enregistrer et lire</button>
     </div>
         </div>
 
@@ -432,9 +463,14 @@ systemctl restart nginx
     <label class="field">Description
       <textarea id="d-description" rows="3" maxlength="1000"></textarea>
     </label>
-    <label class="field">Tags (séparés par des virgules)
-      <input type="text" id="d-tags" list="tags-suggestions">
-    </label>
+    <div class="field">
+      <label for="d-tags-entry">Tags</label>
+      <div class="tag-input-wrap" id="d-tags-box">
+        <span class="tag-input-chips" id="d-tags-chips"></span>
+        <input type="text" id="d-tags-entry" class="tag-input-entry" list="tags-suggestions" placeholder="Ajouter un tag (Entrée ou virgule)…">
+      </div>
+      <input type="hidden" id="d-tags">
+    </div>
     <div class="edit-actions">
       <span class="muted"></span>
       <button class="btn secondary" id="btn-cancel-doc">Annuler</button>
@@ -445,18 +481,22 @@ systemctl restart nginx
     </div>
   </section>
 
-  <!-- Onglet Graphe : circulation par les liens internes entre articles -->
+  <!-- Onglet Graphe : circulation par les liens internes entre articles et documents -->
   <section id="tab-graphe" style="display:none">
     <div class="panel graph-panel">
-      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-        <h2 style="margin:0;flex:1">Graphe des articles</h2>
+      <div class="graph-toolbar">
+        <h2 style="margin:0">Graphe des liens</h2>
+        <select id="graph-filter-cat" class="graph-select" title="Filtrer par catégorie"></select>
+        <select id="graph-filter-tag" class="graph-select" title="Filtrer par tag"></select>
+        <input type="search" id="graph-search" class="graph-search" placeholder="Mettre en évidence un nœud…">
         <span class="muted" id="graph-totals"></span>
         <button class="btn secondary small" id="btn-graph-reset">Recentrer</button>
       </div>
       <div class="muted" style="margin-bottom:10px">
-        Chaque trait relie deux articles cités l'un par l'autre (liens <code>[[ART-xxxx]]</code>).
-        Cliquez sur un article pour l'ouvrir. Molette pour zoomer, glisser pour déplacer.
+        Chaque trait relie les contenus cités via <code>[[ART-xxxx]]</code> ou <code>[[DOC-xxxx]]</code>.
+        Survolez un nœud pour éclairer ses voisins, cliquez pour ouvrir. Molette pour zoomer, glisser pour déplacer.
         <span class="graph-legend"><span class="graph-dot graph-dot-isole"></span> article isolé</span>
+        <span class="graph-legend"><span class="graph-dot graph-dot-doc"></span> document cité</span>
       </div>
       <div id="graph-holder"></div>
     </div>
@@ -636,6 +676,23 @@ systemctl restart nginx
   </div>
 </div>
 
+<!-- Palette de saut rapide (Ctrl+K) -->
+<div class="modal quick-jump-modal" id="quick-jump-modal">
+  <div class="modal-box quick-jump-box">
+    <div class="qj-input-wrap">
+      <input type="search" id="quick-jump-input" placeholder="Aller à un article, un document, une catégorie ou une action…" autocomplete="off">
+      <span class="qj-kbd">Échap</span>
+    </div>
+    <div class="qj-list" id="quick-jump-list"></div>
+    <div class="qj-foot muted">
+      <span>↑ / ↓ pour naviguer</span>
+      <span>Entrée pour ouvrir</span>
+      <span>/ hors saisie pour la recherche plein texte</span>
+    </div>
+  </div>
+</div>
+
+<div class="link-preview-card" id="link-preview-card" style="display:none"></div>
 <datalist id="tags-suggestions"></datalist>
 <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 

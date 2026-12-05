@@ -125,9 +125,14 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   privés sur le Sommaire, propres à chaque compte, sans effet pour les autres.
 - **Export Markdown** : le bouton « Exporter en Markdown » d'un article télécharge son
   contenu en texte portable, quel que soit son format de rédaction d'origine.
-- **Raccourcis clavier** dans l'éditeur riche : Ctrl+S (enregistrer), Ctrl+B / Ctrl+I
-  (gras / italique sur la sélection), flèches Haut/Bas en début ou fin de bloc pour
-  circuler entre les blocs de texte.
+- **Raccourcis clavier et confort d'écriture** : `Ctrl+K` (palette de saut rapide),
+  `/` (recherche plein texte), `n` (nouvel article), `Ctrl+S` (enregistrer sans quitter
+  l'éditeur), `Ctrl+Entrée` (enregistrer et lire), `Ctrl+Z` / `Ctrl+Shift+Z` (annuler /
+  rétablir dans l'éditeur par blocs), `Ctrl+B` / `Ctrl+I` (gras / italique), raccourcis
+  Markdown à la volée (`# `, `- `, `[] `, `> `, `>>> `, ```` ``` ````), Mode Focus,
+  blocs repliables (`<details>`) et listes de tâches cochables directement en lecture,
+  bouton *Copier* sur chaque bloc de code, aperçu au survol des liens internes,
+  duplication d'article, index des tags en barre latérale, tri et vue compacte.
 
 ## Lancement
 
