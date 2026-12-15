@@ -1552,7 +1552,7 @@ async function importFile(file) {
     const data = JSON.parse(await file.text());
     if (!confirm('Remplacer toute la base de connaissance par cet export JSON ?\n\n' +
       'Attention : un export JSON ne contient pas les fichiers (images, PDF, pièces jointes). ' +
-      'Préférez une archive ZIP produite par « Exporter tout (ZIP) ». ' +
+      'Préférez une archive ZIP produite par « Exporter » (archive ZIP complète). ' +
       'Une sauvegarde de sécurité complète sera créée avant le remplacement.')) return;
     out = await api('/api/import', { method: 'POST', body: JSON.stringify(data) });
   }

@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : 1.4.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
+> **État actuel : 1.5.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
 > le semver de `package.json` (voir la promesse de compatibilité au §5) — la série
 > `v1` à `v8.28` ci-dessous reste le repère historique, elle ne continue pas. Voir §0
 > pour le résumé version par version. Étapes : v1 base minimale ; v2 Markdown, documents,
@@ -238,7 +238,11 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   adaptative (bouton *Mot de passe*, gestion des comptes dans Administration et bandeau
   d'alerte adapté) ; ajout de `docker-compose.standalone.yml` et refonte de la section
   déploiement du `README.md`.
-- **1.5.0 (en cours, étape 1 « mode wiki »)** — **arborescence unique** (`public/tree.js`,
+- **1.5.0** — objectif du propriétaire : un outil complet pour quatre usages à égalité
+  (notes, procédures, documentation, wiki), au plus près d'Obsidian et de Notion, avec
+  la navigation entre pages comme priorité, et un déploiement le plus simple possible.
+  Toujours **aucune migration** (schéma 4, champs optionnels). Livré en quatre étapes :
+- **1.5.0, étape 1 « mode wiki »** — **arborescence unique** (`public/tree.js`,
   client seul, aucune route ni donnée modifiée) : la barre latérale montre catégories,
   articles et documents, et accompagne le Sommaire comme les pages (elle est masquée
   sur les autres onglets). Elle remplace la liste de catégories seule et le second
@@ -278,7 +282,7 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   l'arborescence. Interception des clics en phase de capture, avant les gestionnaires
   posés par `decorateContent()`. Vérifié en navigateur, en lecture et en édition.
   L'étape 1 du plan (mode wiki) est complète avec ce point.
-- **1.5.0 (en cours, étape 2 « équilibrer les 4 usages »)** — client et petits ajouts
+- **1.5.0, étape 2 « équilibrer les 4 usages »** — client et petits ajouts
   serveur, **aucune migration** (champs optionnels, même raisonnement que `dateRevue`) :
   *notes* (`public/notes.js` : capture rapide touche `c` vers *Notes > Boîte de
   réception*, note du jour touche `j` « Journal AAAA-MM-JJ » chaînée à la veille,
@@ -292,7 +296,7 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   pas un contenu intégré) ; *wiki* (`article.proprietes` { nom: valeur }, 20 paires,
   clés réservées `__proto__`… refusées ; vue tableau, tri, filtre, export CSV protégé
   contre l'injection de formules ; `public/properties.js`). Vérifié en navigateur.
-- **1.5.0 (en cours, étape 3 « déploiement le plus simple possible »)** — *secret de
+- **1.5.0, étape 3 « déploiement le plus simple possible »** — *secret de
   session* : sans `SESSION_SECRET`, généré une fois (48 octets) et conservé dans
   `DATA_DIR/.session-secret` (droits 600), relu ensuite ; l'avertissement S14 reste
   affiché au démarrage. Les sauvegardes `backup-*.json` ne le contiennent pas.
@@ -308,6 +312,17 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   un écran, via `/api/me/password` et `/api/settings` ; « Plus tard » laisse le bandeau.
   Vérifié avec Docker (volume nommé, secret conservé au redémarrage, dossier hôte non
   inscriptible) et en navigateur.
+- **1.5.0, fichiers (branche menée en parallèle)** — export et import complets en
+  archive ZIP (`lib/zip.js`, voir la section dédiée), aperçu intégré des PDF liés dans
+  un article, import Markdown avec ses images et dépôt de fichiers par glisser-déposer
+  sur la liste. Fusionné dans la branche 1.5 : les intégrations `![[...]]` sont décorées
+  d'abord, puis les PDF liés (`decoratePdfEmbeds`). Le bouton d'en-tête devient
+  « Exporter » (l'en-tête d'un admin tenait sur deux lignes à 1400 px).
+- **1.5.0, étape 4 « vérification finale »** — parcours complet en navigateur sur une
+  instance neuve en mode autonome (assistant, arborescence, liens `[[ ]]` et lien à
+  créer, intégration de section et de PDF, page à côté, exécution de procédure, graphe
+  local, note du jour, note rapide, vue tableau, export ZIP) sans erreur console ;
+  version portée à 1.5.0.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre
@@ -1079,7 +1094,7 @@ restauration_sauvegarde. Le versionnage du **contenu** est assuré à part par l
 révisions (voir ci-dessus) ; l'audit log ne trace que le fait qu'une modification a eu
 lieu et quels champs.
 
-### Export / import complet en archive ZIP (admin, non publié — branche fichiers)
+### Export / import complet en archive ZIP (admin, 1.5.0)
 Constat : l'export JSON (ci-dessous) ne contient aucun fichier ; réimporté sur une autre
 instance, images et PDF y étaient introuvables. `GET /api/export-archive` produit une
 archive ZIP : `osm-bdc-export.json` (même contenu que `/api/export`), `attachments/`,

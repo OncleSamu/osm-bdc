@@ -6,6 +6,13 @@ documentaire** (PDF et autres), le tout rangé dans une **arborescence de catég
 sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisateurs**
 (exemple : la branche « Sécurité > PSSI » réservée au groupe « RSSI »).
 
+Depuis la version 1.5, OSM-BDC sert à égalité quatre usages : **prise de notes** (note
+rapide, note du jour), **procédures** (responsable, check-lists exécutables et tracées),
+**documentation** (intégration d'une page, d'une section ou d'un PDF dans une autre) et
+**wiki** (arborescence unique, liens `[[Nom de la page]]`, graphe local, mentions non
+liées, deux pages côte à côte, propriétés et vue tableau). Installation en une commande
+Docker, voir plus bas.
+
 ## Fonctionnalités
 
 - **Articles** : référence automatique `ART-xxxx`, titre, catégorie, tags, statuts
@@ -181,7 +188,7 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   les métadonnées. Sauvegarde manuelle et restauration en un clic depuis l'onglet
   Administration ; toute restauration crée d'abord une sauvegarde de sécurité complète
   de l'état courant et ne supprime jamais un fichier déjà présent sur le disque.
-- **Export / import complet en ZIP** (admin) : le bouton « Exporter tout (ZIP) »
+- **Export / import complet en ZIP** (admin) : le bouton « Exporter » (archive ZIP complète)
   télécharge une archive avec **tout** le contenu — articles, catégories, groupes,
   historique, versions, images, pièces jointes et documents (PDF…). Le bouton
   « Importer » la restaure telle quelle, ici ou sur une autre instance. L'archive est
