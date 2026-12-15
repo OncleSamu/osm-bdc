@@ -3223,6 +3223,7 @@ wireTagInput('d-tags', 'd-tags-chips', 'd-tags-entry');
     await loadAll();
     await loadSummary();
     openFromHash();   // adresse partageable du type #ART-0007
+    if (setupShouldOpen()) openSetupAssistant();   // premier lancement (setup.js)
   } catch (e) {
     // redirection deja geree par api() en cas de 401
   }

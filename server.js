@@ -134,7 +134,18 @@ const ARTICLE_FORMATS = ['html', 'markdown'];
 // Persistance : fichiers JSON, ecritures atomiques (tmp + rename)
 // ---------------------------------------------------------------------------
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
+// Dossier de donnees non inscriptible (cas typique : dossier hote monte dans le
+// conteneur sans les droits de l'utilisateur node) : message clair et arret,
+// plutot qu'une pile d'erreurs EACCES a la premiere ecriture.
+try {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.accessSync(DATA_DIR, fs.constants.W_OK);
+} catch (e) {
+  console.error('[OSM-BDC] Le dossier de données ' + DATA_DIR + ' n\u2019est pas accessible en écriture (' + e.code + ').');
+  console.error('[OSM-BDC] Solution la plus simple : utiliser un volume Docker nommé (voir docker-compose.standalone.yml),');
+  console.error('[OSM-BDC] ou, pour un dossier de l\u2019hôte : sudo chown -R 1000:1000 <dossier>.');
+  process.exit(1);
+}
 fs.mkdirSync(ATTACH_DIR, { recursive: true });
 fs.mkdirSync(DOC_DIR, { recursive: true });
 fs.mkdirSync(SESSION_DIR, { recursive: true });
@@ -616,10 +627,29 @@ app.use(requireToolEnabled({ nomAffiche: 'OSM-BDC', estActif }));
 app.use(express.json({ limit: '30mb' }));
 app.use(express.urlencoded({ extended: false }));
 
-if (!process.env.SESSION_SECRET) {
-  console.warn('[OSM-BDC] Attention : SESSION_SECRET non défini, un secret aléatoire est généré (les sessions ne survivront pas à un changement de secret).');
+// Secret de session : SESSION_SECRET s'il est defini ; sinon un secret aleatoire
+// genere au premier demarrage et conserve dans le dossier de donnees
+// (.session-secret, lisible par le seul proprietaire). Les sessions survivent
+// ainsi aux redemarrages et mises a jour sans rien configurer.
+function loadOrCreateSessionSecret() {
+  const fichier = path.join(DATA_DIR, '.session-secret');
+  try {
+    const existant = fs.readFileSync(fichier, 'utf8').trim();
+    if (existant.length >= 32) return existant;
+  } catch (e) { /* premier demarrage */ }
+  const neuf = crypto.randomBytes(48).toString('hex');
+  try {
+    fs.writeFileSync(fichier, neuf + '\n', { mode: 0o600 });
+  } catch (e) {
+    console.warn('[OSM-BDC] Attention : secret de session impossible à conserver (' + e.code + '), les sessions ne survivront pas au redémarrage.');
+  }
+  return neuf;
 }
-const sessionSecret = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+if (!process.env.SESSION_SECRET) {
+  console.warn('[OSM-BDC] SESSION_SECRET non défini : secret généré et conservé dans ' +
+    path.join(DATA_DIR, '.session-secret') + ' (à définir explicitement si plusieurs outils partagent les sessions).');
+}
+const sessionSecret = process.env.SESSION_SECRET || loadOrCreateSessionSecret();
 
 app.use(session({
   store: new FileSessionStore({ file: path.join(SSO_SESSIONS_DIR || SESSION_DIR, 'sessions.json'), ttl: 8 * 60 * 60 * 1000 }),

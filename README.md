@@ -193,6 +193,28 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   bouton *Copier* sur chaque bloc de code, aperçu au survol des liens internes,
   duplication d'article, index des tags en barre latérale, tri et vue compacte.
 
+## Installation en une commande
+
+Sur n'importe quelle machine avec Docker, sans cloner le dépôt ni préparer de dossier :
+
+```bash
+docker run -d --name osm-bdc -p 3005:3000 -v osm-bdc-data:/data --restart unless-stopped ghcr.io/onclesamu/osm-bdc:latest
+```
+
+Ouvrez ensuite `http://<machine>:3005` et connectez-vous avec `admin` / `ChangeMoi123!`.
+Un assistant s'ouvre aussitôt : nom de la base et nouveau mot de passe, et c'est prêt.
+Les données vivent dans le volume Docker `osm-bdc-data` ; le secret de session est généré
+au premier démarrage et conservé dans ce volume, si bien que personne n'est déconnecté
+par un redémarrage. Rien d'autre n'est à régler pour un usage en réseau local.
+
+Mise à jour : `docker pull ghcr.io/onclesamu/osm-bdc:latest && docker rm -f osm-bdc` puis
+la même commande `docker run` (les données restent dans le volume).
+
+> L'image est publiée par le workflow `.github/workflows/docker-publish.yml` à chaque
+> fusion sur `master` et à chaque étiquette `vX.Y.Z` (amd64 et arm64). Après la toute
+> première publication, rendez le paquet public une fois dans GitHub (Packages > osm-bdc >
+> Package settings > Change visibility), sinon `docker pull` demande une authentification.
+
 ## Déploiement : deux modes au choix
 
 OSM-BDC peut tourner **seul (mode autonome, sans OSM-ANNUAIRE)** ou **intégré à la suite OSM (avec OSM-ANNUAIRE)**. Toutes les fonctionnalités du wiki (articles, documents, PDF, groupes d'accès, sauvegardes) sont strictement identiques dans les deux cas — seule la gestion des comptes change.
@@ -201,7 +223,7 @@ OSM-BDC peut tourner **seul (mode autonome, sans OSM-ANNUAIRE)** ou **intégré 
 |---|---|---|
 | **Pour qui ?** | Utiliser OSM-BDC tout seul (perso ou équipe), sans rien d'autre à installer | Intégrer OSM-BDC aux autres outils OSM avec un annuaire unique (et SSO/OIDC optionnel) |
 | **Où sont les comptes ?** | Localement dans `./data/users.json` (gérés dans Administration > Comptes) | Centralisés dans `../osm-annuaire/data/annuaire.json` (gérés dans OSM-ANNUAIRE) |
-| **Commande Docker** | `docker compose -f docker-compose.standalone.yml up -d --build` | `docker compose up -d --build` |
+| **Commande Docker** | `docker compose -f docker-compose.standalone.yml up -d` (ou la commande `docker run` ci-dessus) | `docker compose up -d --build` |
 | **Commande Node.js** | `OSM_STANDALONE=1 npm start` *(ou simplement `npm start` si aucun annuaire voisin n'existe)* | `OSM_ANNUAIRE_FILE=/chemin/annuaire.json npm start` |
 | **Premier compte** | Créé automatiquement : `admin` / `ChangeMoi123!` (changeable directement dans OSM-BDC) | Celui d'OSM-ANNUAIRE (`admin` / `ChangeMoi123!`, à changer dans OSM-ANNUAIRE) |
 
@@ -214,13 +236,11 @@ OSM-BDC peut tourner **seul (mode autonome, sans OSM-ANNUAIRE)** ou **intégré 
 #### Avec Docker (recommandé)
 
 ```bash
-# 1. Préparer le dossier de données (une seule fois — uid 1000 requis par le conteneur)
-mkdir -p data && sudo chown -R 1000:1000 data
+# 1. Démarrer (image prête à l'emploi, données dans le volume nommé osm-bdc-data)
+docker compose -f docker-compose.standalone.yml up -d
+#    ou, pour construire l'image depuis ce dépôt : ... up -d --build
 
-# 2. Construire et démarrer en mode autonome
-docker compose -f docker-compose.standalone.yml up -d --build
-
-# 3. Vérifier
+# 2. Vérifier
 docker compose -f docker-compose.standalone.yml ps
 docker compose -f docker-compose.standalone.yml logs -f
 ```
@@ -228,6 +248,7 @@ docker compose -f docker-compose.standalone.yml logs -f
 Journal attendu :
 
 ```
+[OSM-BDC] SESSION_SECRET non défini : secret généré et conservé dans /data/.session-secret (...)
 [OSM-BDC] Serveur démarré sur le port 3000
 [OSM-BDC] Données : /data
 [OSM-BDC] Sauvegardes automatiques toutes les 24 h, 14 conservées
@@ -236,7 +257,7 @@ Journal attendu :
 [OSM-BDC] Sauvegarde automatique : backup-....json
 ```
 
-Ouvrez `http://localhost:3005`, connectez-vous avec **`admin`** / **`ChangeMoi123!`**, puis cliquez sur **Changer mon mot de passe** dans le bandeau rouge. Vous pouvez ensuite créer d'autres comptes dans **Administration > Comptes utilisateurs**.
+Ouvrez `http://localhost:3005`, connectez-vous avec **`admin`** / **`ChangeMoi123!`**, puis suivez l'assistant de premier lancement (nom de la base et nouveau mot de passe ; « Plus tard » laisse le bandeau rouge en rappel). Vous pouvez ensuite créer d'autres comptes dans **Administration > Comptes utilisateurs**.
 
 #### Avec Node.js direct (Node >= 18, sans Docker)
 
@@ -306,7 +327,7 @@ docker compose exec osm-bdc sh      # ouvrir un terminal dans le conteneur
 
 | Symptôme | Cause probable | Correction |
 |---|---|---|
-| `EACCES` / `permission denied` dans les journaux | dossier `./data` non accessible à l'uid 1000 | `sudo chown -R 1000:1000 data` puis `docker compose restart` |
+| « n'est pas accessible en écriture » au démarrage | dossier hôte `./data` monté sans les droits de l'uid 1000 (mode suite) | utiliser un volume nommé comme en mode autonome, ou `sudo chown -R 1000:1000 data` puis `docker compose restart` |
 | `port is already allocated` | le port 3005 est déjà pris | changer `3005:3000` en `3006:3000` dans le fichier compose utilisé |
 | état `unhealthy` | le serveur n'a pas démarré | `docker compose logs` pour voir l'erreur |
 | page inaccessible depuis une autre machine | pare-feu de l'hôte | ouvrir le port, ou passer par un reverse proxy |
@@ -314,21 +335,20 @@ docker compose exec osm-bdc sh      # ouvrir un terminal dans le conteneur
 | `permission denied ... docker.sock` | utilisateur sans accès au démon Docker | Docker Desktop : activer l'intégration WSL de la distribution. Docker dans WSL : `sudo usermod -aG docker $USER` puis rouvrir la session |
 | `EACCES` persistant malgré le `chown` | projet placé sous `/mnt/c/...` (Windows/WSL) | déplacer le projet dans le système de fichiers Linux, par exemple `~/osm/osm-bdc` |
 
-**Avant une mise en service réelle**, décommentez dans votre fichier compose (`docker-compose.standalone.yml` ou `docker-compose.yml`) :
-`SESSION_SECRET` (une longue chaîne aléatoire, sinon les sessions ne survivent pas à un
-redémarrage) et `TRUST_PROXY=1` si vous êtes derrière un reverse proxy HTTPS.
+**Avant une mise en service réelle** derrière un reverse proxy HTTPS, décommentez
+`TRUST_PROXY=1` dans votre fichier compose. `SESSION_SECRET` est facultatif : sans lui,
+un secret est généré au premier démarrage et conservé dans `/data/.session-secret`.
+Définissez-le seulement si plusieurs outils de la suite partagent leurs sessions.
 
 ### Liste de mise en service
 
 À dérouler dans l'ordre avant d'ouvrir l'outil à d'autres personnes.
 
-1. **Secret de session** : générez-le puis décommentez `SESSION_SECRET` dans votre fichier compose :
-   ```bash
-   openssl rand -hex 32
-   ```
-   Sans secret fixe, chaque redémarrage du conteneur déconnecte tout le monde.
+1. **Secret de session** : rien à faire, il est généré et conservé dans le dossier de
+   données. Pour l'imposer (sessions partagées entre outils de la suite), définissez
+   `SESSION_SECRET` avec la sortie de `openssl rand -hex 32`.
 2. **Comptes et mot de passe administrateur** :
-   - **En mode autonome** : connectez-vous avec `admin` / `ChangeMoi123!`, changez le mot de passe immédiatement via le bouton du bandeau rouge (ou *Mot de passe* dans l'en-tête), puis créez vos comptes nominatifs dans **Administration > Comptes utilisateurs**.
+   - **En mode autonome** : connectez-vous avec `admin` / `ChangeMoi123!` et suivez l'assistant de premier lancement (ou *Mot de passe* dans l'en-tête), puis créez vos comptes nominatifs dans **Administration > Comptes utilisateurs**.
    - **En mode suite (OSM-ANNUAIRE)** : créez les comptes nominatifs et changez le mot de passe administrateur dans **OSM-ANNUAIRE** (port 3007) ; OSM-BDC les lit en lecture seule.
 3. **Titre de l'instance** : Administration, section Réglages (ou variable
    `APP_TITLE` au premier démarrage).
@@ -382,6 +402,18 @@ docker compose down
 rm -rf data && tar xzf osm-bdc-2026-07-21.tar.gz
 sudo chown -R 1000:1000 data
 docker compose up -d
+```
+
+Avec le volume nommé `osm-bdc-data` (installation en une commande ou mode autonome) :
+
+```bash
+# Sauvegarde du volume dans le dossier courant
+docker run --rm -v osm-bdc-data:/data -v "$PWD":/sauv alpine tar czf /sauv/osm-bdc-$(date +%F).tar.gz -C /data .
+
+# Restauration (conteneur arrêté)
+docker stop osm-bdc
+docker run --rm -v osm-bdc-data:/data -v "$PWD":/sauv alpine sh -c "rm -rf /data/* /data/.session-secret && tar xzf /sauv/osm-bdc-2026-07-21.tar.gz -C /data && chown -R 1000:1000 /data"
+docker start osm-bdc
 ```
 
 Placez la commande de sauvegarde dans une crontab de l'hôte et copiez l'archive hors
@@ -443,7 +475,7 @@ en mode autonome, ou fourni par OSM-ANNUAIRE en mode suite — à changer imméd
 | `OSM_DATA_DIR` | `./data` (`/data` en Docker) | répertoire des données |
 | `OSM_STANDALONE` | auto | `1` pour forcer le mode autonome (sans OSM-ANNUAIRE, comptes dans `data/users.json`) |
 | `OSM_ANNUAIRE_FILE` | *(voir docker-compose.yml)* | chemin de l'annuaire partagé (`annuaire.json`) ; si absent et aucun annuaire voisin trouvé, bascule en mode autonome |
-| `SESSION_SECRET` | aléatoire | secret de session (à définir en production) |
+| `SESSION_SECRET` | généré et conservé dans `DATA/.session-secret` | secret de session ; à imposer seulement pour partager les sessions entre outils |
 | `BACKUP_KEEP` | 14 | nombre de sauvegardes automatiques conservées |
 | `TRASH_RETENTION_DAYS` | 30 | jours avant purge automatique de la corbeille (0 = jamais) |
 | `TRUST_PROXY` | désactivé | `1` derrière un reverse proxy (active aussi le cookie Secure) |

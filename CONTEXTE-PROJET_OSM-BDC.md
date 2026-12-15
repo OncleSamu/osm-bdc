@@ -292,6 +292,22 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   pas un contenu intégré) ; *wiki* (`article.proprietes` { nom: valeur }, 20 paires,
   clés réservées `__proto__`… refusées ; vue tableau, tri, filtre, export CSV protégé
   contre l'injection de formules ; `public/properties.js`). Vérifié en navigateur.
+- **1.5.0 (en cours, étape 3 « déploiement le plus simple possible »)** — *secret de
+  session* : sans `SESSION_SECRET`, généré une fois (48 octets) et conservé dans
+  `DATA_DIR/.session-secret` (droits 600), relu ensuite ; l'avertissement S14 reste
+  affiché au démarrage. Les sauvegardes `backup-*.json` ne le contiennent pas.
+  *Dossier de données* : test d'écriture au démarrage, message clair et arrêt (code 1)
+  au lieu d'une cascade d'EACCES. *Plus de chown* : `docker-compose.standalone.yml`
+  passe à un volume nommé `osm-bdc-data` (le `/data` de l'image appartient à `node`,
+  le volume en hérite) et à l'image `ghcr.io/onclesamu/osm-bdc:latest` (`build: .`
+  conservé) ; `docker-compose.yml` (suite, montage lié §9) inchangé. *Image prête à
+  l'emploi* : `.github/workflows/docker-publish.yml` (GHCR, amd64 et arm64, sur
+  `master`, étiquettes `v*` et lancement manuel ; tests unitaires et conventions avant
+  publication). *Assistant de premier lancement* (`public/setup.js`, client seul) :
+  admin autonome au mot de passe par défaut, nom de la base et nouveau mot de passe en
+  un écran, via `/api/me/password` et `/api/settings` ; « Plus tard » laisse le bandeau.
+  Vérifié avec Docker (volume nommé, secret conservé au redémarrage, dossier hôte non
+  inscriptible) et en navigateur.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre

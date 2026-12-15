@@ -1568,6 +1568,30 @@ function placerCurseurDebut(win, el) {
   for (const a of [srvA, srvB]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
   await win.eval('loadAll')();
 
+  // Assistant de premier lancement (setup.js) : la logique d'ouverture et de
+  // validation est testee ici ; l'enregistrement reel (mode autonome) l'est
+  // dans le navigateur et par tests/test-api.sh (POST /api/me/password).
+  check('premier lancement : ferme hors mode autonome', !win.eval('setupShouldOpen()') && !$('#modal-setup').classList.contains('open'));
+  win.eval("ME.authMode = 'standalone'; ME.defaultPassword = true;");
+  check('premier lancement : prevu pour l\'admin autonome au mot de passe par defaut', !!win.eval('setupShouldOpen()'));
+  win.eval('openSetupAssistant()');
+  check('premier lancement : la fenetre s\'ouvre', $('#modal-setup').classList.contains('open'));
+  $('#setup-pass').value = 'court'; $('#setup-confirm').value = 'court';
+  $('#btn-setup-save').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('premier lancement : mot de passe trop court refuse', /8 caract/.test(txt('#setup-error')), txt('#setup-error'));
+  $('#setup-pass').value = 'LongEtSur2026!'; $('#setup-confirm').value = 'Different2026!';
+  $('#btn-setup-save').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('premier lancement : confirmation differente refusee', /correspondent pas/.test(txt('#setup-error')), txt('#setup-error'));
+  $('#setup-pass').value = 'ChangeMoi123!'; $('#setup-confirm').value = 'ChangeMoi123!';
+  $('#btn-setup-save').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('premier lancement : mot de passe par defaut refuse', /différent/.test(txt('#setup-error')), txt('#setup-error'));
+  $('#btn-setup-later').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  check('premier lancement : Plus tard ferme la fenetre', !$('#modal-setup').classList.contains('open'));
+  win.eval("ME.authMode = 'annuaire'; ME.defaultPassword = false;");
+
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(500);

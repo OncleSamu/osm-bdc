@@ -1925,3 +1925,6 @@ body.focus-mode #edit-panel { max-width: 900px; margin: 0 auto; }
 .graph-node.highlighted rect { stroke: #facc15; stroke-width: 3; }
 
 
+
+/* Assistant de premier lancement */
+.setup-error { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: #fdecec; color: #9b1c1c; font-size: 13px; }

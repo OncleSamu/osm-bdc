@@ -1118,6 +1118,38 @@ check "mode autonome : suppression du compte redacteur -> 200" 200 \
 kill $SRV7 2>/dev/null
 rm -rf "$DATA7" "$J7"
 
+# --- Secret de session genere et conserve (deploiement simplifie, 1.5) --------
+# Sans SESSION_SECRET, le serveur cree DATA/.session-secret (droits 600) et le
+# relit au redemarrage : une session ouverte survit donc a un redemarrage.
+PORT8=3112; B8="http://127.0.0.1:$PORT8"; DATA8=$(mktemp -d); J8=$(mktemp)
+demarre8() {
+  env -u SESSION_SECRET OSM_DATA_DIR="$DATA8" OSM_STANDALONE=1 PORT=$PORT8 node server.js >> "$DATA8/log" 2>&1 &
+  SRV8=$!
+  for i in $(seq 1 20); do curl -s -o /dev/null "$B8/login.html" && break; sleep 0.3; done
+}
+demarre8
+check "secret auto : fichier .session-secret cree" "oui" "$([ -s "$DATA8/.session-secret" ] && echo oui || echo non)"
+check "secret auto : droits 600" "600" "$(stat -c %a "$DATA8/.session-secret" 2>/dev/null)"
+SECRET8=$(cat "$DATA8/.session-secret" 2>/dev/null)
+code -c $J8 -X POST $B8/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"ChangeMoi123!"}' > /dev/null
+check "secret auto : session ouverte -> 200" 200 "$(code -b $J8 $B8/api/me)"
+sleep 1.5   # ecriture debouncee du store de sessions (1 s)
+kill $SRV8 2>/dev/null; wait $SRV8 2>/dev/null
+demarre8
+check "secret auto : meme secret apres redemarrage" "$SECRET8" "$(cat "$DATA8/.session-secret" 2>/dev/null)"
+check "secret auto : session toujours valide apres redemarrage -> 200" 200 "$(code -b $J8 $B8/api/me)"
+kill $SRV8 2>/dev/null; wait $SRV8 2>/dev/null
+rm -rf "$DATA8" "$J8"
+
+# --- Dossier de donnees non inscriptible : arret avec un message clair --------
+DATA9=$(mktemp -d); chmod 555 "$DATA9"
+if [ "$(id -u)" != "0" ]; then
+  env -u SESSION_SECRET OSM_DATA_DIR="$DATA9/sous" OSM_STANDALONE=1 PORT=3113 timeout 5 node server.js > "$DATA9.log" 2>&1
+  check "dossier non inscriptible : arret code 1" 1 "$?"
+  check "dossier non inscriptible : message explicite" "oui" "$(grep -q 'accessible en' "$DATA9.log" && echo oui || echo non)"
+fi
+chmod 755 "$DATA9"; rm -rf "$DATA9" "$DATA9.log"
+
 rm -f "$JR" "$JT" "$JL"
 echo ""
 echo "Resultat : $PASS reussis, $FAIL echoues"
