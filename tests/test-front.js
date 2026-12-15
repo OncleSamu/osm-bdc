@@ -1400,6 +1400,38 @@ function placerCurseurDebut(win, el) {
   for (const a of [pol, cite, mentionne]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
   await win.eval('loadAll')();
 
+  // --- Deux pages cote a cote ---------------------------------------------------
+  const pA = await mk({ titre: 'Procédure A', contenu: 'Voir [[Procédure B]].' });
+  const pB = await mk({ titre: 'Procédure B', contenu: 'Puis [[Procédure C]].' });
+  const pC = await mk({ titre: 'Procédure C', contenu: 'Fin.' });
+  await win.eval('loadAll')();
+  win.openArticle(pA.id);
+  await wait(500);
+  const lienB = [...doc.querySelectorAll('#article-body a.internal-link')].find(a => /Procédure B/.test(a.textContent));
+  lienB.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+  await wait(300);
+  check('cote a cote : Maj+clic ouvre la page liee a cote, la page principale reste',
+    estVisible(win, $('#side-pane')) && /Procédure B/.test(txt('#side-pane .side-pane-title')) &&
+    /Procédure A/.test(txt('#article-view')) && $('#tab-contenu').classList.contains('has-side'));
+  const lienC = [...doc.querySelectorAll('#side-pane a.internal-link')].find(a => /Procédure C/.test(a.textContent));
+  lienC.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+  check('cote a cote : un lien du panneau navigue dans le panneau',
+    /Procédure C/.test(txt('#side-pane .side-pane-title')) && /Procédure A/.test(txt('#article-view')));
+  doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await wait(100);
+  check('cote a cote : Echap ferme le panneau', !estVisible(win, $('#side-pane')) && !$('#tab-contenu').classList.contains('has-side'));
+  ev(treeRow('art', 'Procédure B'), 'contextmenu', { clientX: 40, clientY: 40 });
+  ev([...doc.querySelectorAll('#tree-menu .tree-menu-item')].find(b => /Ouvrir à côté/.test(b.textContent)), 'click');
+  await wait(300);
+  check('cote a cote : « Ouvrir à côté » depuis l\'arborescence', /Procédure B/.test(txt('#side-pane .side-pane-title')));
+  $('#side-pane-promote').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('cote a cote : « Ouvrir ici » bascule la page dans la vue principale',
+    !estVisible(win, $('#side-pane')) && /Procédure B/.test(txt('#article-view')));
+  for (const a of [pA, pB, pC]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(500);

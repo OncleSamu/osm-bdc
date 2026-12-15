@@ -460,6 +460,7 @@ function treeMenuItems(type, id) {
   const item = isArt ? ARTICLES.find(a => a.id === id) : DOCUMENTS.find(d => d.id === id);
   if (!item) return items;
   items.push({ label: 'Ouvrir', run: () => treeOpenItem(type, id) });
+  items.push({ label: 'Ouvrir à côté', hint: 'Maj+clic', run: () => openSidePane(type, id) });
   items.push({ label: 'Ouvrir dans un nouvel onglet', run: () => window.open(location.pathname + '#' + item.ref, '_blank') });
   items.push({ label: 'Copier le lien interne [[' + item.ref + ']]',
     run: () => copyToClipboard('[[' + item.ref + ']]', 'Lien interne copié.') });
@@ -563,6 +564,7 @@ function treeOpenMenu(type, id, x, y) {
       selectCategory(String(ctx.id));
       return;
     }
+    if (e.shiftKey) { openSidePane(ctx.type, ctx.id); return; }
     treeOpenItem(ctx.type, ctx.id);
   });
 

@@ -272,6 +272,12 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   `expectedUpdatedAt` (verrouillage optimiste) ; zones exclues : liens, balises, code,
   liens Markdown, titres et lignes de tableau Markdown. Vérifié en navigateur : libellés
   latéraux du mini-graphe coupés dans une première version, ellipse resserrée.
+  **Deux pages côte à côte** (même étape, `public/sidepane.js`, client seul) : panneau
+  de lecture seule à droite (`#side-pane`, grille sur `#tab-contenu.has-side`), ouvert par
+  Maj+clic sur un lien interne ou une ligne de l'arborescence, ou par le menu de
+  l'arborescence. Interception des clics en phase de capture, avant les gestionnaires
+  posés par `decorateContent()`. Vérifié en navigateur, en lecture et en édition.
+  L'étape 1 du plan (mode wiki) est complète avec ce point.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre

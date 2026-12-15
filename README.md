@@ -109,6 +109,12 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   listent les pages qui écrivent le titre en toutes lettres sans faire de lien, avec
   l'extrait ; « Lier » transforme la première mention en `[[Titre]]` (hors code, liens,
   titres et tableaux Markdown), ou propose d'ouvrir la page si elle est écrite autrement.
+- **Deux pages côte à côte** : **Maj+clic** sur un lien interne (ou sur une page de
+  l'arborescence, ou « Ouvrir à côté » dans son menu) ouvre la page dans un panneau à
+  droite, sans quitter la page principale. Les liens du panneau naviguent dans le
+  panneau (Maj+clic : dans la vue principale), « Ouvrir ici » l'y bascule, Échap le
+  ferme. Le panneau reste affiché pendant l'édition, pour rédiger une procédure avec sa
+  référence sous les yeux. Sur un écran étroit, il passe sous la page.
 - **Une page par article et par document** : ouvrir un contenu affiche sa propre page
   (la liste s'efface, un bouton ramène à la liste), avec fil d'Ariane, sommaire des
   titres, métadonnées, pièces jointes et liens entrants. Chaque page a son adresse
