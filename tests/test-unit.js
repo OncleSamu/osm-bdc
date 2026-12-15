@@ -258,3 +258,107 @@ test('createLocalUsersStore crée admin par défaut, gère CRUD, mot de passe et
   }
 });
 
+
+// --- lib/zip.js (export / import complet) -------------------------------------
+
+const zip = require('../lib/zip');
+
+test('ZipWriter puis openZip : aller-retour des fichiers, noms UTF-8 compris', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'osm-zip-'));
+  try {
+    const src = path.join(dir, 'source.bin');
+    const binaire = Buffer.alloc(3 * 1024 * 1024 + 17);
+    for (let i = 0; i < binaire.length; i++) binaire[i] = (i * 31) & 0xFF;
+    fs.writeFileSync(src, binaire);
+    const cible = path.join(dir, 'a.zip');
+    const fd = fs.openSync(cible, 'w');
+    const w = new zip.ZipWriter(fd);
+    w.addBuffer('export.json', Buffer.from('{"ok":true}'));
+    w.addFile('documents/gros.bin', src);
+    w.addBuffer('Schéma réseau.txt', Buffer.from('é'));
+    w.addBuffer('vide.txt', Buffer.alloc(0));
+    assert.throws(() => w.addBuffer('export.json', Buffer.from('x')), /double/);
+    w.finish();
+    fs.closeSync(fd);
+    const z = zip.openZip(cible);
+    try {
+      assert.deepEqual([...z.entries.keys()], ['export.json', 'documents/gros.bin', 'Schéma réseau.txt', 'vide.txt']);
+      assert.equal(z.read('export.json').toString(), '{"ok":true}');
+      assert.ok(z.read('documents/gros.bin').equals(binaire));
+      assert.equal(z.read('Schéma réseau.txt').toString(), 'é');
+      assert.equal(z.read('vide.txt').length, 0);
+      assert.equal(z.read('absent'), null);
+    } finally { z.close(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('openZip lit une archive compressee (deflate) et refuse une entree endommagee', () => {
+  const zlib = require('node:zlib');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'osm-zip-'));
+  try {
+    // archive "deflate" construite a la main (comme celle d'un outil du systeme)
+    const nom = Buffer.from('dossier/note.txt');
+    const donnees = Buffer.from('bonjour '.repeat(200));
+    const comp = zlib.deflateRawSync(donnees);
+    const crc = zip.crc32Update(0, donnees);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(8, 8);
+    lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(donnees.length, 22);
+    lh.writeUInt16LE(nom.length, 26);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(8, 10);
+    cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(comp.length, 20); cd.writeUInt32LE(donnees.length, 24);
+    cd.writeUInt16LE(nom.length, 28); cd.writeUInt32LE(0, 42);
+    const debutCd = 30 + nom.length + comp.length;
+    const fin = Buffer.alloc(22);
+    fin.writeUInt32LE(0x06054b50, 0); fin.writeUInt16LE(1, 8); fin.writeUInt16LE(1, 10);
+    fin.writeUInt32LE(46 + nom.length, 12); fin.writeUInt32LE(debutCd, 16);
+    const archive = Buffer.concat([lh, nom, comp, cd, nom, fin]);
+    const f = path.join(dir, 'd.zip');
+    fs.writeFileSync(f, archive);
+    let z = zip.openZip(f);
+    assert.ok(z.read('dossier/note.txt').equals(donnees));
+    z.close();
+    // octet modifie dans les donnees compressees : erreur explicite, jamais de contenu faux
+    archive[30 + nom.length + 2] ^= 0xFF;
+    fs.writeFileSync(f, archive);
+    z = zip.openZip(f);
+    assert.throws(() => z.read('dossier/note.txt'));
+    z.close();
+    fs.writeFileSync(f, 'pas une archive');
+    assert.throws(() => zip.openZip(f), /pas une archive ZIP/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// --- Import Markdown avec ses fichiers ------------------------------------------
+
+test('rewriteLocalMarkdownRefs reecrit les fichiers locaux, jamais les URL ni le code', () => {
+  const fichiers = { 'schéma réseau.png': '/api/attachments/1-s.png', 'proc.pdf': '/api/attachments/1-p.pdf' };
+  const lookup = (nom) => fichiers[nom.toLowerCase()] || null;
+  const md = [
+    '![schéma](images/Sch%C3%A9ma%20r%C3%A9seau.png)',
+    '[La procédure](./proc.pdf "titre")',
+    '![x](<proc.pdf>)',
+    '![web](https://exemple.org/proc.pdf)',
+    '[ancre](#proc.pdf)',
+    '![absolu](/api/attachments/9-x.png)',
+    '![inconnu](autre.png)',
+    '```',
+    '![code](proc.pdf)',
+    '```'
+  ].join('\n');
+  assert.equal(text.rewriteLocalMarkdownRefs(md, lookup), [
+    '![schéma](/api/attachments/1-s.png)',
+    '[La procédure](/api/attachments/1-p.pdf "titre")',
+    '![x](/api/attachments/1-p.pdf)',
+    '![web](https://exemple.org/proc.pdf)',
+    '[ancre](#proc.pdf)',
+    '![absolu](/api/attachments/9-x.png)',
+    '![inconnu](autre.png)',
+    '```',
+    '![code](proc.pdf)',
+    '```'
+  ].join('\n'));
+  assert.equal(text.localRefName('dossier\\sous\\image.png'), 'image.png');
+  assert.equal(text.localRefName('mailto:a@b.c'), null);
+});

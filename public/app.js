@@ -1604,30 +1604,50 @@ function setupExportImport() {
   if (!isAdmin()) return;
   document.getElementById('btn-export').style.display = '';
   document.getElementById('btn-import').style.display = '';
-  document.getElementById('btn-export').addEventListener('click', () => { location.href = '/api/export'; });
+  document.getElementById('btn-export').addEventListener('click', () => { location.href = '/api/export-archive'; });
   document.getElementById('btn-import').addEventListener('click', () => {
     document.getElementById('import-file').click();
   });
-  document.getElementById('import-file').addEventListener('change', (e) => {
+  document.getElementById('import-file').addEventListener('change', async (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const data = JSON.parse(reader.result);
-        if (!confirm('Remplacer toute la base de connaissance par cet export ? Cet export ne contient que les ' +
-          'articles, documents (métadonnées), catégories, groupes et l’historique — pas les fichiers déjà ' +
-          'déposés sur cette instance (pièces jointes, documents). Ils ne seront ni supprimés ni modifiés. ' +
-          'Une sauvegarde de sécurité complète (fichiers compris) sera créée avant le remplacement.')) return;
-        const out = await api('/api/import', { method: 'POST', body: JSON.stringify(data) });
-        alert('Import effectué. Sauvegarde de sécurité : ' + out.safety);
-        closeView();
-        await loadAll();
-      } catch (err) { alert('Import impossible : ' + err.message); }
-      e.target.value = '';
-    };
-    reader.readAsText(file);
+    try { await importFile(file); } catch (err) { alert('Import impossible : ' + err.message); }
   });
+}
+
+// Import d'une archive ZIP complete (fichiers compris) ou d'un ancien export
+// JSON (metadonnees seules : les fichiers absents sont signales a la fin).
+async function importFile(file) {
+  const estZip = /\.zip$/i.test(file.name) || file.type === 'application/zip';
+  let out;
+  if (estZip) {
+    if (!confirm('Remplacer toute la base de connaissance par le contenu de « ' + file.name + ' » ?\n\n' +
+      'Articles, catégories, documents, images et PDF seront restaurés depuis l\u2019archive. ' +
+      'Une sauvegarde de sécurité complète de l\u2019état actuel est créée avant le remplacement.')) return;
+    out = await api('/api/import-archive', {
+      method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' }
+    });
+  } else {
+    const data = JSON.parse(await file.text());
+    if (!confirm('Remplacer toute la base de connaissance par cet export JSON ?\n\n' +
+      'Attention : un export JSON ne contient pas les fichiers (images, PDF, pièces jointes). ' +
+      'Préférez une archive ZIP produite par « Exporter tout (ZIP) ». ' +
+      'Une sauvegarde de sécurité complète sera créée avant le remplacement.')) return;
+    out = await api('/api/import', { method: 'POST', body: JSON.stringify(data) });
+  }
+  let msg = 'Import effectué : ' + out.articles + ' article(s), ' + out.documents + ' document(s)';
+  if (estZip) msg += ', ' + out.fichiers + ' fichier(s) restauré(s)';
+  msg += '.';
+  if (out.manquants) {
+    msg += '\n\n' + out.manquants + ' fichier(s) (images, PDF, pièces jointes) sont référencés mais absents ' +
+      'de ce serveur : ils s\u2019afficheront comme introuvables.' +
+      (estZip ? '' : ' Importez plutôt une archive ZIP complète.');
+  }
+  msg += '\n\nSauvegarde de sécurité : ' + out.safety;
+  alert(msg);
+  closeView();
+  await loadAll();
 }
 
 
@@ -2176,7 +2196,70 @@ async function toggleTaskInArticle(articleId, taskIndex, checked) {
   }
 }
 
+// Apercu integre des PDF dans un article. Deux ecritures, sans rien changer au
+// contenu enregistre ni au filtre HTML du serveur :
+// - Markdown ![nom](fichier.pdf) : une "image" qui pointe vers un PDF ;
+// - un lien seul sur sa ligne vers un PDF de l'outil (insertion par l'editeur
+//   riche, ou [nom](fichier.pdf) en Markdown).
+// Seuls les fichiers servis par l'outil lui-meme sont integres (meme regle que
+// les images). Un lien au milieu d'une phrase reste un simple lien.
+function internalPdfInfo(href) {
+  const url = String(href || '');
+  let m = /^\/api\/attachments\/([^?#]+)$/.exec(url);
+  if (m) {
+    let nom = m[1];
+    try { nom = decodeURIComponent(nom); } catch (e) { /* tel quel */ }
+    return isPdfName(nom) ? { url, nom: nom.replace(/^\d+-\d+-(?:[a-z0-9]{4}-)?/, '') } : null;
+  }
+  m = /^\/api\/documents\/(\d+)\/file$/.exec(url);
+  if (m) {
+    const doc = (typeof DOCUMENTS !== 'undefined' ? DOCUMENTS : []).find(d => String(d.id) === m[1]);
+    return doc && isPdfName(doc.name) ? { url, nom: doc.name } : null;
+  }
+  return null;
+}
+
+function pdfEmbedEl(info, libelle) {
+  const fig = document.createElement('figure');
+  fig.className = 'pdf-embed';
+  const barre = document.createElement('figcaption');
+  barre.className = 'pdf-embed-bar';
+  const titre = document.createElement('span');
+  titre.className = 'pdf-embed-title';
+  titre.textContent = libelle || info.nom;
+  const ouvrir = document.createElement('a');
+  ouvrir.href = info.url; ouvrir.target = '_blank'; ouvrir.rel = 'noopener';
+  ouvrir.className = 'btn secondary small'; ouvrir.textContent = 'Ouvrir';
+  const dl = document.createElement('a');
+  dl.href = info.url + '?download=1'; dl.className = 'btn secondary small'; dl.textContent = 'Télécharger';
+  barre.append(titre, ouvrir, dl);
+  const cadre = document.createElement('iframe');
+  cadre.className = 'pdf-embed-frame';
+  cadre.src = info.url + '#view=FitH';
+  cadre.title = libelle || info.nom;
+  cadre.setAttribute('loading', 'lazy');
+  fig.append(barre, cadre);
+  return fig;
+}
+
+function decoratePdfEmbeds(root) {
+  if (!root || root.closest && root.closest('.block-editor')) return;
+  root.querySelectorAll('img[src^="/api/"]').forEach(img => {
+    const info = internalPdfInfo(img.getAttribute('src'));
+    if (!info) return;
+    img.replaceWith(pdfEmbedEl(info, img.getAttribute('alt')));
+  });
+  root.querySelectorAll('a[href^="/api/"]').forEach(a => {
+    const info = internalPdfInfo(a.getAttribute('href'));
+    if (!info || a.closest('.pdf-embed')) return;
+    const p = a.parentElement;
+    if (!p || p.tagName !== 'P' || p.textContent.trim() !== a.textContent.trim()) return;
+    p.replaceWith(pdfEmbedEl(info, a.textContent.trim()));
+  });
+}
+
 function decorateContent(root, articleCtx) {
+  decoratePdfEmbeds(root);
   // les images s'ouvrent en taille reelle dans un onglet
   root.querySelectorAll('img[src^="/api/"]').forEach(img => {
     img.classList.add('content-image');
@@ -2483,66 +2566,128 @@ async function ensureArticleSaved() {
   return saved ? saved.id : null;
 }
 
-async function uploadImage(file) {
+// Fichiers dans les articles (images, PDF, tout autre fichier) : un seul geste
+// pour tous - bouton « Image ou fichier », glisser-deposer ou coller. Une image
+// devient un bloc image ; un PDF devient un lien qui s'affiche avec son apercu
+// integre a la lecture (voir decorateContent) ; tout autre fichier devient un
+// lien de telechargement. Meme syntaxe en Markdown : ![nom](fichier) pour une
+// image ou un PDF, [nom](fichier) pour un lien simple.
+const MAX_ATTACH_MO = 5;
+const MAX_DOC_MO = 20;
+
+function isPdfName(name) { return /\.pdf$/i.test(String(name || '')); }
+function isImageFile(file) {
+  return (file.type || '').startsWith('image/') || /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(file.name || '');
+}
+
+// Televerse un fichier pour l'article en cours d'edition. Jusqu'a 5 Mo : piece
+// jointe de l'article. Au-dela (PDF volumineux, typiquement un scan), et jusqu'a
+// 20 Mo : depose dans la bibliotheque documentaire, dans la categorie de
+// l'article (meme controle d'acces), puis lie depuis l'article.
+async function uploadFile(file) {
   if (!file) return null;
-  if (!file.type.startsWith('image/')) { alert('Ce fichier n\u2019est pas une image.'); return null; }
-  if (file.size > 5 * 1024 * 1024) { alert('Image trop volumineuse (5 Mo maximum).'); return null; }
+  const image = isImageFile(file);
+  if (image && file.size > MAX_ATTACH_MO * 1024 * 1024) {
+    alert('Image trop volumineuse (' + MAX_ATTACH_MO + ' Mo maximum) : « ' + file.name + ' ».');
+    return null;
+  }
+  if (file.size > MAX_DOC_MO * 1024 * 1024) {
+    alert('Fichier trop volumineux (' + MAX_DOC_MO + ' Mo maximum) : « ' + file.name + ' ».');
+    return null;
+  }
   const id = await ensureArticleSaved();
   if (!id) return null;
   const data = await readFileAsDataURL(file);
+  if (file.size > MAX_ATTACH_MO * 1024 * 1024) {
+    const cat = document.getElementById('f-categorie');
+    const doc = await api('/api/documents', {
+      method: 'POST', body: JSON.stringify({
+        name: file.name, dataBase64: data, categoryId: cat && cat.value ? cat.value : null,
+        description: 'Déposé depuis l’article « ' + document.getElementById('f-titre').value.trim() + ' »'
+      })
+    });
+    DOCUMENTS.push(doc);
+    return { url: '/api/documents/' + doc.id + '/file', name: doc.name, image: false, pdf: isPdfName(doc.name), ref: doc.ref };
+  }
   const att = await api('/api/articles/' + id + '/attachments', {
     method: 'POST', body: JSON.stringify({ name: file.name, dataBase64: data })
   });
-  return { url: '/api/attachments/' + encodeURIComponent(att.file), name: att.name };
+  return { url: '/api/attachments/' + encodeURIComponent(att.file), name: att.name, image, pdf: isPdfName(att.name) };
 }
 
-function insertImageInEditor(image) {
-  if (!image) return;
+// Compatibilite : ancien point d'entree reserve aux images.
+async function uploadImage(file) {
+  if (!file) return null;
+  if (!isImageFile(file)) { alert('Ce fichier n’est pas une image.'); return null; }
+  return uploadFile(file);
+}
+
+function insertMarkdownAtCursor(texte) {
+  const zone = document.getElementById('f-contenu-md');
+  const pos = zone.selectionStart || zone.value.length;
+  const avant = zone.value.slice(0, pos);
+  // un fichier se place sur sa propre ligne : c'est ce qui permet l'apercu integre
+  const prefixe = avant && !avant.endsWith('\n') ? '\n\n' : (avant.endsWith('\n\n') || !avant ? '' : '\n');
+  const bloc = prefixe + texte + '\n';
+  zone.value = avant + bloc + zone.value.slice(pos);
+  zone.selectionStart = zone.selectionEnd = pos + bloc.length;
+  zone.focus();
+  schedulePreview();
+}
+
+function insertFileInEditor(f) {
+  if (!f) return;
   const format = document.getElementById('f-format').value;
+  const image = f.image !== false && !f.pdf && (f.image || /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(f.name || ''));
   if (format === 'markdown') {
-    const zone = document.getElementById('f-contenu-md');
-    const pos = zone.selectionStart || zone.value.length;
-    const balise = '![' + image.name + '](' + image.url + ')';
-    zone.value = zone.value.slice(0, pos) + balise + zone.value.slice(pos);
-    zone.selectionStart = zone.selectionEnd = pos + balise.length;
-    zone.focus();
-    schedulePreview();
+    const nom = String(f.name || 'fichier').replace(/[\[\]]/g, '');
+    insertMarkdownAtCursor((image || f.pdf ? '!' : '') + '[' + nom + '](' + f.url + ')');
+  } else if (image) {
+    BlockEditor.insertImageBlock(f.url, f.name);
   } else {
-    BlockEditor.insertImageBlock(image.url, image.name);
+    BlockEditor.insertFileBlock(f.url, f.name);
+  }
+}
+// Ancien nom, conserve (appele par les tests et d'anciens gestionnaires).
+function insertImageInEditor(image) { insertFileInEditor(image); }
+
+async function insertFiles(files) {
+  for (const file of files) {
+    try { insertFileInEditor(await uploadFile(file)); }
+    catch (e) { alert('« ' + file.name + ' » : ' + e.message); }
   }
 }
 
 async function pickAndInsertImage() {
   const input = document.getElementById('image-file');
   input.value = '';
-  input.onchange = async () => {
-    try { insertImageInEditor(await uploadImage(input.files[0])); }
-    catch (e) { alert(e.message); }
-  };
+  input.onchange = () => insertFiles([...(input.files || [])]);
   input.click();
 }
 
 // Reutiliser une image deja jointe a l'article
 async function pickExistingImage() {
-  if (!editingArticleId) { alert('Enregistrez l\u2019article avant de réutiliser une image jointe.'); return; }
+  if (!editingArticleId) { alert('Enregistrez l’article avant de réutiliser une image jointe.'); return; }
   try {
     const images = await api('/api/articles/' + editingArticleId + '/images');
-    if (!images.length) { alert('Aucune image n\u2019est encore jointe à cet article.'); return; }
+    if (!images.length) { alert('Aucune image n’est encore jointe à cet article.'); return; }
     const liste = images.map((im, i) => (i + 1) + '. ' + im.name).join('\n');
-    const choix = prompt('Numéro de l\u2019image à insérer :\n\n' + liste, '1');
+    const choix = prompt('Numéro de l’image à insérer :\n\n' + liste, '1');
     const idx = parseInt(choix, 10) - 1;
     if (images[idx]) insertImageInEditor(images[idx]);
   } catch (e) { alert(e.message); }
 }
 
-// Coller ou glisser-deposer une image directement dans l'editeur
-async function handleImageDrop(e) {
+// Coller ou glisser-deposer des fichiers directement dans l'editeur. Sans ce
+// gestionnaire, deposer un PDF faisait ouvrir le fichier par le navigateur a la
+// place de la page, et le texte en cours de saisie etait perdu.
+async function handleFileDrop(e) {
   const fichiers = [...((e.dataTransfer || e.clipboardData || {}).files || [])];
-  const image = fichiers.find(f => f.type.startsWith('image/'));
-  if (!image) return;
+  if (!fichiers.length) return;
   e.preventDefault();
-  try { insertImageInEditor(await uploadImage(image)); } catch (err) { alert(err.message); }
+  await insertFiles(fichiers);
 }
+const handleImageDrop = handleFileDrop;
 
 // --- Page d'un document (visionneuse) ------------------------------------------------
 async function openDocument(id) {
@@ -2682,6 +2827,54 @@ function setView(vue) {
 }
 
 function showPage() { setView('page'); }
+
+// Glisser-deposer des fichiers sur la liste : le moyen le plus simple
+// d'importer. Des fichiers .md deviennent des articles (avec les images et PDF
+// deposes en meme temps) ; tout autre fichier (PDF, image, bureautique...)
+// devient un document de la bibliotheque, dans la categorie affichee.
+async function quickAddDocuments(files) {
+  const cid = typeof currentFilter.catId === 'number' ? currentFilter.catId : null;
+  const ok = []; const erreurs = [];
+  for (const file of files) {
+    if (file.size > MAX_DOC_MO * 1024 * 1024) { erreurs.push(file.name + ' (plus de ' + MAX_DOC_MO + ' Mo)'); continue; }
+    try {
+      const doc = await api('/api/documents', {
+        method: 'POST',
+        body: JSON.stringify({ name: file.name, dataBase64: await readFileAsDataURL(file), categoryId: cid })
+      });
+      ok.push(doc);
+    } catch (e) { erreurs.push(file.name + ' (' + e.message + ')'); }
+  }
+  await loadAll();
+  if (ok.length === 1 && !erreurs.length) { openDocument(ok[0].id); return; }
+  let msg = ok.length + ' document(s) ajouté(s)' + (cid ? ' dans « ' + catPath(cid) + ' »' : '') + '.';
+  if (erreurs.length) msg += '\nNon importés : ' + erreurs.join(', ') + '.';
+  alert(msg);
+}
+
+function setupListDrop() {
+  const zone = document.getElementById('list-panel');
+  if (!zone) return;
+  const avecFichiers = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  zone.addEventListener('dragover', (e) => {
+    if (!avecFichiers(e) || !canWrite()) return;
+    e.preventDefault();
+    zone.classList.add('drop-files');
+  });
+  zone.addEventListener('dragleave', (e) => {
+    if (!zone.contains(e.relatedTarget)) zone.classList.remove('drop-files');
+  });
+  zone.addEventListener('drop', (e) => {
+    zone.classList.remove('drop-files');
+    if (!avecFichiers(e) || !canWrite()) return;
+    e.preventDefault();
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
+    if (files.some(f => /\.(md|markdown)$/i.test(f.name))) importMarkdownFiles(files);
+    else quickAddDocuments(files);
+  });
+}
+setupListDrop();
 
 function showList() {
   setView('liste');
@@ -2839,8 +3032,8 @@ document.getElementById('btn-md-image').addEventListener('click', pickAndInsertI
 // coller ou glisser-deposer une image dans l'un ou l'autre editeur
 ['f-contenu', 'f-contenu-md'].forEach(id => {
   const zone = document.getElementById(id);
-  zone.addEventListener('paste', handleImageDrop);
-  zone.addEventListener('drop', handleImageDrop);
+  zone.addEventListener('paste', handleFileDrop);
+  zone.addEventListener('drop', handleFileDrop);
   zone.addEventListener('dragover', (e) => e.preventDefault());
 });
 document.getElementById('btn-toggle-preview').addEventListener('click', () => {

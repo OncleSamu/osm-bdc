@@ -36,10 +36,20 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   PDF ».
 - **Import Markdown** : sélectionnez un ou plusieurs fichiers `.md`, chacun devient un
   article en brouillon (titre repris du premier `# titre` du fichier, sinon du nom du
-  fichier), rangé dans la catégorie sélectionnée.
-- **Images dans les articles** : téléversez une image (bouton, glisser-déposer ou
-  simple collage dans l'éditeur), elle est rattachée à l'article comme pièce jointe et
-  insérée dans le texte. Indispensable pour rédiger de vraies procédures illustrées.
+  fichier), rangé dans la catégorie sélectionnée. Sélectionnez **en même temps** leurs
+  images et PDF : ils sont rattachés aux articles qui les citent et les liens relatifs
+  (`![schéma](images/schema.png)`) sont corrigés — un dossier exporté d'Obsidian, de
+  Joplin ou de GitHub arrive complet.
+- **Glisser-déposer des fichiers sur la liste** : les PDF, images et autres fichiers
+  deviennent des documents de la bibliothèque, dans la catégorie affichée ; les `.md`
+  deviennent des articles (avec les images déposées en même temps).
+- **Images, PDF et fichiers dans les articles** : un seul bouton « Image / PDF », ou un
+  simple glisser-déposer ou collage dans l'éditeur (riche ou Markdown), pour une image,
+  un PDF ou tout autre fichier. Le fichier est rattaché à l'article et inséré dans le
+  texte : une image s'affiche, un **PDF s'affiche avec son aperçu intégré** (boutons
+  Ouvrir et Télécharger), tout autre fichier devient un lien. En Markdown, même syntaxe
+  pour une image et un PDF : `![nom](fichier)`. Un PDF de plus de 5 Mo (scan) est
+  déposé automatiquement dans la bibliothèque (20 Mo) et lié depuis l'article. Indispensable pour rédiger de vraies procédures illustrées.
   Un clic sur une image de l'article l'ouvre en taille réelle. Seules les images
   **hébergées par l'outil** sont acceptées : aucune image externe n'est chargée.
 - **Bibliothèque documentaire** : dépôt de documents (20 Mo maximum) avec référence
@@ -112,11 +122,15 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   les métadonnées. Sauvegarde manuelle et restauration en un clic depuis l'onglet
   Administration ; toute restauration crée d'abord une sauvegarde de sécurité complète
   de l'état courant et ne supprime jamais un fichier déjà présent sur le disque.
-- **Export / import JSON** (admin) : métadonnées seules (articles, documents,
-  catégories, groupes, historique), jamais les fichiers déposés — signalé dans
-  l'interface. Utile pour migrer le contenu vers une autre instance ; pour une copie
-  complète fichiers compris, utilisez les sauvegardes ci-dessus ou une copie du
-  répertoire de données. Sauvegarde de sécurité complète créée avant tout import.
+- **Export / import complet en ZIP** (admin) : le bouton « Exporter tout (ZIP) »
+  télécharge une archive avec **tout** le contenu — articles, catégories, groupes,
+  historique, versions, images, pièces jointes et documents (PDF…). Le bouton
+  « Importer » la restaure telle quelle, ici ou sur une autre instance. L'archive est
+  vérifiée entièrement avant tout changement (une archive endommagée est refusée sans
+  rien modifier), et une sauvegarde de sécurité complète est créée avant l'import.
+  L'archive s'ouvre aussi avec l'outil de compression du système pour récupérer ses
+  fichiers à la main. Un ancien export JSON (métadonnées seules, `/api/export`) reste
+  importable ; les fichiers qui manquent alors sont signalés à la fin de l'import.
 - **Commentaires** (activables dans Administration, désactivés par défaut) : fil de
   discussion simple sous chaque article, ouvert à tout compte authentifié y compris
   en lecture seule, hérite du contrôle d'accès de l'article.
@@ -327,9 +341,8 @@ docker compose up -d
 
 Placez la commande de sauvegarde dans une crontab de l'hôte et copiez l'archive hors
 de la machine. Testez une restauration au moins une fois : une sauvegarde jamais
-restaurée n'est pas une sauvegarde. L'export/import JSON (Administration), à ne pas
-confondre avec les sauvegardes ci-dessus, reste volontairement limité aux métadonnées
-— voir plus haut.
+restaurée n'est pas une sauvegarde. L'export complet en ZIP (bouton « Exporter tout
+(ZIP) ») est un complément pratique pour copier le contenu vers une autre instance.
 
 ### Mise à jour
 
@@ -429,9 +442,8 @@ OSM-ANNUAIRE)*, `attachments/` (pièces jointes), `documents/` (bibliothèque), 
 d'une version antérieure est migrée automatiquement au démarrage.
 
 **Important** : les sauvegardes automatiques couvrent tout ce qui précède, fichiers
-déposés et versions d'articles (`revisions/`) compris. Seul l'export/import JSON
-(Administration) reste volontairement limité aux métadonnées — voir « Sauvegarde et
-restauration » plus haut.
+déposés et versions d'articles (`revisions/`) compris, tout comme l'export complet en
+ZIP. Seul l'ancien export JSON (`/api/export`) reste limité aux métadonnées.
 
 ## Tests
 
