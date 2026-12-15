@@ -39,92 +39,88 @@
 </div>
 
 <main>
-
-  <!-- Onglet Sommaire : page d'accueil, point de depart plutot que liste a plat -->
-  <section id="tab-sommaire">
-    <div class="home-hero">
-      <div>
-        <h2 id="home-title">Base de connaissance</h2>
-        <div class="muted" id="summary-totals"></div>
-      </div>
-      <div class="home-hero-actions">
-        <button class="btn primary small" id="home-new-article" style="display:none">Nouvel article</button>
-        <button class="btn secondary small" data-hero-goto="contenu">Parcourir tout le contenu</button>
-        <button class="btn secondary small" id="home-search-focus">Rechercher</button>
-      </div>
-    </div>
-
-    <div class="home-starters">
-      <div class="panel home-starter">
-        <h2>Épinglés</h2>
-        <div class="muted home-starter-sub">Vos articles de référence, à retrouver en un clic.</div>
-        <div id="summary-pinned"></div>
-      </div>
-      <div class="panel home-starter">
-        <h2>Mes favoris</h2>
-        <div class="muted home-starter-sub">Personnel : vos pages marquées, sans effet pour les autres.</div>
-        <div id="summary-favoris"></div>
-      </div>
-      <div class="panel home-starter">
-        <h2>Mes articles</h2>
-        <div class="muted home-starter-sub">Ce que vous avez rédigé.</div>
-        <div id="summary-mine"></div>
-      </div>
-      <div class="panel home-starter">
-        <h2>Récemment consultés</h2>
-        <div class="muted home-starter-sub">Personnel : les pages que vous avez ouvertes.</div>
-        <div id="summary-perso-recent"></div>
-      </div>
-      <div class="panel home-starter">
-        <h2>Modifiés récemment</h2>
-        <div class="muted home-starter-sub">D'après le journal d'activité.</div>
-        <div id="summary-recent"></div>
-      </div>
-    </div>
-
-    <details class="panel home-browse">
-      <summary><h2>Parcourir par catégorie</h2></summary>
-      <div class="muted" style="margin:6px 0 10px 0">
-        Cliquez sur un titre pour l'ouvrir, sur une catégorie pour la filtrer dans
-        l'onglet Articles et documents.
-      </div>
-      <div id="summary-tree"></div>
-    </details>
-  </section>
-
-  <!-- Onglet Articles et documents -->
-  <section id="tab-contenu" style="display:none">
-    <div class="bdc-layout" id="bdc-layout">
-      <div class="bdc-sidebar" id="bdc-sidebar">
-        <div class="panel">
-          <h2>Catégories</h2>
-          <div id="cat-list"></div>
-          <div style="margin-top:10px" id="cat-actions"></div>
+  <!-- Arborescence permanente (Sommaire et Articles et documents) -->
+  <div class="bdc-layout" id="bdc-layout">
+    <aside class="bdc-sidebar" id="bdc-sidebar">
+        <div class="panel tree-panel">
+          <div class="tree-head">
+            <h2>Arborescence</h2>
+            <span class="tree-head-actions" id="tree-head-actions"></span>
+          </div>
+          <input type="search" id="tree-filter" class="tree-filter" placeholder="Filtrer l'arborescence…" autocomplete="off">
+          <div id="cat-list" class="tree" role="tree" aria-label="Arborescence des catégories, articles et documents"></div>
+          <div id="cat-actions"></div>
         </div>
-        <details class="panel sidebar-tags" id="sidebar-tags-panel" open>
-          <summary><h2>Tags</h2></summary>
-          <div id="sidebar-tags" class="sidebar-tags-list"></div>
-        </details>
-        <div class="panel">
-          <h2>Filtres</h2>
-          <label class="field">Statut des articles
-            <select id="filter-status">
-              <option value="">Tous</option>
-              <option value="publie">Publié</option>
-              <option value="brouillon">Brouillon</option>
-              <option value="archive">Archivé</option>
-            </select>
-          </label>
-          <label class="field">Type de contenu
-            <select id="filter-type">
-              <option value="">Articles et documents</option>
-              <option value="articles">Articles seulement</option>
-              <option value="documents">Documents seulement</option>
-            </select>
-          </label>
-        </div>
+      <details class="panel sidebar-tags" id="sidebar-tags-panel" open>
+        <summary><h2>Tags</h2></summary>
+        <div id="sidebar-tags" class="sidebar-tags-list"></div>
+      </details>
+      <div class="panel" id="sidebar-filters">
+        <h2>Filtres de la liste</h2>
+        <label class="field">Statut des articles
+          <select id="filter-status">
+            <option value="">Tous</option>
+            <option value="publie">Publié</option>
+            <option value="brouillon">Brouillon</option>
+            <option value="archive">Archivé</option>
+          </select>
+        </label>
+        <label class="field">Type de contenu
+          <select id="filter-type">
+            <option value="">Articles et documents</option>
+            <option value="articles">Articles seulement</option>
+            <option value="documents">Documents seulement</option>
+          </select>
+        </label>
       </div>
-      <div>
+    </aside>
+    <div class="bdc-main" id="bdc-main">
+      <!-- Onglet Sommaire : page d'accueil, point de depart plutot que liste a plat -->
+      <section id="tab-sommaire">
+        <div class="home-hero">
+          <div>
+            <h2 id="home-title">Base de connaissance</h2>
+            <div class="muted" id="summary-totals"></div>
+          </div>
+          <div class="home-hero-actions">
+            <button class="btn primary small" id="home-new-article" style="display:none">Nouvel article</button>
+            <button class="btn secondary small" data-hero-goto="contenu">Parcourir tout le contenu</button>
+            <button class="btn secondary small" id="home-search-focus">Rechercher</button>
+          </div>
+        </div>
+
+        <div class="home-starters">
+          <div class="panel home-starter">
+            <h2>Épinglés</h2>
+            <div class="muted home-starter-sub">Vos articles de référence, à retrouver en un clic.</div>
+            <div id="summary-pinned"></div>
+          </div>
+          <div class="panel home-starter">
+            <h2>Mes favoris</h2>
+            <div class="muted home-starter-sub">Personnel : vos pages marquées, sans effet pour les autres.</div>
+            <div id="summary-favoris"></div>
+          </div>
+          <div class="panel home-starter">
+            <h2>Mes articles</h2>
+            <div class="muted home-starter-sub">Ce que vous avez rédigé.</div>
+            <div id="summary-mine"></div>
+          </div>
+          <div class="panel home-starter">
+            <h2>Récemment consultés</h2>
+            <div class="muted home-starter-sub">Personnel : les pages que vous avez ouvertes.</div>
+            <div id="summary-perso-recent"></div>
+          </div>
+          <div class="panel home-starter">
+            <h2>Modifiés récemment</h2>
+            <div class="muted home-starter-sub">D'après le journal d'activité.</div>
+            <div id="summary-recent"></div>
+          </div>
+        </div>
+
+      </section>
+
+      <!-- Onglet Articles et documents -->
+      <section id="tab-contenu" style="display:none">
         <div class="panel" id="list-panel">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <div class="crumbs" style="flex:1;min-width:180px" id="list-crumbs"></div>
@@ -478,9 +474,9 @@ systemctl restart nginx
       <button class="btn primary" id="btn-save-doc">Enregistrer</button>
         </div>
         </div>
-      </div>
+      </section>
     </div>
-  </section>
+  </div>
 
   <!-- Onglet Graphe : circulation par les liens internes entre articles et documents -->
   <section id="tab-graphe" style="display:none">
@@ -617,33 +613,44 @@ systemctl restart nginx
 
 </main>
 
-<!-- Modale de gestion des categories -->
+<!-- Modale des proprietes d'une categorie (nom, parent, acces par groupes).
+     Creer, renommer, deplacer et supprimer se font directement dans l'arborescence. -->
 <div class="modal" id="modal-cats">
-  <div class="modal-box" style="max-width:640px">
-    <h2>Gérer les catégories</h2>
-    <div id="cats-tree" style="margin-bottom:16px"></div>
-    <div class="panel" style="margin-bottom:0">
-      <h2 id="cat-form-title">Nouvelle catégorie</h2>
-      <label class="field">Nom
-        <input type="text" id="c-name" maxlength="100">
-      </label>
-      <label class="field">Catégorie parente
-        <select id="c-parent"></select>
-      </label>
-      <div id="c-groups-block" style="display:none">
-        <label class="field">Accès restreint aux groupes (aucun coché = visible par tous)</label>
-        <div id="c-groups"></div>
-      </div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
-        <button class="btn secondary small" id="btn-cat-reset">Nouvelle</button>
-        <button class="btn primary small" id="btn-cat-save">Enregistrer</button>
-      </div>
+  <div class="modal-box" style="max-width:520px">
+    <h2 id="cat-form-title">Propriétés de la catégorie</h2>
+    <label class="field">Nom
+      <input type="text" id="c-name" maxlength="100">
+    </label>
+    <label class="field">Catégorie parente
+      <select id="c-parent"></select>
+    </label>
+    <div id="c-groups-block" style="display:none">
+      <label class="field">Accès restreint aux groupes (aucun coché = visible par tous)</label>
+      <div id="c-groups"></div>
     </div>
-    <div style="display:flex;justify-content:flex-end;margin-top:16px">
-      <button class="btn secondary" id="btn-close-cats">Fermer</button>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+      <button class="btn secondary" id="btn-close-cats">Annuler</button>
+      <button class="btn primary" id="btn-cat-save">Enregistrer</button>
     </div>
   </div>
 </div>
+
+<!-- Modale "Deplacer vers..." de l'arborescence -->
+<div class="modal" id="modal-tree-move">
+  <div class="modal-box" style="max-width:480px">
+    <h2 id="tree-move-title">Déplacer</h2>
+    <label class="field">Destination
+      <select id="tree-move-target"></select>
+    </label>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+      <button class="btn secondary" id="btn-tree-move-cancel">Annuler</button>
+      <button class="btn primary" id="btn-tree-move-ok">Déplacer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Menu contextuel de l'arborescence (clic droit ou bouton "Plus d'actions") -->
+<div class="tree-menu" id="tree-menu" role="menu" style="display:none"></div>
 
 <input type="file" id="image-file" accept="image/*" style="display:none">
 
@@ -750,6 +757,7 @@ systemctl restart nginx
 <script src="/osm-core.js"></script>
 <script src="/graph.js"></script>
 <script src="/editor.js"></script>
+<script src="/tree.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -295,87 +295,8 @@ function renderSidebarTags() {
   });
 }
 
-async function quickAddSubCategory(parentId) {
-  const parent = catById(parentId);
-  const nom = prompt('Nom de la sous-catégorie sous « ' + (parent ? parent.name : '') + ' » :');
-  if (!nom || !nom.trim()) return;
-  try {
-    await api('/api/categories', { method: 'POST', body: JSON.stringify({ name: nom.trim(), parentId }) });
-    collapsed.delete(parentId);
-    await loadAll();
-    notify('Sous-catégorie « ' + nom.trim() + ' » créée.');
-  } catch (e) { alert(e.message); }
-}
-
-function renderSidebar() {
-  const noneCount = ARTICLES.filter(a => !a.categoryId).length + DOCUMENTS.filter(d => !d.categoryId).length;
-  const pinnedCount = ARTICLES.filter(a => a.epingle).length;
-  let html = '';
-  html += catItem('__all__', false, 'Tout le contenu', ARTICLES.length + DOCUMENTS.length, 0, false, null, false);
-  html += catItem('__all__', true, 'Articles épinglés', pinnedCount, 0, false, null, false);
-  flatTree().forEach(({ cat, depth }) => {
-    if (isHidden(cat)) return;
-    const enfants = childrenOf(cat.id).length > 0;
-    html += catItem(String(cat.id), false, cat.name, countFor(cat.id), depth, cat.restricted, cat.id, enfants);
-  });
-  if (noneCount) html += catItem('__none__', false, 'Sans catégorie', noneCount, 0, false, null, false);
-  document.getElementById('cat-list').innerHTML = html;
-  document.querySelectorAll('.branch-toggle').forEach(b => {
-    b.addEventListener('click', (e) => { e.stopPropagation(); toggleBranch(parseInt(b.dataset.branch, 10)); });
-  });
-  document.querySelectorAll('[data-cat-new-art]').forEach(b => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!leaveEditIfNeeded()) return;
-      startArticleEdit(null, { categoryId: parseInt(b.dataset.catNewArt, 10) });
-    });
-  });
-  document.querySelectorAll('[data-cat-new-sub]').forEach(b => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      quickAddSubCategory(parseInt(b.dataset.catNewSub, 10));
-    });
-  });
-  document.querySelectorAll('.cat-item').forEach(el => {
-    el.addEventListener('click', () => selectCategory(el.dataset.cat, el.dataset.pinned === '1'));
-    // Cible du glisser-depose d'un article (voir moveArticleToCategory) : toute
-    // categorie reelle, "Sans categorie" comprise ("__all__" et "Articles epingles"
-    // ne sont pas des categories, exclues).
-    if (el.dataset.cat === '__all__' || el.dataset.pinned === '1') return;
-    el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('drag-over'); });
-    el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
-    el.addEventListener('drop', (e) => {
-      e.preventDefault();
-      el.classList.remove('drag-over');
-      if (dragArticleId == null) return;
-      const key = el.dataset.cat;
-      moveArticleToCategory(dragArticleId, key === '__none__' ? null : parseInt(key, 10));
-    });
-  });
-  document.getElementById('cat-actions').innerHTML = canWrite()
-    ? '<button class="btn secondary small" id="btn-edit-cats">Gérer les catégories</button>' : '';
-  const btn = document.getElementById('btn-edit-cats');
-  if (btn) btn.addEventListener('click', openCatsModal);
-  renderSidebarTags();
-}
-
-// Branches repliables : on memorise les categories fermees
-const collapsed = new Set();
-
-function toggleBranch(id) {
-  if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id);
-  renderSidebar();
-}
-
-function isHidden(cat) {
-  let c = catById(cat.parentId);
-  let garde = 0;
-  while (c && garde++ < 50) {
-    if (collapsed.has(c.id)) return true;
-    c = catById(c.parentId);
-  }
-  return false;
-}
+// L'arborescence de la barre laterale (renderSidebar et tout ce qui la
+// concerne) vit dans public/tree.js.
 
 // Selection d'une categorie (ou d'un des deux filtres speciaux __all__/__none__,
 // ou des articles epingles) : point d'entree commun a la barre laterale, au fil
@@ -383,43 +304,12 @@ function isHidden(cat) {
 // toujours le meme etat plutot que de risquer de diverger.
 function selectCategory(key, pinned) {
   if (!leaveEditIfNeeded()) return;
+  goToTab('contenu');
   closeView();
   currentFilter.catId = key === '__all__' ? undefined : (key === '__none__' ? null : parseInt(key, 10));
   currentFilter.pinned = !!pinned;
   renderSidebar();
   renderList();
-}
-
-// Chevron de depliage (dessine, pas un caractere +/- : conventions §2.1, tolere
-// car SVG inline au tracé currentColor). Pointe a droite replie, tourne de 90°
-// deplie - meme logique visuelle que l'arborescence de dossiers de Notion/Obsidian.
-function chevronSvg() {
-  return '<svg class="tree-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">' +
-    '<path d="M3 2l4 3-4 3" fill="none" stroke="currentColor" stroke-width="1.6" ' +
-    'stroke-linecap="round" stroke-linejoin="round"/></svg>';
-}
-
-function catItem(key, pinned, label, count, depth, restricted, catId, hasChildren) {
-  const active = (pinned === currentFilter.pinned) && (
-    (key === '__all__' && currentFilter.catId === undefined) ||
-    (key === '__none__' && currentFilter.catId === null) ||
-    (String(currentFilter.catId) === key));
-  const open = catId && !collapsed.has(catId);
-  const chevron = hasChildren
-    ? '<button class="branch-toggle' + (open ? ' is-open' : '') + '" data-branch="' + catId +
-      '" title="' + (open ? 'Replier' : 'Déplier') + '">' + chevronSvg() + '</button>'
-    : (catId ? '<span class="branch-spacer"></span>' : '');
-  const quick = (catId && canWrite())
-    ? '<span class="cat-quick-actions">' +
-        '<button type="button" class="cat-quick-btn" data-cat-new-art="' + catId + '" title="Nouvel article dans cette catégorie">+Art</button>' +
-        '<button type="button" class="cat-quick-btn" data-cat-new-sub="' + catId + '" title="Nouvelle sous-catégorie">+Cat</button>' +
-      '</span>'
-    : '';
-  return '<div class="cat-item' + (active ? ' active' : '') + '" data-cat="' + key +
-    '" data-pinned="' + (pinned ? '1' : '') + '" style="padding-left:' + (8 + depth * 18) + 'px">' +
-    chevron + '<span class="cat-label">' + esc(label) +
-    (restricted ? ' <span class="lock-mark" title="Accès restreint">[R]</span>' : '') +
-    '</span>' + quick + '<span class="count">' + count + '</span></div>';
 }
 
 // --- Fil d'Ariane et vignettes de sous-categories (zone de contenu) ----------
@@ -650,6 +540,7 @@ async function openArticle(id) {
   currentDocId = null;
   showPage();
   renderView(local);
+  treeReveal('art', id);
   if (location.hash.toUpperCase() !== '#' + local.ref) history.replaceState(null, '', '#' + local.ref);
   // la fiche complete apporte les liens entrants
   try {
@@ -664,6 +555,7 @@ function closeView() {
   formInitial = null;
   if (/^#(ART|DOC)-/i.test(location.hash)) history.replaceState(null, '', location.pathname);
   showList();
+  renderSidebar();
   if (currentFilter.search && currentFilter.search.trim().length >= 2) {
     document.getElementById('search-results').style.display = '';
     document.getElementById('content-list').style.display = 'none';
@@ -1340,39 +1232,24 @@ async function deleteDoc(id) {
   } catch (e) { alert(e.message); }
 }
 
-// --- Gestion des categories -----------------------------------------------------
-async function openCatsModal() {
+// --- Proprietes d'une categorie ------------------------------------------------
+// Creer, renommer, deplacer et supprimer se font dans l'arborescence (tree.js).
+// Cette fenetre ne sert plus qu'aux reglages qui ne tiennent pas sur une ligne :
+// nom, categorie parente et, pour un administrateur, acces par groupes.
+async function openCatProps(id) {
   if (isAdmin()) { try { GROUPS = await api('/api/groups'); } catch (e) { GROUPS = []; } }
-  editingCatId = null;
-  renderCatsModal();
-  document.getElementById('modal-cats').classList.add('open');
-}
-
-function renderCatsModal() {
-  document.getElementById('cats-tree').innerHTML = flatTree().map(({ cat, depth }) =>
-    '<div class="cat-line" style="padding-left:' + (depth * 16) + 'px">' +
-      '<span style="flex:1">' + esc(cat.name) +
-      (cat.restricted ? ' <span class="lock-mark">[R]</span>' : '') + '</span>' +
-      '<button class="btn secondary small" data-cat-edit="' + cat.id + '">Modifier</button>' +
-      (isAdmin() ? ' <button class="btn danger small" data-cat-del="' + cat.id + '">Supprimer</button>' : '') +
-    '</div>'
-  ).join('') || '<div class="muted">Aucune catégorie.</div>';
-  document.querySelectorAll('[data-cat-edit]').forEach(btn => {
-    btn.addEventListener('click', () => startCatEdit(parseInt(btn.dataset.catEdit, 10)));
-  });
-  document.querySelectorAll('[data-cat-del]').forEach(btn => {
-    btn.addEventListener('click', () => deleteCat(parseInt(btn.dataset.catDel, 10)));
-  });
+  editingCatId = id;
   fillCatForm();
+  document.getElementById('modal-cats').classList.add('open');
+  document.getElementById('c-name').focus();
 }
 
 function fillCatForm() {
   const cat = editingCatId ? catById(editingCatId) : null;
-  document.getElementById('cat-form-title').textContent = cat ? 'Modifier « ' + cat.name + ' »' : 'Nouvelle catégorie';
+  document.getElementById('cat-form-title').textContent = cat ? 'Propriétés de « ' + cat.name + ' »' : 'Nouvelle catégorie';
   document.getElementById('c-name').value = cat ? cat.name : '';
   document.getElementById('c-parent').innerHTML = '<option value="">(Racine)</option>' +
-    categorySelectOptions(cat ? cat.parentId : (typeof currentFilter.catId === 'number' ? currentFilter.catId : null),
-      false, cat ? cat.id : null);
+    categorySelectOptions(cat ? cat.parentId : null, false, cat ? cat.id : null);
   const block = document.getElementById('c-groups-block');
   if (isAdmin()) {
     block.style.display = '';
@@ -1380,13 +1257,11 @@ function fillCatForm() {
       '<label style="display:block;margin-bottom:4px;color:var(--text-color)">' +
       '<input type="checkbox" value="' + g.id + '"' +
       (cat && (cat.groupIds || []).includes(g.id) ? ' checked' : '') + '> ' + esc(g.name) + '</label>'
-    ).join('') : '<div class="muted">Aucun groupe défini (onglet Utilisateurs et groupes).</div>';
+    ).join('') : '<div class="muted">Aucun groupe défini (onglet Administration).</div>';
   } else {
     block.style.display = 'none';
   }
 }
-
-function startCatEdit(id) { editingCatId = id; fillCatForm(); }
 
 async function saveCat() {
   const payload = {
@@ -1403,25 +1278,26 @@ async function saveCat() {
     } else {
       await api('/api/categories', { method: 'POST', body: JSON.stringify(payload) });
     }
-    CATEGORIES = await api('/api/categories');
     editingCatId = null;
-    renderCatsModal();
-    renderSidebar();
-    renderList();
+    document.getElementById('modal-cats').classList.remove('open');
+    await loadAll();
+    notify('Catégorie enregistrée.');
   } catch (e) { alert(e.message); }
 }
 
 async function deleteCat(id) {
   const cat = catById(id);
-  if (!cat || !confirm('Supprimer la catégorie « ' + cat.name + ' » ? (possible uniquement si elle est vide)')) return;
+  if (!cat) return;
+  if (childrenOf(id).length || countFor(id) > 0) {
+    alert('La catégorie « ' + cat.name + ' » n\u2019est pas vide : déplacez d\u2019abord son contenu et ses sous-catégories.');
+    return;
+  }
+  if (!confirm('Supprimer la catégorie « ' + cat.name + ' » ?')) return;
   try {
     await api('/api/categories/' + id, { method: 'DELETE' });
-    CATEGORIES = await api('/api/categories');
     if (currentFilter.catId === id) currentFilter.catId = undefined;
-    editingCatId = null;
-    renderCatsModal();
-    renderSidebar();
-    renderList();
+    await loadAll();
+    notify('Catégorie « ' + cat.name + ' » supprimée.');
   } catch (e) { alert(e.message); }
 }
 
@@ -2379,31 +2255,8 @@ async function loadSummary() {
         '</div>').join('')
     : '<div class="muted">Vous n’avez pas encore rédigé d’article.</div>';
 
-  // arborescence complete avec le contenu de chaque categorie
-  const render = (parentId, depth) => {
-    return CATEGORIES.filter(c => (c.parentId || null) === (parentId || null))
-      .sort((a, b) => a.name.localeCompare(b.name, 'fr'))
-      .map(c => {
-        const arts = data.articles.filter(a => a.categoryId === c.id);
-        const docs = data.documents.filter(d => d.categoryId === c.id);
-        const sous = render(c.id, depth + 1);
-        return '<div class="sum-cat" style="margin-left:' + (depth * 18) + 'px">' +
-          '<div class="sum-cat-head"><a href="#" data-scat="' + c.id + '">' + esc(c.name) + '</a>' +
-          (c.restricted ? ' <span class="lock-mark">[R]</span>' : '') +
-          '<span class="muted"> - ' + arts.length + ' article(s), ' + docs.length + ' document(s)</span></div>' +
-          arts.map(a => '<div class="sum-item"><a href="#" data-sart="' + a.id + '">' + esc(a.titre) + '</a>' +
-            '<span class="badge ' + esc(a.statut) + '">' + esc(STATUS_LABELS[a.statut] || a.statut) + '</span>' +
-            (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') + '</div>').join('') +
-          docs.map(d => '<div class="sum-item"><a href="#" data-sdoc="' + d.id + '">' +
-            esc(d.name) + '</a> <span class="muted">(' + fmtSize(d.size) + ')</span></div>').join('') +
-          '</div>' + sous;
-      }).join('');
-  };
-  const sansCat = data.articles.filter(a => !a.categoryId);
-  document.getElementById('summary-tree').innerHTML = render(null, 0) +
-    (sansCat.length ? '<div class="sum-cat"><div class="sum-cat-head">Sans catégorie</div>' +
-      sansCat.map(a => '<div class="sum-item"><a href="#" data-sart="' + a.id + '">' +
-        esc(a.titre) + '</a></div>').join('') + '</div>' : '');
+  // L'arborescence complete est desormais la barre laterale, visible aussi
+  // depuis le Sommaire (tree.js) : plus de second arbre ici.
 
   const recents = [...data.articles].sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)).slice(0, 8);
   document.getElementById('summary-recent').innerHTML = recents.length
@@ -2551,6 +2404,7 @@ async function openDocument(id) {
     currentArticleId = null;
     currentDocId = id;
     showPage();
+    treeReveal('doc', id);
     if (location.hash.toUpperCase() !== '#' + doc.ref) history.replaceState(null, '', '#' + doc.ref);
     renderDocumentPage(doc);
   } catch (e) { alert(e.message); }
@@ -2800,6 +2654,12 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     ['sommaire', 'contenu', 'graphe', 'historique', 'entretien', 'corbeille', 'utilisateurs'].forEach(t => {
       document.getElementById('tab-' + t).style.display = t === btn.dataset.tab ? '' : 'none';
     });
+    // L'arborescence accompagne le Sommaire et les pages ; les autres onglets
+    // (graphe, historique, administration...) gardent toute la largeur.
+    const avecArbre = btn.dataset.tab === 'sommaire' || btn.dataset.tab === 'contenu';
+    document.getElementById('bdc-layout').style.display = avecArbre ? '' : 'none';
+    document.getElementById('sidebar-filters').style.display = btn.dataset.tab === 'contenu' ? '' : 'none';
+    renderSidebar();
     if (btn.dataset.tab === 'sommaire') loadSummary().catch(e => alert(e.message));
     if (btn.dataset.tab === 'graphe') renderGraph();
     if (btn.dataset.tab === 'historique') loadHistory().catch(e => alert(e.message));
@@ -3171,7 +3031,6 @@ document.getElementById('btn-cancel-doc').addEventListener('click', () => {
   if (editingDocId) openDocument(editingDocId); else showList();
 });
 document.getElementById('btn-cat-save').addEventListener('click', saveCat);
-document.getElementById('btn-cat-reset').addEventListener('click', () => { editingCatId = null; fillCatForm(); });
 document.getElementById('btn-close-cats').addEventListener('click', () => {
   document.getElementById('modal-cats').classList.remove('open');
 });

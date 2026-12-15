@@ -238,6 +238,20 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   adaptative (bouton *Mot de passe*, gestion des comptes dans Administration et bandeau
   d'alerte adapté) ; ajout de `docker-compose.standalone.yml` et refonte de la section
   déploiement du `README.md`.
+- **1.5.0 (en cours, étape 1 « mode wiki »)** — **arborescence unique** (`public/tree.js`,
+  client seul, aucune route ni donnée modifiée) : la barre latérale montre catégories,
+  articles et documents, et accompagne le Sommaire comme les pages (elle est masquée
+  sur les autres onglets). Elle remplace la liste de catégories seule et le second
+  arbre du Sommaire (« Parcourir par catégorie », retiré), deux vues différentes de la
+  même chose jugées peu claires par le propriétaire. Décision du propriétaire : on
+  **garde les catégories** (pas de sous-pages façon Notion), mais tout se gère dans
+  l'arbre — création et renommage en ligne, menu contextuel, glisser-déposer des
+  catégories elles-mêmes (le serveur refusait déjà les cycles). La fenêtre « Gérer les
+  catégories » devient « Propriétés de la catégorie » (nom, parent, accès par groupes),
+  ouverte depuis le menu. Vérifié en navigateur (Playwright) : un vrai bogue trouvé et
+  corrigé, la zone « racine » apparaissait en tête de l'arbre au début d'un glisser et
+  décalait toutes les lignes sous le pointeur, d'où un dépôt dans la mauvaise catégorie ;
+  elle est désormais en fin d'arbre. 22 cas ajoutés à `tests/test-front.js`.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre

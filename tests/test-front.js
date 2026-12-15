@@ -62,9 +62,16 @@ function estVisible(win, el) {
 function goTo(win, doc, titre) {
   const btn = doc.querySelector('.tab-btn[data-tab="sommaire"]');
   btn.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  // l'article peut etre dans une branche repliee : on passe par le filtre de
+  // l'arborescence, qui deplie tout ce qui correspond, puis on le vide.
   return new Promise(r => setTimeout(() => {
-    const lien = [...doc.querySelectorAll('#summary-tree [data-sart]')].find(a => a.textContent.includes(titre));
+    const filtre = doc.getElementById('tree-filter');
+    filtre.value = titre;
+    filtre.dispatchEvent(new win.Event('input', { bubbles: true }));
+    const lien = [...doc.querySelectorAll('#cat-list [data-tree-art]')].find(a => a.textContent.includes(titre));
     lien.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+    filtre.value = '';
+    filtre.dispatchEvent(new win.Event('input', { bubbles: true }));
     r();
   }, 400));
 }
@@ -223,20 +230,20 @@ function placerCurseurDebut(win, el) {
   // --- onglet Sommaire -------------------------------------------------------
   check('sommaire : totaux affiches',
     /4 article\(s\), 2 document\(s\)/.test(txt('#summary-totals')), txt('#summary-totals'));
-  check('sommaire : arborescence rendue',
-    /Sécurité/.test(txt('#summary-tree')) && /PSSI/.test(txt('#summary-tree')));
+  check('sommaire : arborescence laterale visible depuis le sommaire',
+    estVisible(win, $('#cat-list')) && /Sécurité/.test(txt('#cat-list')) && /PSSI/.test(txt('#cat-list')));
   check('sommaire : article epingle mis en avant', /Guide de sauvegarde/.test(txt('#summary-pinned')));
   check('sommaire : mes articles (auteur courant)',
     /Article cible/.test(txt('#summary-mine')) && /Guide de sauvegarde/.test(txt('#summary-mine')));
   check('sommaire : modifies recemment', doc.querySelectorAll('#summary-recent .sum-item').length === 4);
 
   // --- navigation vers un article via le sommaire ---------------------------
-  const lien = [...doc.querySelectorAll('#summary-tree [data-sart]')]
+  const lien = [...doc.querySelectorAll('#cat-list [data-tree-art]')]
     .find(a => a.textContent.includes('Guide de sauvegarde'));
   lien.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(600);
 
-  check('clic depuis le sommaire : onglet Articles actif',
+  check('clic dans l\'arborescence : onglet Articles actif',
     $('.tab-btn[data-tab="contenu"]').classList.contains('active'));
   check('fiche article affichee', /Guide de sauvegarde/.test(txt('#article-view')));
   check('fil d\'Ariane cliquable', doc.querySelectorAll('#article-view .breadcrumb a[data-bcat]').length === 2);
@@ -1205,6 +1212,128 @@ function placerCurseurDebut(win, el) {
   const dOpt = win.diffLines('A\nB\nC\nD', 'A\nB2\nC\nD');
   check('diffLines : prefixe/suffixe communs et ligne modifiee exacts',
     dOpt.map(x => x.t + x.l).join('|') === '=A|-B|+B2|=C|=D', dOpt.map(x => x.t + x.l).join('|'));
+
+  // --- Arborescence unique (tree.js) ------------------------------------------
+  // Un seul arbre, categories + articles + documents, gere sur place.
+  const ev = (el, type, init) => el.dispatchEvent(new win.MouseEvent(type, Object.assign({ bubbles: true, cancelable: true }, init || {})));
+  const treeRow = (type, label) => [...doc.querySelectorAll('#cat-list .tree-row[data-tree-type="' + type + '"]')]
+    .find(r => r.querySelector('.cat-label') && r.querySelector('.cat-label').textContent === label);
+  doc.querySelector('.tab-btn[data-tab="sommaire"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+  win.localStorage.removeItem('osm-bdc.tree.open');
+  $('#tree-collapse-all').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('arbre : tout replier masque les pages', !doc.querySelector('#cat-list .tree-leaf[data-tree-art]'));
+  ev(treeRow('cat', 'Sécurité').querySelector('.branch-toggle'), 'click');
+  await wait(50);
+  check('arbre : deplier une categorie montre ses pages et sous-categories',
+    !!treeRow('art', 'Article cible') && !!treeRow('cat', 'PSSI'));
+  check('arbre : le chevron seul ne change pas d\'onglet',
+    $('.tab-btn[data-tab="sommaire"]').classList.contains('active'));
+  check('arbre : sous-categorie et pages indentees sous leur parent',
+    parseInt(treeRow('art', 'Article cible').style.paddingLeft, 10) > parseInt(treeRow('cat', 'Sécurité').style.paddingLeft, 10));
+
+  // filtre sans accents
+  $('#tree-filter').value = 'securite';
+  $('#tree-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+  check('arbre : filtre sans accents garde la branche et son contenu',
+    !!treeRow('cat', 'Sécurité') && !!treeRow('art', 'Article cible'));
+  $('#tree-filter').value = 'zzzz-introuvable';
+  $('#tree-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+  check('arbre : filtre sans resultat le dit', /Rien ne correspond/.test(txt('#cat-list')));
+  $('#tree-filter').value = '';
+  $('#tree-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+
+  // ouvrir une page depuis l'arbre : surlignee, branche depliee
+  $('#tree-collapse-all').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  const cibleArt = win.eval('ARTICLES').find(a => a.titre === 'Article cible');
+  win.location.hash = '#' + cibleArt.ref;
+  await wait(500);
+  const actif = doc.querySelector('#cat-list .tree-leaf.active');
+  check('arbre : page ouverte surlignee et sa branche depliee',
+    !!actif && /Article cible/.test(actif.textContent), actif ? actif.textContent : 'aucune');
+
+  // menu contextuel (clic droit)
+  ev(treeRow('cat', 'Sécurité'), 'contextmenu', { clientX: 40, clientY: 40 });
+  await wait(30);
+  const menuTxt = txt('#tree-menu');
+  check('arbre : clic droit ouvre le menu de categorie',
+    $('#tree-menu').style.display === 'block' && /Nouvel article ici/.test(menuTxt) &&
+    /Nouvelle sous-catégorie/.test(menuTxt) && /Renommer/.test(menuTxt) && /Propriétés et accès/.test(menuTxt));
+  check('arbre : suppression grisee pour une categorie non vide',
+    [...doc.querySelectorAll('#tree-menu .tree-menu-item')].find(b => /Supprimer/.test(b.textContent)).disabled === true);
+  doc.body.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  check('arbre : un clic ailleurs ferme le menu', $('#tree-menu').style.display === 'none');
+
+  // creer une sous-categorie en ligne depuis le menu
+  ev(treeRow('cat', 'Sécurité'), 'contextmenu', { clientX: 40, clientY: 40 });
+  ev([...doc.querySelectorAll('#tree-menu .tree-menu-item')].find(b => /Nouvelle sous-catégorie/.test(b.textContent)), 'click');
+  await wait(30);
+  const creation = $('#cat-list .tree-create-input');
+  check('arbre : saisie en ligne d\'une nouvelle sous-categorie', !!creation);
+  creation.value = 'Procédures réseau';
+  creation.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait(500);
+  const nouvelle = win.eval('CATEGORIES').find(c => c.name === 'Procédures réseau');
+  check('arbre : sous-categorie creee au bon endroit',
+    !!nouvelle && nouvelle.parentId === win.eval('CATEGORIES').find(c => c.name === 'Sécurité').id);
+
+  // renommer en ligne (F2)
+  const ligneNouvelle = treeRow('cat', 'Procédures réseau');
+  ligneNouvelle.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+  await wait(30);
+  const renom = $('#cat-list .tree-rename-input');
+  check('arbre : F2 passe la ligne en renommage', !!renom && renom.value === 'Procédures réseau');
+  renom.value = 'Réseau';
+  renom.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait(500);
+  check('arbre : categorie renommee', win.eval('CATEGORIES').some(c => c.name === 'Réseau') && !!treeRow('cat', 'Réseau'));
+
+  // Echap annule un renommage
+  treeRow('art', 'Article cible').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+  await wait(30);
+  $('#cat-list .tree-rename-input').value = 'Ne doit pas rester';
+  $('#cat-list .tree-rename-input').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await wait(300);
+  check('arbre : Echap annule le renommage', win.eval('ARTICLES').some(a => a.titre === 'Article cible'));
+
+  // glisser-deposer : une page vers une autre categorie, puis une categorie vers la racine
+  const dnd = (src, dst) => {
+    const mk = (t) => { const e = new win.Event(t, { bubbles: true, cancelable: true }); return e; };
+    src.dispatchEvent(mk('dragstart'));
+    dst.dispatchEvent(mk('dragover'));
+    dst.dispatchEvent(mk('drop'));
+  };
+  dnd(treeRow('art', 'Article cible'), treeRow('cat', 'Réseau'));
+  await wait(500);
+  const reseauId = win.eval('CATEGORIES').find(c => c.name === 'Réseau').id;
+  check('arbre : glisser une page dans une categorie la deplace',
+    win.eval('ARTICLES').find(a => a.titre === 'Article cible').categoryId === reseauId);
+  const secuId = win.eval('CATEGORIES').find(c => c.name === 'Sécurité').id;
+  dnd(treeRow('cat', 'Sécurité'), treeRow('cat', 'Réseau'));
+  await wait(400);
+  check('arbre : une categorie ne peut pas aller dans sa propre sous-categorie',
+    (win.eval('CATEGORIES').find(c => c.id === secuId).parentId || null) === null);
+  dnd(treeRow('cat', 'Réseau'), $('#cat-list [data-tree-root]'));
+  await wait(500);
+  check('arbre : glisser une categorie sur la zone racine la remonte',
+    (win.eval('CATEGORIES').find(c => c.id === reseauId).parentId || null) === null);
+  // remise en place pour la suite
+  await win.treeMove('art', win.eval('ARTICLES').find(a => a.titre === 'Article cible').id, secuId);
+  await win.deleteCat(reseauId);
+  await wait(300);
+  check('arbre : categorie vide supprimee depuis l\'arbre', !win.eval('CATEGORIES').some(c => c.id === reseauId));
+
+  // l'arbre n'accompagne que le Sommaire et les pages
+  doc.querySelector('.tab-btn[data-tab="graphe"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  check('arbre : masque sur l\'onglet Graphe (pleine largeur)', !estVisible(win, $('#bdc-sidebar')));
+  doc.querySelector('.tab-btn[data-tab="contenu"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  check('arbre : visible sur Articles et documents, avec les filtres de liste',
+    estVisible(win, $('#bdc-sidebar')) && estVisible(win, $('#sidebar-filters')));
+  check('arbre : plus de fenetre "Gerer les categories" ni de second arbre au sommaire',
+    !$('#btn-edit-cats') && !$('#summary-tree') && !$('#cats-tree'));
 
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));

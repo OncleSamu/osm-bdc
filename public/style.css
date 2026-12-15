@@ -45,39 +45,172 @@ main { padding: 20px; }
 
 .bdc-layout {
   display: grid;
-  grid-template-columns: 250px 1fr;
+  grid-template-columns: 280px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
-@media (max-width: 900px) { .bdc-layout { grid-template-columns: 1fr; } }
+.bdc-main { min-width: 0; }
+/* La barre laterale reste a l'ecran pendant la lecture d'une longue page ;
+   l'arbre defile seul s'il depasse la hauteur de la fenetre. */
+.bdc-sidebar {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 900px) {
+  .bdc-layout { grid-template-columns: 1fr; }
+  .bdc-sidebar { position: static; max-height: none; }
+  .tree { max-height: 45vh; overflow-y: auto; }
+}
 
-.cat-item {
+/* --- Arborescence (tree.js) : categories, articles et documents ------------- */
+.tree-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.tree-head h2 { flex: 1; margin: 0; }
+.tree-head-actions { display: inline-flex; gap: 2px; }
+.tree-filter {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg-color);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-color);
+  padding: 6px 10px;
+  font-size: 0.85rem;
+  margin-bottom: 8px;
+}
+.tree { font-size: 0.9rem; }
+.tree-shortcuts {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+}
+.tree-row, .cat-item {
   display: flex;
   align-items: center;
-  padding: 7px 10px;
+  gap: 4px;
+  min-height: 28px;
+  padding: 2px 6px;
   border-radius: 6px;
   cursor: pointer;
   color: var(--text-muted);
   transition: background 0.12s ease, color 0.12s ease;
+  user-select: none;
 }
-.cat-item:hover { background: rgba(59, 130, 246, 0.12); color: var(--text-color); }
-.cat-item.active { background: var(--primary-color); color: #fff; }
-.cat-item.drag-over { outline: 2px dashed var(--primary-color); outline-offset: -2px; }
-.cat-item .cat-label {
+.tree-row:hover { background: rgba(59, 130, 246, 0.12); color: var(--text-color); }
+.tree-row:focus { outline: none; }
+.tree-row:focus-visible { box-shadow: inset 0 0 0 2px var(--primary-color); }
+.tree-cat { color: var(--text-color); font-weight: 500; }
+.tree-row.active { background: var(--primary-color); color: #fff; }
+.tree-row.drag-over { outline: 2px dashed var(--primary-color); outline-offset: -2px; background: rgba(59, 130, 246, 0.15); }
+.tree-row .cat-label {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cat-item .count {
+.tree-leaf.is-draft .cat-label { font-style: italic; }
+.tree-leaf.is-archived { opacity: 0.55; }
+.tree-icon { flex: none; opacity: 0.85; }
+.tree-icon-folder { color: var(--primary-color); }
+.tree-icon-doc { color: var(--orange); }
+.tree-row.active .tree-icon { color: #fff; }
+.tree-pin { display: inline-flex; flex: none; opacity: 0.7; }
+.tree-pin .tree-icon { width: 12px; height: 12px; }
+.tree-row .count {
   background: var(--bg-color);
   border-radius: 10px;
-  padding: 1px 8px;
-  font-size: 0.75rem;
+  padding: 1px 7px;
+  font-size: 0.72rem;
+  font-weight: 400;
   flex: none;
-  margin-left: 6px;
 }
-.cat-item.active .count { background: rgba(255, 255, 255, 0.25); color: #fff; }
+.tree-row.active .count { background: rgba(255, 255, 255, 0.25); color: #fff; }
+
+/* Actions au survol : "+" (nouvel article) et "..." (menu). Toujours visibles
+   au clavier (focus) et sur ecran tactile, ou le survol n'existe pas. */
+.tree-actions { display: none; gap: 1px; flex: none; }
+.tree-row:hover .tree-actions, .tree-row:focus-within .tree-actions { display: inline-flex; }
+@media (hover: none) { .tree-actions { display: inline-flex; } }
+.tree-act {
+  border: none;
+  background: transparent;
+  color: inherit;
+  border-radius: 4px;
+  width: 22px; height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.tree-act:hover { background: rgba(148, 163, 184, 0.25); color: var(--text-color); }
+.tree-row.active .tree-act { color: #fff; }
+.tree-row.active .tree-act:hover { background: rgba(255, 255, 255, 0.22); }
+
+.tree-rename-input, .tree-create-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-color);
+  border: 1px solid var(--primary-color);
+  border-radius: 4px;
+  color: var(--text-color);
+  padding: 3px 6px;
+  font: inherit;
+}
+.tree-create { cursor: default; }
+.tree-empty { padding: 8px 6px; font-size: 0.85rem; }
+
+/* Zone "racine" : n'apparait que pendant le glisser-deposer d'une categorie */
+.tree-root-drop {
+  display: none;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  padding: 6px;
+  margin: 2px 0 4px;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+.tree.is-dragging-cat .tree-root-drop { display: block; }
+.tree-root-drop.drag-over { border-color: var(--primary-color); color: var(--text-color); background: rgba(59, 130, 246, 0.12); }
+
+/* Menu contextuel */
+.tree-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 220px;
+  max-width: 320px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  padding: 4px;
+}
+.tree-menu-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  padding: 7px 10px;
+  color: var(--text-color);
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+.tree-menu-item span:first-child { flex: 1; }
+.tree-menu-item:hover, .tree-menu-item:focus { background: rgba(59, 130, 246, 0.15); outline: none; }
+.tree-menu-item.danger { color: var(--red); }
+.tree-menu-item[disabled] { opacity: 0.45; cursor: not-allowed; }
+.tree-menu-hint { color: var(--text-muted); font-size: 0.75rem; }
+.tree-menu-sep { height: 1px; background: var(--border); margin: 4px 2px; }
 
 /* Chevron de depliage (Notion/Obsidian) : bouton rond au survol, triangle SVG
    qui tourne de 90° a l'ouverture plutot que de basculer entre "+" et "-". */
@@ -91,13 +224,12 @@ main { padding: 20px; }
   align-items: center;
   justify-content: center;
   padding: 0;
-  margin-right: 2px;
   cursor: pointer;
   flex: none;
 }
 .branch-toggle:hover { background: rgba(148, 163, 184, 0.2); color: var(--text-color); }
-.cat-item.active .branch-toggle { color: #fff; }
-.cat-item.active .branch-toggle:hover { background: rgba(255, 255, 255, 0.22); }
+.tree-row.active .branch-toggle { color: #fff; }
+.tree-row.active .branch-toggle:hover { background: rgba(255, 255, 255, 0.22); }
 .branch-toggle .tree-chevron { transition: transform 0.14s ease; }
 .branch-toggle.is-open .tree-chevron { transform: rotate(90deg); }
 .branch-spacer { display: inline-block; width: 20px; flex: none; }
@@ -843,11 +975,6 @@ mark {
 .home-starter { margin-bottom: 0; }
 .home-starter h2 { font-size: 1rem; margin: 0 0 2px 0; }
 .home-starter-sub { font-size: 0.78rem; margin-bottom: 10px; }
-.home-browse summary { cursor: pointer; list-style: none; }
-.home-browse summary::-webkit-details-marker { display: none; }
-.home-browse summary h2 { display: inline-block; font-size: 1.05rem; margin: 0; }
-.home-browse summary::before { content: '\25B8'; display: inline-block; margin-right: 8px; color: var(--text-muted); }
-.home-browse[open] summary::before { content: '\25BE'; }
 
 /* ---- Page document : fiche desirable plutot qu'inventaire ---- */
 .doc-hero {
@@ -1260,25 +1387,6 @@ kbd, .qj-kbd {
 .sidebar-tag-chip:hover { border-color: var(--primary-color); color: var(--text-main); }
 .sidebar-tag-chip.active { background: var(--primary-color); border-color: var(--primary-color); color: #fff; }
 .sidebar-tag-chip .tag-count { opacity: 0.75; font-size: 0.74rem; }
-
-.cat-quick-actions {
-  display: none;
-  gap: 2px;
-  margin-left: 4px;
-  flex: none;
-}
-.cat-item:hover .cat-quick-actions { display: inline-flex; }
-.cat-quick-btn {
-  border: none;
-  background: rgba(148, 163, 184, 0.2);
-  color: inherit;
-  border-radius: 4px;
-  padding: 1px 5px;
-  font-size: 0.72rem;
-  cursor: pointer;
-  line-height: 1.3;
-}
-.cat-quick-btn:hover { background: rgba(59, 130, 246, 0.35); color: #fff; }
 
 /* Tri et densite de liste */
 .list-sort-select {

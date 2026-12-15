@@ -52,6 +52,18 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   dans la page : ils sont uniquement téléchargeables.
 - **Catégories et sous-catégories** : arborescence libre, contenu déplaçable, compteurs,
   la sélection d'une catégorie affiche aussi le contenu de ses sous-catégories.
+- **Arborescence unique dans la barre latérale** : un seul arbre pour tout l'outil,
+  visible depuis le Sommaire comme depuis les pages, qui montre les catégories **et**
+  leurs articles et documents. La page ouverte y est surlignée et sa branche dépliée
+  automatiquement ; l'état replié/déplié est mémorisé par navigateur. Un champ
+  « Filtrer l'arborescence » (sans accents ni casse) déplie ce qui correspond.
+  Tout se gère sur place : bouton « + » pour un nouvel article dans une catégorie,
+  **clic droit** (ou bouton « … », ou Maj+F10) pour le menu (nouvelle sous-catégorie,
+  renommer, déplacer vers…, propriétés et accès, export PDF de la branche, corbeille),
+  **renommage en ligne** (F2 ou double-clic), **glisser-déposer** des articles,
+  documents et catégories (zone « racine » en bas de l'arbre pendant le glisser d'une
+  catégorie). Un déplacement qui fait entrer un contenu dans une branche restreinte,
+  ou l'en fait sortir, demande confirmation. Navigation au clavier : flèches, Entrée.
 - **Accès par groupes** : l'administrateur crée des groupes d'utilisateurs et peut
   restreindre une catégorie à un ou plusieurs groupes. La restriction s'applique à toute
   la branche (articles, documents, pièces jointes, historique) et est appliquée **côté
@@ -93,10 +105,9 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   fiche d'un document. La barre Enregistrer / Annuler reste visible en bas d'écran même
   sur un long article, et quitter l'édition avec des modifications non enregistrées
   demande confirmation. Après enregistrement, on revient directement sur la page.
-- **Navigation** : onglet **Sommaire** (vue d'ensemble : épinglés, arborescence complète
-  avec le contenu de chaque catégorie, modifiés récemment), **sommaire automatique**
-  des titres à l'intérieur d'un article, **fil d'Ariane** cliquable, arborescence des
-  catégories **repliable**.
+- **Navigation** : onglet **Sommaire** (vue d'ensemble : épinglés, favoris, mes articles,
+  modifiés récemment) avec l'arborescence latérale, **sommaire automatique**
+  des titres à l'intérieur d'un article, **fil d'Ariane** cliquable.
 - **Historique** : audit log (qui / quand / quoi) sur les 2000 dernières actions.
 - **Versions d'article** : chaque enregistrement qui modifie le titre ou le contenu
   archive la version précédente (30 dernières par article). Bouton « Versions » sur la
