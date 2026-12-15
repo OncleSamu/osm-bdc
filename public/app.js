@@ -37,6 +37,24 @@ function foldAccentsClient(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
+// Liens par titre [[Nom de la page]] (lib/text.js, normTitle) : meme cle de
+// comparaison cote client, sans accents ni casse, espaces reduits.
+function normTitleClient(s) {
+  return foldAccentsClient(s).replace(/\s+/g, ' ').trim();
+}
+// Page (article, sinon document) portant ce titre parmi les contenus visibles.
+// Meme ordre que titleIndex() cote serveur : plus ancienne reference d'abord.
+function findByTitle(titre) {
+  const k = normTitleClient(titre);
+  if (!k) return null;
+  const art = ARTICLES.slice().sort((a, b) => a.id - b.id).find(a => normTitleClient(a.titre) === k);
+  if (art) return { type: 'art', item: art };
+  const docs = DOCUMENTS.slice().sort((a, b) => a.id - b.id);
+  const doc = docs.find(d => normTitleClient(d.name) === k) ||
+    docs.find(d => normTitleClient(String(d.name).replace(/\.[a-z0-9]{1,5}$/i, '')) === k);
+  return doc ? { type: 'doc', item: doc } : null;
+}
+
 function notify(message, kind) {
   const stack = document.getElementById('toast-stack');
   if (!stack) return;
@@ -138,6 +156,7 @@ const ROLE_LABELS = { admin: 'Administrateur', redacteur: 'Rédacteur', lecture:
 const FORMAT_LABELS = { html: 'Éditeur riche', markdown: 'Markdown' };
 const ACTION_LABELS = {
   creation: 'Création d\u2019article', modification: 'Modification d\u2019article',
+  execution_debut: 'Exécution démarrée', execution_fin: 'Exécution close',
   suppression: 'Suppression d\u2019article', import_markdown: 'Import Markdown',
   piece_jointe: 'Pièce jointe', retrait_piece_jointe: 'Retrait de pièce jointe',
   doc_ajout: 'Ajout de document', doc_modification: 'Modification de document',
@@ -295,87 +314,8 @@ function renderSidebarTags() {
   });
 }
 
-async function quickAddSubCategory(parentId) {
-  const parent = catById(parentId);
-  const nom = prompt('Nom de la sous-catégorie sous « ' + (parent ? parent.name : '') + ' » :');
-  if (!nom || !nom.trim()) return;
-  try {
-    await api('/api/categories', { method: 'POST', body: JSON.stringify({ name: nom.trim(), parentId }) });
-    collapsed.delete(parentId);
-    await loadAll();
-    notify('Sous-catégorie « ' + nom.trim() + ' » créée.');
-  } catch (e) { alert(e.message); }
-}
-
-function renderSidebar() {
-  const noneCount = ARTICLES.filter(a => !a.categoryId).length + DOCUMENTS.filter(d => !d.categoryId).length;
-  const pinnedCount = ARTICLES.filter(a => a.epingle).length;
-  let html = '';
-  html += catItem('__all__', false, 'Tout le contenu', ARTICLES.length + DOCUMENTS.length, 0, false, null, false);
-  html += catItem('__all__', true, 'Articles épinglés', pinnedCount, 0, false, null, false);
-  flatTree().forEach(({ cat, depth }) => {
-    if (isHidden(cat)) return;
-    const enfants = childrenOf(cat.id).length > 0;
-    html += catItem(String(cat.id), false, cat.name, countFor(cat.id), depth, cat.restricted, cat.id, enfants);
-  });
-  if (noneCount) html += catItem('__none__', false, 'Sans catégorie', noneCount, 0, false, null, false);
-  document.getElementById('cat-list').innerHTML = html;
-  document.querySelectorAll('.branch-toggle').forEach(b => {
-    b.addEventListener('click', (e) => { e.stopPropagation(); toggleBranch(parseInt(b.dataset.branch, 10)); });
-  });
-  document.querySelectorAll('[data-cat-new-art]').forEach(b => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!leaveEditIfNeeded()) return;
-      startArticleEdit(null, { categoryId: parseInt(b.dataset.catNewArt, 10) });
-    });
-  });
-  document.querySelectorAll('[data-cat-new-sub]').forEach(b => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      quickAddSubCategory(parseInt(b.dataset.catNewSub, 10));
-    });
-  });
-  document.querySelectorAll('.cat-item').forEach(el => {
-    el.addEventListener('click', () => selectCategory(el.dataset.cat, el.dataset.pinned === '1'));
-    // Cible du glisser-depose d'un article (voir moveArticleToCategory) : toute
-    // categorie reelle, "Sans categorie" comprise ("__all__" et "Articles epingles"
-    // ne sont pas des categories, exclues).
-    if (el.dataset.cat === '__all__' || el.dataset.pinned === '1') return;
-    el.addEventListener('dragover', (e) => { e.preventDefault(); el.classList.add('drag-over'); });
-    el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
-    el.addEventListener('drop', (e) => {
-      e.preventDefault();
-      el.classList.remove('drag-over');
-      if (dragArticleId == null) return;
-      const key = el.dataset.cat;
-      moveArticleToCategory(dragArticleId, key === '__none__' ? null : parseInt(key, 10));
-    });
-  });
-  document.getElementById('cat-actions').innerHTML = canWrite()
-    ? '<button class="btn secondary small" id="btn-edit-cats">Gérer les catégories</button>' : '';
-  const btn = document.getElementById('btn-edit-cats');
-  if (btn) btn.addEventListener('click', openCatsModal);
-  renderSidebarTags();
-}
-
-// Branches repliables : on memorise les categories fermees
-const collapsed = new Set();
-
-function toggleBranch(id) {
-  if (collapsed.has(id)) collapsed.delete(id); else collapsed.add(id);
-  renderSidebar();
-}
-
-function isHidden(cat) {
-  let c = catById(cat.parentId);
-  let garde = 0;
-  while (c && garde++ < 50) {
-    if (collapsed.has(c.id)) return true;
-    c = catById(c.parentId);
-  }
-  return false;
-}
+// L'arborescence de la barre laterale (renderSidebar et tout ce qui la
+// concerne) vit dans public/tree.js.
 
 // Selection d'une categorie (ou d'un des deux filtres speciaux __all__/__none__,
 // ou des articles epingles) : point d'entree commun a la barre laterale, au fil
@@ -383,43 +323,12 @@ function isHidden(cat) {
 // toujours le meme etat plutot que de risquer de diverger.
 function selectCategory(key, pinned) {
   if (!leaveEditIfNeeded()) return;
+  goToTab('contenu');
   closeView();
   currentFilter.catId = key === '__all__' ? undefined : (key === '__none__' ? null : parseInt(key, 10));
   currentFilter.pinned = !!pinned;
   renderSidebar();
   renderList();
-}
-
-// Chevron de depliage (dessine, pas un caractere +/- : conventions §2.1, tolere
-// car SVG inline au tracé currentColor). Pointe a droite replie, tourne de 90°
-// deplie - meme logique visuelle que l'arborescence de dossiers de Notion/Obsidian.
-function chevronSvg() {
-  return '<svg class="tree-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">' +
-    '<path d="M3 2l4 3-4 3" fill="none" stroke="currentColor" stroke-width="1.6" ' +
-    'stroke-linecap="round" stroke-linejoin="round"/></svg>';
-}
-
-function catItem(key, pinned, label, count, depth, restricted, catId, hasChildren) {
-  const active = (pinned === currentFilter.pinned) && (
-    (key === '__all__' && currentFilter.catId === undefined) ||
-    (key === '__none__' && currentFilter.catId === null) ||
-    (String(currentFilter.catId) === key));
-  const open = catId && !collapsed.has(catId);
-  const chevron = hasChildren
-    ? '<button class="branch-toggle' + (open ? ' is-open' : '') + '" data-branch="' + catId +
-      '" title="' + (open ? 'Replier' : 'Déplier') + '">' + chevronSvg() + '</button>'
-    : (catId ? '<span class="branch-spacer"></span>' : '');
-  const quick = (catId && canWrite())
-    ? '<span class="cat-quick-actions">' +
-        '<button type="button" class="cat-quick-btn" data-cat-new-art="' + catId + '" title="Nouvel article dans cette catégorie">+Art</button>' +
-        '<button type="button" class="cat-quick-btn" data-cat-new-sub="' + catId + '" title="Nouvelle sous-catégorie">+Cat</button>' +
-      '</span>'
-    : '';
-  return '<div class="cat-item' + (active ? ' active' : '') + '" data-cat="' + key +
-    '" data-pinned="' + (pinned ? '1' : '') + '" style="padding-left:' + (8 + depth * 18) + 'px">' +
-    chevron + '<span class="cat-label">' + esc(label) +
-    (restricted ? ' <span class="lock-mark" title="Accès restreint">[R]</span>' : '') +
-    '</span>' + quick + '<span class="count">' + count + '</span></div>';
 }
 
 // --- Fil d'Ariane et vignettes de sous-categories (zone de contenu) ----------
@@ -548,7 +457,8 @@ function renderList() {
   let html = subCatTilesHtml();
   if (showArticles) {
     html += '<h2 style="margin:4px 0 8px 0">Articles (' + articles.length + ')</h2>';
-    html += articles.length ? articles.map(articleRow).join('')
+    if (listTable) html += tableViewHtml(articles);
+    else html += articles.length ? articles.map(articleRow).join('')
       : '<div class="muted" style="margin-bottom:10px">Aucun article ici.</div>';
   }
   if (showDocs) {
@@ -560,6 +470,7 @@ function renderList() {
   document.querySelectorAll('.subcat-tile').forEach(el => {
     el.addEventListener('click', () => selectCategory(el.dataset.subcat));
   });
+  if (listTable && showArticles) wireTableView(articles);
   document.querySelectorAll('.article-row[data-art]').forEach(el => {
     el.addEventListener('click', () => openArticle(parseInt(el.dataset.art, 10)));
     el.addEventListener('dragstart', (e) => {
@@ -598,6 +509,7 @@ function articleRow(a) {
       (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') +
       revueBadge(a.dateRevue) + '</div>' +
     '<div class="meta row-meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') +
+      (a.responsable ? ' - responsable : ' + esc(a.responsable) : '') +
       ' - modifié le ' + fmtDate(a.updatedAt) + ' par ' + esc(a.updatedBy) + '</div>' +
     ((a.tags || []).length ? '<div class="row-tags">' + a.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
   '</div>';
@@ -650,6 +562,7 @@ async function openArticle(id) {
   currentDocId = null;
   showPage();
   renderView(local);
+  treeReveal('art', id);
   if (location.hash.toUpperCase() !== '#' + local.ref) history.replaceState(null, '', '#' + local.ref);
   // la fiche complete apporte les liens entrants
   try {
@@ -664,6 +577,7 @@ function closeView() {
   formInitial = null;
   if (/^#(ART|DOC)-/i.test(location.hash)) history.replaceState(null, '', location.pathname);
   showList();
+  renderSidebar();
   if (currentFilter.search && currentFilter.search.trim().length >= 2) {
     document.getElementById('search-results').style.display = '';
     document.getElementById('content-list').style.display = 'none';
@@ -775,8 +689,10 @@ function renderView(article) {
         ' <button type="button" class="copy-ref-btn" data-copy-ref="[[' + esc(article.ref) + ']]" title="Copier le lien interne">Copier [[' + esc(article.ref) + ']]</button>' +
         ' - créé le ' + fmtDate(article.createdAt) + ' par ' + esc(article.createdBy) +
         ' - modifié le ' + fmtDate(article.updatedAt) + ' par ' + esc(article.updatedBy) +
+        (article.responsable ? ' - responsable : <strong class="resp-name">' + esc(article.responsable) + '</strong>' : '') +
         (readingTime(article.contenuHtml) ? ' - ' + readingTime(article.contenuHtml) : '') +
         ' - <a href="#' + esc(article.ref) + '" class="permalink">lien direct</a></div>' +
+      propsViewHtml(article) +
       ((article.tags || []).length
         ? '<div style="margin-bottom:10px">' + article.tags.map(t =>
             '<span class="tag-chip tag-chip-link" data-tag="' + esc(t) + '">' + esc(t) + '</span>').join('') + '</div>' : '') +
@@ -787,7 +703,9 @@ function renderView(article) {
       '</div>' +
       (canWrite() ? '<div class="edit-bottom">' +
         '<button class="btn secondary small" id="btn-edit-bottom">Modifier cet article</button></div>' : '') +
+      '<div class="article-executions" id="article-executions" style="display:none"></div>' +
       backlinksHtml(article) +
+      '<div class="article-connections" id="article-connections"></div>' +
       attachments +
       comments +
     '</div>';
@@ -798,6 +716,8 @@ function renderView(article) {
   // enrichissement du contenu rendu : liens internes resolus, copier code, taches, sommaire
   const body = document.getElementById('article-body');
   decorateContent(body, article);
+  renderConnections(article);
+  renderExecutions(article);
   document.getElementById('article-toc').innerHTML = buildToc(body);
   document.querySelectorAll('#article-toc a[data-toc]').forEach(a => {
     a.addEventListener('click', (e) => {
@@ -1101,7 +1021,9 @@ function formSnapshot() {
     document.getElementById('f-tags').value,
     document.getElementById('f-date-revue').value,
     BlockEditor.getHtml(),
-    document.getElementById('f-contenu-md').value
+    document.getElementById('f-contenu-md').value,
+    document.getElementById('f-responsable').value,
+    JSON.stringify(propsCollect())
   ]);
 }
 let formInitial = null;
@@ -1156,6 +1078,13 @@ function startArticleEdit(article, opts) {
   if (tagEntry) tagEntry.value = '';
   renderTagChips('f-tags');
   document.getElementById('f-date-revue').value = article && article.dateRevue ? article.dateRevue : '';
+  document.getElementById('f-responsable').value = article && article.responsable ? article.responsable : '';
+  propsEditorFill(article ? article.proprietes : {});
+  // suggestions : responsables deja utilises et soi-meme
+  const resps = new Set(ARTICLES.map(a => a.responsable).filter(Boolean));
+  if (ME) resps.add(ME.displayName || ME.username);
+  document.getElementById('responsables-suggestions').innerHTML = [...resps].sort((a, b) => a.localeCompare(b, 'fr'))
+    .map(r => '<option value="' + esc(r) + '"></option>').join('');
   if (article && article.format === 'markdown') {
     document.getElementById('f-contenu-md').value = article.contenu || '';
     BlockEditor.mount('');
@@ -1173,7 +1102,9 @@ function startArticleEdit(article, opts) {
   if (brouillon && brouillon.snapshot !== formInitial) {
     const quand = new Date(brouillon.at).toLocaleString('fr-FR');
     if (confirm('Un brouillon non enregistré du ' + quand + ' a été trouvé pour cet article. Le restaurer ?')) {
-      const [titre, categorieId, format, statut, epingle, tags, dateRevue, contenuHtml, contenuMd] = JSON.parse(brouillon.snapshot);
+      const [titre, categorieId, format, statut, epingle, tags, dateRevue, contenuHtml, contenuMd, responsable, proprietes] = JSON.parse(brouillon.snapshot);
+      document.getElementById('f-responsable').value = responsable || '';
+      try { propsEditorFill(JSON.parse(proprietes || '{}')); } catch (e) { /* brouillon ancien */ }
       document.getElementById('f-titre').value = titre;
       document.getElementById('f-categorie').value = categorieId;
       document.getElementById('f-format').value = format;
@@ -1212,6 +1143,8 @@ async function saveArticle(mode, forceOverwrite) {
     epingle: document.getElementById('f-epingle').value === '1',
     tags: document.getElementById('f-tags').value.split(',').map(s => s.trim()).filter(Boolean),
     dateRevue: document.getElementById('f-date-revue').value || null,
+    responsable: document.getElementById('f-responsable').value.trim(),
+    proprietes: propsCollect(),
     contenu: format === 'markdown'
       ? document.getElementById('f-contenu-md').value
       : BlockEditor.getHtml()
@@ -1229,6 +1162,9 @@ async function saveArticle(mode, forceOverwrite) {
     }
     editingArticleId = saved.id;
     editingArticleUpdatedAt = saved.updatedAt || null;
+    if (saved.liensMisAJour) {
+      notify(saved.liensMisAJour + ' lien(s) [[' + saved.titre + ']] mis à jour dans les autres pages.');
+    }
     if (!mode) {
       formInitial = formSnapshot();
       clearDraft();
@@ -1340,39 +1276,24 @@ async function deleteDoc(id) {
   } catch (e) { alert(e.message); }
 }
 
-// --- Gestion des categories -----------------------------------------------------
-async function openCatsModal() {
+// --- Proprietes d'une categorie ------------------------------------------------
+// Creer, renommer, deplacer et supprimer se font dans l'arborescence (tree.js).
+// Cette fenetre ne sert plus qu'aux reglages qui ne tiennent pas sur une ligne :
+// nom, categorie parente et, pour un administrateur, acces par groupes.
+async function openCatProps(id) {
   if (isAdmin()) { try { GROUPS = await api('/api/groups'); } catch (e) { GROUPS = []; } }
-  editingCatId = null;
-  renderCatsModal();
-  document.getElementById('modal-cats').classList.add('open');
-}
-
-function renderCatsModal() {
-  document.getElementById('cats-tree').innerHTML = flatTree().map(({ cat, depth }) =>
-    '<div class="cat-line" style="padding-left:' + (depth * 16) + 'px">' +
-      '<span style="flex:1">' + esc(cat.name) +
-      (cat.restricted ? ' <span class="lock-mark">[R]</span>' : '') + '</span>' +
-      '<button class="btn secondary small" data-cat-edit="' + cat.id + '">Modifier</button>' +
-      (isAdmin() ? ' <button class="btn danger small" data-cat-del="' + cat.id + '">Supprimer</button>' : '') +
-    '</div>'
-  ).join('') || '<div class="muted">Aucune catégorie.</div>';
-  document.querySelectorAll('[data-cat-edit]').forEach(btn => {
-    btn.addEventListener('click', () => startCatEdit(parseInt(btn.dataset.catEdit, 10)));
-  });
-  document.querySelectorAll('[data-cat-del]').forEach(btn => {
-    btn.addEventListener('click', () => deleteCat(parseInt(btn.dataset.catDel, 10)));
-  });
+  editingCatId = id;
   fillCatForm();
+  document.getElementById('modal-cats').classList.add('open');
+  document.getElementById('c-name').focus();
 }
 
 function fillCatForm() {
   const cat = editingCatId ? catById(editingCatId) : null;
-  document.getElementById('cat-form-title').textContent = cat ? 'Modifier « ' + cat.name + ' »' : 'Nouvelle catégorie';
+  document.getElementById('cat-form-title').textContent = cat ? 'Propriétés de « ' + cat.name + ' »' : 'Nouvelle catégorie';
   document.getElementById('c-name').value = cat ? cat.name : '';
   document.getElementById('c-parent').innerHTML = '<option value="">(Racine)</option>' +
-    categorySelectOptions(cat ? cat.parentId : (typeof currentFilter.catId === 'number' ? currentFilter.catId : null),
-      false, cat ? cat.id : null);
+    categorySelectOptions(cat ? cat.parentId : null, false, cat ? cat.id : null);
   const block = document.getElementById('c-groups-block');
   if (isAdmin()) {
     block.style.display = '';
@@ -1380,13 +1301,11 @@ function fillCatForm() {
       '<label style="display:block;margin-bottom:4px;color:var(--text-color)">' +
       '<input type="checkbox" value="' + g.id + '"' +
       (cat && (cat.groupIds || []).includes(g.id) ? ' checked' : '') + '> ' + esc(g.name) + '</label>'
-    ).join('') : '<div class="muted">Aucun groupe défini (onglet Utilisateurs et groupes).</div>';
+    ).join('') : '<div class="muted">Aucun groupe défini (onglet Administration).</div>';
   } else {
     block.style.display = 'none';
   }
 }
-
-function startCatEdit(id) { editingCatId = id; fillCatForm(); }
 
 async function saveCat() {
   const payload = {
@@ -1403,25 +1322,26 @@ async function saveCat() {
     } else {
       await api('/api/categories', { method: 'POST', body: JSON.stringify(payload) });
     }
-    CATEGORIES = await api('/api/categories');
     editingCatId = null;
-    renderCatsModal();
-    renderSidebar();
-    renderList();
+    document.getElementById('modal-cats').classList.remove('open');
+    await loadAll();
+    notify('Catégorie enregistrée.');
   } catch (e) { alert(e.message); }
 }
 
 async function deleteCat(id) {
   const cat = catById(id);
-  if (!cat || !confirm('Supprimer la catégorie « ' + cat.name + ' » ? (possible uniquement si elle est vide)')) return;
+  if (!cat) return;
+  if (childrenOf(id).length || countFor(id) > 0) {
+    alert('La catégorie « ' + cat.name + ' » n\u2019est pas vide : déplacez d\u2019abord son contenu et ses sous-catégories.');
+    return;
+  }
+  if (!confirm('Supprimer la catégorie « ' + cat.name + ' » ?')) return;
   try {
     await api('/api/categories/' + id, { method: 'DELETE' });
-    CATEGORIES = await api('/api/categories');
     if (currentFilter.catId === id) currentFilter.catId = undefined;
-    editingCatId = null;
-    renderCatsModal();
-    renderSidebar();
-    renderList();
+    await loadAll();
+    notify('Catégorie « ' + cat.name + ' » supprimée.');
   } catch (e) { alert(e.message); }
 }
 
@@ -1604,30 +1524,50 @@ function setupExportImport() {
   if (!isAdmin()) return;
   document.getElementById('btn-export').style.display = '';
   document.getElementById('btn-import').style.display = '';
-  document.getElementById('btn-export').addEventListener('click', () => { location.href = '/api/export'; });
+  document.getElementById('btn-export').addEventListener('click', () => { location.href = '/api/export-archive'; });
   document.getElementById('btn-import').addEventListener('click', () => {
     document.getElementById('import-file').click();
   });
-  document.getElementById('import-file').addEventListener('change', (e) => {
+  document.getElementById('import-file').addEventListener('change', async (e) => {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const data = JSON.parse(reader.result);
-        if (!confirm('Remplacer toute la base de connaissance par cet export ? Cet export ne contient que les ' +
-          'articles, documents (métadonnées), catégories, groupes et l’historique — pas les fichiers déjà ' +
-          'déposés sur cette instance (pièces jointes, documents). Ils ne seront ni supprimés ni modifiés. ' +
-          'Une sauvegarde de sécurité complète (fichiers compris) sera créée avant le remplacement.')) return;
-        const out = await api('/api/import', { method: 'POST', body: JSON.stringify(data) });
-        alert('Import effectué. Sauvegarde de sécurité : ' + out.safety);
-        closeView();
-        await loadAll();
-      } catch (err) { alert('Import impossible : ' + err.message); }
-      e.target.value = '';
-    };
-    reader.readAsText(file);
+    try { await importFile(file); } catch (err) { alert('Import impossible : ' + err.message); }
   });
+}
+
+// Import d'une archive ZIP complete (fichiers compris) ou d'un ancien export
+// JSON (metadonnees seules : les fichiers absents sont signales a la fin).
+async function importFile(file) {
+  const estZip = /\.zip$/i.test(file.name) || file.type === 'application/zip';
+  let out;
+  if (estZip) {
+    if (!confirm('Remplacer toute la base de connaissance par le contenu de « ' + file.name + ' » ?\n\n' +
+      'Articles, catégories, documents, images et PDF seront restaurés depuis l\u2019archive. ' +
+      'Une sauvegarde de sécurité complète de l\u2019état actuel est créée avant le remplacement.')) return;
+    out = await api('/api/import-archive', {
+      method: 'POST', body: file, headers: { 'Content-Type': 'application/zip' }
+    });
+  } else {
+    const data = JSON.parse(await file.text());
+    if (!confirm('Remplacer toute la base de connaissance par cet export JSON ?\n\n' +
+      'Attention : un export JSON ne contient pas les fichiers (images, PDF, pièces jointes). ' +
+      'Préférez une archive ZIP produite par « Exporter » (archive ZIP complète). ' +
+      'Une sauvegarde de sécurité complète sera créée avant le remplacement.')) return;
+    out = await api('/api/import', { method: 'POST', body: JSON.stringify(data) });
+  }
+  let msg = 'Import effectué : ' + out.articles + ' article(s), ' + out.documents + ' document(s)';
+  if (estZip) msg += ', ' + out.fichiers + ' fichier(s) restauré(s)';
+  msg += '.';
+  if (out.manquants) {
+    msg += '\n\n' + out.manquants + ' fichier(s) (images, PDF, pièces jointes) sont référencés mais absents ' +
+      'de ce serveur : ils s\u2019afficheront comme introuvables.' +
+      (estZip ? '' : ' Importez plutôt une archive ZIP complète.');
+  }
+  msg += '\n\nSauvegarde de sécurité : ' + out.safety;
+  alert(msg);
+  closeView();
+  await loadAll();
 }
 
 
@@ -2176,15 +2116,86 @@ async function toggleTaskInArticle(articleId, taskIndex, checked) {
   }
 }
 
+// Apercu integre des PDF dans un article. Deux ecritures, sans rien changer au
+// contenu enregistre ni au filtre HTML du serveur :
+// - Markdown ![nom](fichier.pdf) : une "image" qui pointe vers un PDF ;
+// - un lien seul sur sa ligne vers un PDF de l'outil (insertion par l'editeur
+//   riche, ou [nom](fichier.pdf) en Markdown).
+// Seuls les fichiers servis par l'outil lui-meme sont integres (meme regle que
+// les images). Un lien au milieu d'une phrase reste un simple lien.
+function internalPdfInfo(href) {
+  const url = String(href || '');
+  let m = /^\/api\/attachments\/([^?#]+)$/.exec(url);
+  if (m) {
+    let nom = m[1];
+    try { nom = decodeURIComponent(nom); } catch (e) { /* tel quel */ }
+    return isPdfName(nom) ? { url, nom: nom.replace(/^\d+-\d+-(?:[a-z0-9]{4}-)?/, '') } : null;
+  }
+  m = /^\/api\/documents\/(\d+)\/file$/.exec(url);
+  if (m) {
+    const doc = (typeof DOCUMENTS !== 'undefined' ? DOCUMENTS : []).find(d => String(d.id) === m[1]);
+    return doc && isPdfName(doc.name) ? { url, nom: doc.name } : null;
+  }
+  return null;
+}
+
+function pdfEmbedEl(info, libelle) {
+  const fig = document.createElement('figure');
+  fig.className = 'pdf-embed';
+  const barre = document.createElement('figcaption');
+  barre.className = 'pdf-embed-bar';
+  const titre = document.createElement('span');
+  titre.className = 'pdf-embed-title';
+  titre.textContent = libelle || info.nom;
+  const ouvrir = document.createElement('a');
+  ouvrir.href = info.url; ouvrir.target = '_blank'; ouvrir.rel = 'noopener';
+  ouvrir.className = 'btn secondary small'; ouvrir.textContent = 'Ouvrir';
+  const dl = document.createElement('a');
+  dl.href = info.url + '?download=1'; dl.className = 'btn secondary small'; dl.textContent = 'Télécharger';
+  barre.append(titre, ouvrir, dl);
+  const cadre = document.createElement('iframe');
+  cadre.className = 'pdf-embed-frame';
+  cadre.src = info.url + '#view=FitH';
+  cadre.title = libelle || info.nom;
+  cadre.setAttribute('loading', 'lazy');
+  fig.append(barre, cadre);
+  return fig;
+}
+
+function decoratePdfEmbeds(root) {
+  if (!root || root.closest && root.closest('.block-editor')) return;
+  root.querySelectorAll('img[src^="/api/"]').forEach(img => {
+    const info = internalPdfInfo(img.getAttribute('src'));
+    if (!info) return;
+    img.replaceWith(pdfEmbedEl(info, img.getAttribute('alt')));
+  });
+  root.querySelectorAll('a[href^="/api/"]').forEach(a => {
+    const info = internalPdfInfo(a.getAttribute('href'));
+    if (!info || a.closest('.pdf-embed')) return;
+    const p = a.parentElement;
+    if (!p || p.tagName !== 'P' || p.textContent.trim() !== a.textContent.trim()) return;
+    p.replaceWith(pdfEmbedEl(info, a.textContent.trim()));
+  });
+}
+
 function decorateContent(root, articleCtx) {
+  // integrations ![[...]] d'abord : leur contenu est decore a son tour (embeds.js)
+  decorateEmbeds(root);
+  // PDF lies ou en image Markdown -> apercu integre (import de fichiers)
+  decoratePdfEmbeds(root);
+  // un contenu integre a deja ete decore par son propre appel : ne pas lui
+  // reposer les memes gestionnaires (double ouverture d'image, de page...)
+  const propre = (el) => { const e = el.closest('.embed'); return !e || !root.contains(e); };
   // les images s'ouvrent en taille reelle dans un onglet
   root.querySelectorAll('img[src^="/api/"]').forEach(img => {
+    if (!propre(img)) return;
     img.classList.add('content-image');
     img.title = img.alt ? img.alt + ' (cliquer pour agrandir)' : 'Cliquer pour agrandir';
     img.addEventListener('click', () => window.open(img.getAttribute('src'), '_blank', 'noopener'));
   });
   // bouton Copier sur chaque bloc de code <pre>
   root.querySelectorAll('pre').forEach(pre => {
+    if (!propre(pre)) return;
     if (pre.querySelector('.code-copy-btn')) return;
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -2201,6 +2212,7 @@ function decorateContent(root, articleCtx) {
   // listes de taches [ ] / [x] -> cases a cocher visuelles (et interactives en lecture)
   let taskIdx = 0;
   root.querySelectorAll('li').forEach(li => {
+    if (!propre(li)) return;
     if (li.classList.contains('task-item')) return;
     const raw = li.innerHTML;
     const m = /^\s*\[([ xX])\]\s*(.*)$/s.exec(raw);
@@ -2221,15 +2233,42 @@ function decorateContent(root, articleCtx) {
       });
     }
   });
+  // liens par titre [[Nom de la page]] : resolus ici, a l'affichage, pour qu'une
+  // page creee apres coup rende le lien valide. Trouves -> ramenes au cas d'une
+  // reference ci-dessous ; introuvables -> lien mort qui propose de creer la page.
+  root.querySelectorAll('a[href^="#page/"]').forEach(a => {
+    if (!propre(a)) return;
+    let titre = '';
+    try { titre = decodeURIComponent(a.getAttribute('href').slice(6)); } catch (e) { titre = a.getAttribute('href').slice(6); }
+    const trouve = findByTitle(titre);
+    if (trouve) {
+      a.setAttribute('href', '#' + trouve.item.ref);
+      a.dataset.wikiTitle = titre;
+      return;
+    }
+    a.classList.add('internal-link', 'broken');
+    a.removeAttribute('target');
+    a.title = canWrite()
+      ? 'La page « ' + titre + ' » n\u2019existe pas encore — cliquer pour la créer'
+      : 'La page « ' + titre + ' » n\u2019existe pas ou n\u2019est pas accessible';
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (!canWrite()) return;
+      if (!leaveEditIfNeeded()) return;
+      const origine = articleCtx ? ARTICLES.find(x => x.id === articleCtx.id) : null;
+      startArticleEdit(null, { initialTitle: titre, categoryId: origine ? origine.categoryId : undefined });
+    });
+  });
   // liens internes [[ART-xxxx]] et [[DOC-xxxx]] + apercu au survol + creation sur lien mort
   root.querySelectorAll('a[href^="#ART-"], a[href^="#DOC-"]').forEach(a => {
+    if (!propre(a) || a.classList.contains('embed-source')) return;
     const ref = a.getAttribute('href').slice(1).toUpperCase();
     const estDoc = ref.startsWith('DOC-');
     const cible = estDoc ? DOCUMENTS.find(x => x.ref === ref) : ARTICLES.find(x => x.ref === ref);
     if (cible) {
       const nom = estDoc ? cible.name : cible.titre;
       if (a.textContent.trim().toUpperCase() === ref) a.textContent = nom;
-      a.title = ref + ' - ' + nom;
+      a.title = ref + ' - ' + nom + (a.dataset.wikiTitle ? ' (lien par titre)' : '');
       a.classList.add('internal-link');
       a.addEventListener('mouseenter', () => {
         clearTimeout(linkPreviewTimer);
@@ -2258,7 +2297,8 @@ function decorateContent(root, articleCtx) {
 }
 
 function buildToc(root) {
-  const titres = [...root.querySelectorAll('h1, h2, h3, h4')];
+  // les titres d'un contenu integre (![[...]]) ne sont pas ceux de l'article
+  const titres = [...root.querySelectorAll('h1, h2, h3, h4')].filter(t => !t.closest('.embed'));
   if (titres.length < 3) return '';
   return '<details class="toc" open><summary>Sommaire de l\u2019article (' + titres.length + ' sections)</summary><ul>' +
     titres.map((t, i) => {
@@ -2379,31 +2419,8 @@ async function loadSummary() {
         '</div>').join('')
     : '<div class="muted">Vous n’avez pas encore rédigé d’article.</div>';
 
-  // arborescence complete avec le contenu de chaque categorie
-  const render = (parentId, depth) => {
-    return CATEGORIES.filter(c => (c.parentId || null) === (parentId || null))
-      .sort((a, b) => a.name.localeCompare(b.name, 'fr'))
-      .map(c => {
-        const arts = data.articles.filter(a => a.categoryId === c.id);
-        const docs = data.documents.filter(d => d.categoryId === c.id);
-        const sous = render(c.id, depth + 1);
-        return '<div class="sum-cat" style="margin-left:' + (depth * 18) + 'px">' +
-          '<div class="sum-cat-head"><a href="#" data-scat="' + c.id + '">' + esc(c.name) + '</a>' +
-          (c.restricted ? ' <span class="lock-mark">[R]</span>' : '') +
-          '<span class="muted"> - ' + arts.length + ' article(s), ' + docs.length + ' document(s)</span></div>' +
-          arts.map(a => '<div class="sum-item"><a href="#" data-sart="' + a.id + '">' + esc(a.titre) + '</a>' +
-            '<span class="badge ' + esc(a.statut) + '">' + esc(STATUS_LABELS[a.statut] || a.statut) + '</span>' +
-            (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') + '</div>').join('') +
-          docs.map(d => '<div class="sum-item"><a href="#" data-sdoc="' + d.id + '">' +
-            esc(d.name) + '</a> <span class="muted">(' + fmtSize(d.size) + ')</span></div>').join('') +
-          '</div>' + sous;
-      }).join('');
-  };
-  const sansCat = data.articles.filter(a => !a.categoryId);
-  document.getElementById('summary-tree').innerHTML = render(null, 0) +
-    (sansCat.length ? '<div class="sum-cat"><div class="sum-cat-head">Sans catégorie</div>' +
-      sansCat.map(a => '<div class="sum-item"><a href="#" data-sart="' + a.id + '">' +
-        esc(a.titre) + '</a></div>').join('') + '</div>' : '');
+  // L'arborescence complete est desormais la barre laterale, visible aussi
+  // depuis le Sommaire (tree.js) : plus de second arbre ici.
 
   const recents = [...data.articles].sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)).slice(0, 8);
   document.getElementById('summary-recent').innerHTML = recents.length
@@ -2437,6 +2454,17 @@ function goToTab(name) {
 
 // Adresse partageable : #ART-0007 ouvre directement l'article correspondant.
 function openFromHash() {
+  // adresse par titre : #page/Nom%20de%20la%20page
+  const p = /^#page\/(.+)$/.exec(location.hash || '');
+  if (p) {
+    let titre = p[1];
+    try { titre = decodeURIComponent(titre); } catch (e) { /* titre brut */ }
+    const trouve = findByTitle(titre);
+    if (!trouve) return false;
+    goToTab('contenu');
+    if (trouve.type === 'art') openArticle(trouve.item.id); else openDocument(trouve.item.id);
+    return true;
+  }
   const m = /^#((?:ART|DOC)-\d{1,6})$/i.exec(location.hash || '');
   if (!m) return false;
   const ref = m[1].toUpperCase();
@@ -2483,66 +2511,128 @@ async function ensureArticleSaved() {
   return saved ? saved.id : null;
 }
 
-async function uploadImage(file) {
+// Fichiers dans les articles (images, PDF, tout autre fichier) : un seul geste
+// pour tous - bouton « Image ou fichier », glisser-deposer ou coller. Une image
+// devient un bloc image ; un PDF devient un lien qui s'affiche avec son apercu
+// integre a la lecture (voir decorateContent) ; tout autre fichier devient un
+// lien de telechargement. Meme syntaxe en Markdown : ![nom](fichier) pour une
+// image ou un PDF, [nom](fichier) pour un lien simple.
+const MAX_ATTACH_MO = 5;
+const MAX_DOC_MO = 20;
+
+function isPdfName(name) { return /\.pdf$/i.test(String(name || '')); }
+function isImageFile(file) {
+  return (file.type || '').startsWith('image/') || /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(file.name || '');
+}
+
+// Televerse un fichier pour l'article en cours d'edition. Jusqu'a 5 Mo : piece
+// jointe de l'article. Au-dela (PDF volumineux, typiquement un scan), et jusqu'a
+// 20 Mo : depose dans la bibliotheque documentaire, dans la categorie de
+// l'article (meme controle d'acces), puis lie depuis l'article.
+async function uploadFile(file) {
   if (!file) return null;
-  if (!file.type.startsWith('image/')) { alert('Ce fichier n\u2019est pas une image.'); return null; }
-  if (file.size > 5 * 1024 * 1024) { alert('Image trop volumineuse (5 Mo maximum).'); return null; }
+  const image = isImageFile(file);
+  if (image && file.size > MAX_ATTACH_MO * 1024 * 1024) {
+    alert('Image trop volumineuse (' + MAX_ATTACH_MO + ' Mo maximum) : « ' + file.name + ' ».');
+    return null;
+  }
+  if (file.size > MAX_DOC_MO * 1024 * 1024) {
+    alert('Fichier trop volumineux (' + MAX_DOC_MO + ' Mo maximum) : « ' + file.name + ' ».');
+    return null;
+  }
   const id = await ensureArticleSaved();
   if (!id) return null;
   const data = await readFileAsDataURL(file);
+  if (file.size > MAX_ATTACH_MO * 1024 * 1024) {
+    const cat = document.getElementById('f-categorie');
+    const doc = await api('/api/documents', {
+      method: 'POST', body: JSON.stringify({
+        name: file.name, dataBase64: data, categoryId: cat && cat.value ? cat.value : null,
+        description: 'Déposé depuis l’article « ' + document.getElementById('f-titre').value.trim() + ' »'
+      })
+    });
+    DOCUMENTS.push(doc);
+    return { url: '/api/documents/' + doc.id + '/file', name: doc.name, image: false, pdf: isPdfName(doc.name), ref: doc.ref };
+  }
   const att = await api('/api/articles/' + id + '/attachments', {
     method: 'POST', body: JSON.stringify({ name: file.name, dataBase64: data })
   });
-  return { url: '/api/attachments/' + encodeURIComponent(att.file), name: att.name };
+  return { url: '/api/attachments/' + encodeURIComponent(att.file), name: att.name, image, pdf: isPdfName(att.name) };
 }
 
-function insertImageInEditor(image) {
-  if (!image) return;
+// Compatibilite : ancien point d'entree reserve aux images.
+async function uploadImage(file) {
+  if (!file) return null;
+  if (!isImageFile(file)) { alert('Ce fichier n’est pas une image.'); return null; }
+  return uploadFile(file);
+}
+
+function insertMarkdownAtCursor(texte) {
+  const zone = document.getElementById('f-contenu-md');
+  const pos = zone.selectionStart || zone.value.length;
+  const avant = zone.value.slice(0, pos);
+  // un fichier se place sur sa propre ligne : c'est ce qui permet l'apercu integre
+  const prefixe = avant && !avant.endsWith('\n') ? '\n\n' : (avant.endsWith('\n\n') || !avant ? '' : '\n');
+  const bloc = prefixe + texte + '\n';
+  zone.value = avant + bloc + zone.value.slice(pos);
+  zone.selectionStart = zone.selectionEnd = pos + bloc.length;
+  zone.focus();
+  schedulePreview();
+}
+
+function insertFileInEditor(f) {
+  if (!f) return;
   const format = document.getElementById('f-format').value;
+  const image = f.image !== false && !f.pdf && (f.image || /\.(png|jpe?g|gif|webp|avif|bmp)$/i.test(f.name || ''));
   if (format === 'markdown') {
-    const zone = document.getElementById('f-contenu-md');
-    const pos = zone.selectionStart || zone.value.length;
-    const balise = '![' + image.name + '](' + image.url + ')';
-    zone.value = zone.value.slice(0, pos) + balise + zone.value.slice(pos);
-    zone.selectionStart = zone.selectionEnd = pos + balise.length;
-    zone.focus();
-    schedulePreview();
+    const nom = String(f.name || 'fichier').replace(/[\[\]]/g, '');
+    insertMarkdownAtCursor((image || f.pdf ? '!' : '') + '[' + nom + '](' + f.url + ')');
+  } else if (image) {
+    BlockEditor.insertImageBlock(f.url, f.name);
   } else {
-    BlockEditor.insertImageBlock(image.url, image.name);
+    BlockEditor.insertFileBlock(f.url, f.name);
+  }
+}
+// Ancien nom, conserve (appele par les tests et d'anciens gestionnaires).
+function insertImageInEditor(image) { insertFileInEditor(image); }
+
+async function insertFiles(files) {
+  for (const file of files) {
+    try { insertFileInEditor(await uploadFile(file)); }
+    catch (e) { alert('« ' + file.name + ' » : ' + e.message); }
   }
 }
 
 async function pickAndInsertImage() {
   const input = document.getElementById('image-file');
   input.value = '';
-  input.onchange = async () => {
-    try { insertImageInEditor(await uploadImage(input.files[0])); }
-    catch (e) { alert(e.message); }
-  };
+  input.onchange = () => insertFiles([...(input.files || [])]);
   input.click();
 }
 
 // Reutiliser une image deja jointe a l'article
 async function pickExistingImage() {
-  if (!editingArticleId) { alert('Enregistrez l\u2019article avant de réutiliser une image jointe.'); return; }
+  if (!editingArticleId) { alert('Enregistrez l’article avant de réutiliser une image jointe.'); return; }
   try {
     const images = await api('/api/articles/' + editingArticleId + '/images');
-    if (!images.length) { alert('Aucune image n\u2019est encore jointe à cet article.'); return; }
+    if (!images.length) { alert('Aucune image n’est encore jointe à cet article.'); return; }
     const liste = images.map((im, i) => (i + 1) + '. ' + im.name).join('\n');
-    const choix = prompt('Numéro de l\u2019image à insérer :\n\n' + liste, '1');
+    const choix = prompt('Numéro de l’image à insérer :\n\n' + liste, '1');
     const idx = parseInt(choix, 10) - 1;
     if (images[idx]) insertImageInEditor(images[idx]);
   } catch (e) { alert(e.message); }
 }
 
-// Coller ou glisser-deposer une image directement dans l'editeur
-async function handleImageDrop(e) {
+// Coller ou glisser-deposer des fichiers directement dans l'editeur. Sans ce
+// gestionnaire, deposer un PDF faisait ouvrir le fichier par le navigateur a la
+// place de la page, et le texte en cours de saisie etait perdu.
+async function handleFileDrop(e) {
   const fichiers = [...((e.dataTransfer || e.clipboardData || {}).files || [])];
-  const image = fichiers.find(f => f.type.startsWith('image/'));
-  if (!image) return;
+  if (!fichiers.length) return;
   e.preventDefault();
-  try { insertImageInEditor(await uploadImage(image)); } catch (err) { alert(err.message); }
+  await insertFiles(fichiers);
 }
+const handleImageDrop = handleFileDrop;
 
 // --- Page d'un document (visionneuse) ------------------------------------------------
 async function openDocument(id) {
@@ -2551,6 +2641,7 @@ async function openDocument(id) {
     currentArticleId = null;
     currentDocId = id;
     showPage();
+    treeReveal('doc', id);
     if (location.hash.toUpperCase() !== '#' + doc.ref) history.replaceState(null, '', '#' + doc.ref);
     renderDocumentPage(doc);
   } catch (e) { alert(e.message); }
@@ -2683,6 +2774,54 @@ function setView(vue) {
 
 function showPage() { setView('page'); }
 
+// Glisser-deposer des fichiers sur la liste : le moyen le plus simple
+// d'importer. Des fichiers .md deviennent des articles (avec les images et PDF
+// deposes en meme temps) ; tout autre fichier (PDF, image, bureautique...)
+// devient un document de la bibliotheque, dans la categorie affichee.
+async function quickAddDocuments(files) {
+  const cid = typeof currentFilter.catId === 'number' ? currentFilter.catId : null;
+  const ok = []; const erreurs = [];
+  for (const file of files) {
+    if (file.size > MAX_DOC_MO * 1024 * 1024) { erreurs.push(file.name + ' (plus de ' + MAX_DOC_MO + ' Mo)'); continue; }
+    try {
+      const doc = await api('/api/documents', {
+        method: 'POST',
+        body: JSON.stringify({ name: file.name, dataBase64: await readFileAsDataURL(file), categoryId: cid })
+      });
+      ok.push(doc);
+    } catch (e) { erreurs.push(file.name + ' (' + e.message + ')'); }
+  }
+  await loadAll();
+  if (ok.length === 1 && !erreurs.length) { openDocument(ok[0].id); return; }
+  let msg = ok.length + ' document(s) ajouté(s)' + (cid ? ' dans « ' + catPath(cid) + ' »' : '') + '.';
+  if (erreurs.length) msg += '\nNon importés : ' + erreurs.join(', ') + '.';
+  alert(msg);
+}
+
+function setupListDrop() {
+  const zone = document.getElementById('list-panel');
+  if (!zone) return;
+  const avecFichiers = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  zone.addEventListener('dragover', (e) => {
+    if (!avecFichiers(e) || !canWrite()) return;
+    e.preventDefault();
+    zone.classList.add('drop-files');
+  });
+  zone.addEventListener('dragleave', (e) => {
+    if (!zone.contains(e.relatedTarget)) zone.classList.remove('drop-files');
+  });
+  zone.addEventListener('drop', (e) => {
+    zone.classList.remove('drop-files');
+    if (!avecFichiers(e) || !canWrite()) return;
+    e.preventDefault();
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
+    if (files.some(f => /\.(md|markdown)$/i.test(f.name))) importMarkdownFiles(files);
+    else quickAddDocuments(files);
+  });
+}
+setupListDrop();
+
 function showList() {
   setView('liste');
   document.getElementById('article-view').innerHTML = '';
@@ -2800,6 +2939,12 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     ['sommaire', 'contenu', 'graphe', 'historique', 'entretien', 'corbeille', 'utilisateurs'].forEach(t => {
       document.getElementById('tab-' + t).style.display = t === btn.dataset.tab ? '' : 'none';
     });
+    // L'arborescence accompagne le Sommaire et les pages ; les autres onglets
+    // (graphe, historique, administration...) gardent toute la largeur.
+    const avecArbre = btn.dataset.tab === 'sommaire' || btn.dataset.tab === 'contenu';
+    document.getElementById('bdc-layout').style.display = avecArbre ? '' : 'none';
+    document.getElementById('sidebar-filters').style.display = btn.dataset.tab === 'contenu' ? '' : 'none';
+    renderSidebar();
     if (btn.dataset.tab === 'sommaire') loadSummary().catch(e => alert(e.message));
     if (btn.dataset.tab === 'graphe') renderGraph();
     if (btn.dataset.tab === 'historique') loadHistory().catch(e => alert(e.message));
@@ -2839,8 +2984,8 @@ document.getElementById('btn-md-image').addEventListener('click', pickAndInsertI
 // coller ou glisser-deposer une image dans l'un ou l'autre editeur
 ['f-contenu', 'f-contenu-md'].forEach(id => {
   const zone = document.getElementById(id);
-  zone.addEventListener('paste', handleImageDrop);
-  zone.addEventListener('drop', handleImageDrop);
+  zone.addEventListener('paste', handleFileDrop);
+  zone.addEventListener('drop', handleFileDrop);
   zone.addEventListener('dragover', (e) => e.preventDefault());
 });
 document.getElementById('btn-toggle-preview').addEventListener('click', () => {
@@ -3017,6 +3162,8 @@ function quickJumpBuildItems(query) {
     pushAction('Nouvel article', 'Créer une nouvelle fiche', () => { goToTab('contenu'); startArticleEdit(null); });
     pushAction('Ajouter un document', 'Déposer un fichier (PDF…)', () => { goToTab('contenu'); startDocEdit(null); });
   }
+  if (canWrite()) pushAction('Note rapide', 'Capturer une idée sans rien ranger (touche c)', () => openQuickCapture());
+  pushAction('Note du jour', 'Ouvrir ou créer le journal d\u2019aujourd\u2019hui (touche j)', () => openDailyNote());
   pushAction('Ouvrir le graphe des liens', 'Vue interactive', () => goToTab('graphe'));
   if (canWrite()) pushAction('Rapport d’entretien', 'Liens morts et revues', () => goToTab('entretien'));
   if (q.length >= 2) {
@@ -3171,7 +3318,6 @@ document.getElementById('btn-cancel-doc').addEventListener('click', () => {
   if (editingDocId) openDocument(editingDocId); else showList();
 });
 document.getElementById('btn-cat-save').addEventListener('click', saveCat);
-document.getElementById('btn-cat-reset').addEventListener('click', () => { editingCatId = null; fillCatForm(); });
 document.getElementById('btn-close-cats').addEventListener('click', () => {
   document.getElementById('modal-cats').classList.remove('open');
 });
@@ -3259,6 +3405,7 @@ wireTagInput('d-tags', 'd-tags-chips', 'd-tags-entry');
     if (canWrite()) {
       document.getElementById('tab-maint').style.display = '';
       if (homeNewBtn) homeNewBtn.style.display = '';
+      document.getElementById('btn-quick-capture').style.display = '';
     }
     if (isAdmin()) {
       document.getElementById('tab-users').style.display = '';
@@ -3270,6 +3417,7 @@ wireTagInput('d-tags', 'd-tags-chips', 'd-tags-entry');
     await loadAll();
     await loadSummary();
     openFromHash();   // adresse partageable du type #ART-0007
+    if (setupShouldOpen()) openSetupAssistant();   // premier lancement (setup.js)
   } catch (e) {
     // redirection deja geree par api() en cas de 401
   }

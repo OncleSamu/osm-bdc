@@ -1,30 +1,40 @@
 # OSM-BDC - Deploiement autonome (SANS OSM-ANNUAIRE)
-# Usage :
-#   mkdir -p data && sudo chown -R 1000:1000 data
-#   docker compose -f docker-compose.standalone.yml up -d --build
 #
-# Premier compte cree automatiquement dans ./data/users.json :
-#   Identifiant : admin
-#   Mot de passe : ChangeMoi123!  (a changer immediatement apres connexion)
+# Installation en une commande, sans rien preparer sur l'hote :
+#   docker compose -f docker-compose.standalone.yml up -d
+# puis ouvrir http://<serveur>:3005 et se connecter avec admin / ChangeMoi123! :
+# l'assistant de premier lancement demande aussitot le nom de la base et un
+# nouveau mot de passe.
+#
+# - Image : prete a l'emploi (ghcr.io/onclesamu/osm-bdc). Pour construire depuis
+#   ce depot a la place : docker compose -f docker-compose.standalone.yml up -d --build
+# - Donnees : volume Docker nomme "osm-bdc-data" (pas de dossier hote a creer
+#   ni de chown). Sauvegarde du volume : voir README, section Sauvegarde.
+# - Secret de session : genere au premier demarrage et conserve dans le volume
+#   (/data/.session-secret). SESSION_SECRET reste possible pour l'imposer.
 
 services:
   osm-bdc:
+    image: ghcr.io/onclesamu/osm-bdc:latest
     build: .
+    pull_policy: missing
     container_name: osm-bdc
     ports:
       - "3005:3000"
     volumes:
-      - ./data:/data
+      - osm-bdc-data:/data
     environment:
       - NODE_ENV=production
       - OSM_STANDALONE=1
-      # A definir imperativement avant une mise en service reelle :
+      # Facultatif : impose le secret de session (sinon genere et conserve).
       # - SESSION_SECRET=une-longue-chaine-aleatoire
-      # Nom affiche dans l'en-tete et les exports PDF :
-      # - APP_TITLE=Ma base de connaissance
       # Retention et sauvegardes (valeurs par defaut indiquees) :
       # - BACKUP_KEEP=14
       # - TRASH_RETENTION_DAYS=30
       # Derriere un reverse proxy HTTPS :
       # - TRUST_PROXY=1
     restart: unless-stopped
+
+volumes:
+  osm-bdc-data:
+    name: osm-bdc-data   # meme volume que la commande docker run du README

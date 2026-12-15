@@ -62,9 +62,16 @@ function estVisible(win, el) {
 function goTo(win, doc, titre) {
   const btn = doc.querySelector('.tab-btn[data-tab="sommaire"]');
   btn.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  // l'article peut etre dans une branche repliee : on passe par le filtre de
+  // l'arborescence, qui deplie tout ce qui correspond, puis on le vide.
   return new Promise(r => setTimeout(() => {
-    const lien = [...doc.querySelectorAll('#summary-tree [data-sart]')].find(a => a.textContent.includes(titre));
+    const filtre = doc.getElementById('tree-filter');
+    filtre.value = titre;
+    filtre.dispatchEvent(new win.Event('input', { bubbles: true }));
+    const lien = [...doc.querySelectorAll('#cat-list [data-tree-art]')].find(a => a.textContent.includes(titre));
     lien.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+    filtre.value = '';
+    filtre.dispatchEvent(new win.Event('input', { bubbles: true }));
     r();
   }, 400));
 }
@@ -223,20 +230,20 @@ function placerCurseurDebut(win, el) {
   // --- onglet Sommaire -------------------------------------------------------
   check('sommaire : totaux affiches',
     /4 article\(s\), 2 document\(s\)/.test(txt('#summary-totals')), txt('#summary-totals'));
-  check('sommaire : arborescence rendue',
-    /Sécurité/.test(txt('#summary-tree')) && /PSSI/.test(txt('#summary-tree')));
+  check('sommaire : arborescence laterale visible depuis le sommaire',
+    estVisible(win, $('#cat-list')) && /Sécurité/.test(txt('#cat-list')) && /PSSI/.test(txt('#cat-list')));
   check('sommaire : article epingle mis en avant', /Guide de sauvegarde/.test(txt('#summary-pinned')));
   check('sommaire : mes articles (auteur courant)',
     /Article cible/.test(txt('#summary-mine')) && /Guide de sauvegarde/.test(txt('#summary-mine')));
   check('sommaire : modifies recemment', doc.querySelectorAll('#summary-recent .sum-item').length === 4);
 
   // --- navigation vers un article via le sommaire ---------------------------
-  const lien = [...doc.querySelectorAll('#summary-tree [data-sart]')]
+  const lien = [...doc.querySelectorAll('#cat-list [data-tree-art]')]
     .find(a => a.textContent.includes('Guide de sauvegarde'));
   lien.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(600);
 
-  check('clic depuis le sommaire : onglet Articles actif',
+  check('clic dans l\'arborescence : onglet Articles actif',
     $('.tab-btn[data-tab="contenu"]').classList.contains('active'));
   check('fiche article affichee', /Guide de sauvegarde/.test(txt('#article-view')));
   check('fil d\'Ariane cliquable', doc.querySelectorAll('#article-view .breadcrumb a[data-bcat]').length === 2);
@@ -496,6 +503,20 @@ function placerCurseurDebut(win, el) {
     /!\[schema\.png\]\(\/api\/attachments\//.test($('#f-contenu-md').value), $('#f-contenu-md').value);
   check('image visible dans l\'apercu', !!$('#md-preview-body img'));
 
+  // PDF dans un article : apercu integre pour ![nom](x.pdf) ou un lien seul sur sa ligne
+  const zonePdf = win.document.createElement('div');
+  zonePdf.innerHTML = '<p><img src="/api/attachments/1-2-proc.pdf" alt="Procédure"></p>' +
+    '<p><a href="/api/attachments/1-3-plan.pdf">Plan</a></p>' +
+    '<p>Voir <a href="/api/attachments/1-4-x.pdf">ce PDF</a> dans le texte.</p>' +
+    '<p><a href="https://exemple.org/y.pdf">externe</a></p>';
+  win.decoratePdfEmbeds(zonePdf);
+  const cadres = [...zonePdf.querySelectorAll('.pdf-embed iframe')].map(f => f.getAttribute('src'));
+  check('PDF : apercu integre pour l\'image PDF et le lien seul, pas pour un lien dans une phrase ni externe',
+    cadres.length === 2 && cadres[0].startsWith('/api/attachments/1-2-proc.pdf') &&
+    cadres[1].startsWith('/api/attachments/1-3-plan.pdf'), JSON.stringify(cadres));
+  check('PDF : libelle repris du texte alternatif',
+    zonePdf.querySelector('.pdf-embed-title').textContent === 'Procédure');
+
   // --- edition dans la page (et non dans une fenetre modale) ---------------------
   check('aucune fenetre modale d\'edition dans la page',
     !$('#modal-article') && !$('#modal-doc'));
@@ -529,8 +550,9 @@ function placerCurseurDebut(win, el) {
   if (suggestion) {
     suggestion.dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     await wait(200);
-    check('autocompletion : reference inseree dans le texte',
-      /\[\[ART-\d+\]\]$/.test(zoneAc.value.trim()), zoneAc.value.slice(-30));
+    // facon Obsidian : le TITRE est insere ([[Nom de la page]]), plus la reference
+    check('autocompletion : lien par titre insere dans le texte',
+      /\[\[Article [^\]]+\]\]$/.test(zoneAc.value.trim()), zoneAc.value.slice(-30));
   }
 
   // enregistrement : retour direct sur la page de l'article
@@ -1205,6 +1227,384 @@ function placerCurseurDebut(win, el) {
   const dOpt = win.diffLines('A\nB\nC\nD', 'A\nB2\nC\nD');
   check('diffLines : prefixe/suffixe communs et ligne modifiee exacts',
     dOpt.map(x => x.t + x.l).join('|') === '=A|-B|+B2|=C|=D', dOpt.map(x => x.t + x.l).join('|'));
+
+  // --- Arborescence unique (tree.js) ------------------------------------------
+  // Un seul arbre, categories + articles + documents, gere sur place.
+  const ev = (el, type, init) => el.dispatchEvent(new win.MouseEvent(type, Object.assign({ bubbles: true, cancelable: true }, init || {})));
+  const treeRow = (type, label) => [...doc.querySelectorAll('#cat-list .tree-row[data-tree-type="' + type + '"]')]
+    .find(r => r.querySelector('.cat-label') && r.querySelector('.cat-label').textContent === label);
+  doc.querySelector('.tab-btn[data-tab="sommaire"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+  win.localStorage.removeItem('osm-bdc.tree.open');
+  $('#tree-collapse-all').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('arbre : tout replier masque les pages', !doc.querySelector('#cat-list .tree-leaf[data-tree-art]'));
+  ev(treeRow('cat', 'Sécurité').querySelector('.branch-toggle'), 'click');
+  await wait(50);
+  check('arbre : deplier une categorie montre ses pages et sous-categories',
+    !!treeRow('art', 'Article cible') && !!treeRow('cat', 'PSSI'));
+  check('arbre : le chevron seul ne change pas d\'onglet',
+    $('.tab-btn[data-tab="sommaire"]').classList.contains('active'));
+  check('arbre : sous-categorie et pages indentees sous leur parent',
+    parseInt(treeRow('art', 'Article cible').style.paddingLeft, 10) > parseInt(treeRow('cat', 'Sécurité').style.paddingLeft, 10));
+
+  // filtre sans accents
+  $('#tree-filter').value = 'securite';
+  $('#tree-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+  check('arbre : filtre sans accents garde la branche et son contenu',
+    !!treeRow('cat', 'Sécurité') && !!treeRow('art', 'Article cible'));
+  $('#tree-filter').value = 'zzzz-introuvable';
+  $('#tree-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+  check('arbre : filtre sans resultat le dit', /Rien ne correspond/.test(txt('#cat-list')));
+  $('#tree-filter').value = '';
+  $('#tree-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+
+  // ouvrir une page depuis l'arbre : surlignee, branche depliee
+  $('#tree-collapse-all').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  const cibleArt = win.eval('ARTICLES').find(a => a.titre === 'Article cible');
+  win.location.hash = '#' + cibleArt.ref;
+  await wait(500);
+  const actif = doc.querySelector('#cat-list .tree-leaf.active');
+  check('arbre : page ouverte surlignee et sa branche depliee',
+    !!actif && /Article cible/.test(actif.textContent), actif ? actif.textContent : 'aucune');
+
+  // menu contextuel (clic droit)
+  ev(treeRow('cat', 'Sécurité'), 'contextmenu', { clientX: 40, clientY: 40 });
+  await wait(30);
+  const menuTxt = txt('#tree-menu');
+  check('arbre : clic droit ouvre le menu de categorie',
+    $('#tree-menu').style.display === 'block' && /Nouvel article ici/.test(menuTxt) &&
+    /Nouvelle sous-catégorie/.test(menuTxt) && /Renommer/.test(menuTxt) && /Propriétés et accès/.test(menuTxt));
+  check('arbre : suppression grisee pour une categorie non vide',
+    [...doc.querySelectorAll('#tree-menu .tree-menu-item')].find(b => /Supprimer/.test(b.textContent)).disabled === true);
+  doc.body.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  check('arbre : un clic ailleurs ferme le menu', $('#tree-menu').style.display === 'none');
+
+  // creer une sous-categorie en ligne depuis le menu
+  ev(treeRow('cat', 'Sécurité'), 'contextmenu', { clientX: 40, clientY: 40 });
+  ev([...doc.querySelectorAll('#tree-menu .tree-menu-item')].find(b => /Nouvelle sous-catégorie/.test(b.textContent)), 'click');
+  await wait(30);
+  const creation = $('#cat-list .tree-create-input');
+  check('arbre : saisie en ligne d\'une nouvelle sous-categorie', !!creation);
+  creation.value = 'Procédures réseau';
+  creation.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait(500);
+  const nouvelle = win.eval('CATEGORIES').find(c => c.name === 'Procédures réseau');
+  check('arbre : sous-categorie creee au bon endroit',
+    !!nouvelle && nouvelle.parentId === win.eval('CATEGORIES').find(c => c.name === 'Sécurité').id);
+
+  // renommer en ligne (F2)
+  const ligneNouvelle = treeRow('cat', 'Procédures réseau');
+  ligneNouvelle.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+  await wait(30);
+  const renom = $('#cat-list .tree-rename-input');
+  check('arbre : F2 passe la ligne en renommage', !!renom && renom.value === 'Procédures réseau');
+  renom.value = 'Réseau';
+  renom.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait(500);
+  check('arbre : categorie renommee', win.eval('CATEGORIES').some(c => c.name === 'Réseau') && !!treeRow('cat', 'Réseau'));
+
+  // Echap annule un renommage
+  treeRow('art', 'Article cible').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'F2', bubbles: true }));
+  await wait(30);
+  $('#cat-list .tree-rename-input').value = 'Ne doit pas rester';
+  $('#cat-list .tree-rename-input').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await wait(300);
+  check('arbre : Echap annule le renommage', win.eval('ARTICLES').some(a => a.titre === 'Article cible'));
+
+  // glisser-deposer : une page vers une autre categorie, puis une categorie vers la racine
+  const dnd = (src, dst) => {
+    const mk = (t) => { const e = new win.Event(t, { bubbles: true, cancelable: true }); return e; };
+    src.dispatchEvent(mk('dragstart'));
+    dst.dispatchEvent(mk('dragover'));
+    dst.dispatchEvent(mk('drop'));
+  };
+  dnd(treeRow('art', 'Article cible'), treeRow('cat', 'Réseau'));
+  await wait(500);
+  const reseauId = win.eval('CATEGORIES').find(c => c.name === 'Réseau').id;
+  check('arbre : glisser une page dans une categorie la deplace',
+    win.eval('ARTICLES').find(a => a.titre === 'Article cible').categoryId === reseauId);
+  const secuId = win.eval('CATEGORIES').find(c => c.name === 'Sécurité').id;
+  dnd(treeRow('cat', 'Sécurité'), treeRow('cat', 'Réseau'));
+  await wait(400);
+  check('arbre : une categorie ne peut pas aller dans sa propre sous-categorie',
+    (win.eval('CATEGORIES').find(c => c.id === secuId).parentId || null) === null);
+  dnd(treeRow('cat', 'Réseau'), $('#cat-list [data-tree-root]'));
+  await wait(500);
+  check('arbre : glisser une categorie sur la zone racine la remonte',
+    (win.eval('CATEGORIES').find(c => c.id === reseauId).parentId || null) === null);
+  // remise en place pour la suite
+  await win.treeMove('art', win.eval('ARTICLES').find(a => a.titre === 'Article cible').id, secuId);
+  await win.deleteCat(reseauId);
+  await wait(300);
+  check('arbre : categorie vide supprimee depuis l\'arbre', !win.eval('CATEGORIES').some(c => c.id === reseauId));
+
+  // l'arbre n'accompagne que le Sommaire et les pages
+  doc.querySelector('.tab-btn[data-tab="graphe"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  check('arbre : masque sur l\'onglet Graphe (pleine largeur)', !estVisible(win, $('#bdc-sidebar')));
+  doc.querySelector('.tab-btn[data-tab="contenu"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  check('arbre : visible sur Articles et documents, avec les filtres de liste',
+    estVisible(win, $('#bdc-sidebar')) && estVisible(win, $('#sidebar-filters')));
+  check('arbre : plus de fenetre "Gerer les categories" ni de second arbre au sommaire',
+    !$('#btn-edit-cats') && !$('#summary-tree') && !$('#cats-tree'));
+
+  // --- Liens par titre [[Nom de la page]] ---------------------------------------
+  const apiW = win.eval('api');
+  const pageWiki = await apiW('/api/articles', { method: 'POST', body: JSON.stringify({
+    titre: 'Page wiki front', format: 'markdown', statut: 'publie',
+    contenu: 'Voir [[article cible]] et [[Page inexistante]].' }) });
+  await win.eval('loadAll')();
+  win.openArticle(pageWiki.id);
+  await wait(500);
+  const liens = [...doc.querySelectorAll('#article-view .article-content a.internal-link')];
+  const bon = liens.find(a => /Article cible/i.test(a.textContent));
+  const mort = liens.find(a => /Page inexistante/.test(a.textContent));
+  check('lien par titre : resolu vers la page (casse ignoree)',
+    !!bon && !bon.classList.contains('broken') && /^#ART-/.test(bon.getAttribute('href')), bon ? bon.outerHTML : 'absent');
+  check('lien par titre : page absente signalee a creer', !!mort && mort.classList.contains('broken'));
+  mort.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  check('lien par titre : clic sur une page absente ouvre sa creation, titre pre-rempli',
+    estVisible(win, $('#edit-panel')) && $('#f-titre').value === 'Page inexistante');
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  check('autocompletion [[ : propose une nouvelle page pour un titre inconnu',
+    win.eval('acCandidats')('Sujet inédit').some(c => c.nouvelle && c.titre === 'Sujet inédit'));
+  check('autocompletion [[ : insere le titre plutot que la reference',
+    win.eval('acLienPour')({ ref: 'ART-0001', titre: 'Article cible' }) === '[[Article cible]]');
+  win.location.hash = '#page/' + encodeURIComponent('article cible');
+  await wait(500);
+  check('adresse #page/<titre> ouvre la page', /Article cible/.test(txt('#article-view h2, #article-view h1')) ||
+    /Article cible/.test(txt('#article-view')));
+  await apiW('/api/articles/' + pageWiki.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
+  // --- Voisinage : mini-graphe local et mentions non liees ----------------------
+  const mk = (b) => apiW('/api/articles', { method: 'POST', body: JSON.stringify(Object.assign({ format: 'markdown', statut: 'publie' }, b)) });
+  const pol = await mk({ titre: 'Politique de rotation', contenu: 'Voir [[Article cible]].' });
+  const cite = await mk({ titre: 'Page qui cite', contenu: 'Appliquer la [[Politique de rotation]].' });
+  const mentionne = await mk({ titre: 'Page qui mentionne', contenu: 'Il faut relire la politique de rotation chaque année.\n\n| a | politique de rotation |' });
+  await win.eval('loadAll')();
+  win.openArticle(pol.id);
+  await wait(500);
+  const noeuds = [...doc.querySelectorAll('#article-connections .lg-node[data-lg-id]')].map(n => n.textContent);
+  check('voisinage : mini-graphe avec pages citees et citantes',
+    noeuds.some(t => /Article cible/.test(t)) && noeuds.some(t => /Page qui cite/.test(t)) && noeuds.length === 2, noeuds.join(' / '));
+  check('voisinage : la page courante au centre', /Politique de rotation/.test(txt('#article-connections .lg-self')));
+  check('mentions non liees : page qui ecrit le titre sans lien listee, pas celle qui lie',
+    /Page qui mentionne/.test(txt('#article-connections .conn-mentions')) &&
+    !/Page qui cite/.test(txt('#article-connections .conn-mentions')));
+  const lier = $('#article-connections [data-mention-link="' + mentionne.id + '"]');
+  lier.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(800);
+  const apres = await apiW('/api/articles/' + mentionne.id);
+  check('mentions non liees : « Lier » transforme la premiere mention (hors tableau)',
+    apres.contenu.startsWith('Il faut relire la [[Politique de rotation|politique de rotation]] chaque') &&
+    /\| politique de rotation \|/.test(apres.contenu), apres.contenu);
+  check('mentions non liees : la page liee sort de la liste',
+    !$('#article-connections .conn-mentions') &&
+    [...doc.querySelectorAll('#article-connections .lg-node')].some(n => /Page qui mentionne/.test(n.textContent)));
+  const lgNode = [...doc.querySelectorAll('#article-connections .lg-node[data-lg-id]')].find(n => /Page qui cite/.test(n.textContent));
+  lgNode.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('voisinage : clic sur un noeud ouvre la page', /Page qui cite/.test(txt('#article-view')) &&
+    doc.querySelector('#cat-list .tree-leaf.active') && /Page qui cite/.test(doc.querySelector('#cat-list .tree-leaf.active').textContent));
+  for (const a of [pol, cite, mentionne]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
+  // --- Deux pages cote a cote ---------------------------------------------------
+  const pA = await mk({ titre: 'Procédure A', contenu: 'Voir [[Procédure B]].' });
+  const pB = await mk({ titre: 'Procédure B', contenu: 'Puis [[Procédure C]].' });
+  const pC = await mk({ titre: 'Procédure C', contenu: 'Fin.' });
+  await win.eval('loadAll')();
+  win.openArticle(pA.id);
+  await wait(500);
+  const lienB = [...doc.querySelectorAll('#article-body a.internal-link')].find(a => /Procédure B/.test(a.textContent));
+  lienB.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+  await wait(300);
+  check('cote a cote : Maj+clic ouvre la page liee a cote, la page principale reste',
+    estVisible(win, $('#side-pane')) && /Procédure B/.test(txt('#side-pane .side-pane-title')) &&
+    /Procédure A/.test(txt('#article-view')) && $('#tab-contenu').classList.contains('has-side'));
+  const lienC = [...doc.querySelectorAll('#side-pane a.internal-link')].find(a => /Procédure C/.test(a.textContent));
+  lienC.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(300);
+  check('cote a cote : un lien du panneau navigue dans le panneau',
+    /Procédure C/.test(txt('#side-pane .side-pane-title')) && /Procédure A/.test(txt('#article-view')));
+  doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await wait(100);
+  check('cote a cote : Echap ferme le panneau', !estVisible(win, $('#side-pane')) && !$('#tab-contenu').classList.contains('has-side'));
+  ev(treeRow('art', 'Procédure B'), 'contextmenu', { clientX: 40, clientY: 40 });
+  ev([...doc.querySelectorAll('#tree-menu .tree-menu-item')].find(b => /Ouvrir à côté/.test(b.textContent)), 'click');
+  await wait(300);
+  check('cote a cote : « Ouvrir à côté » depuis l\'arborescence', /Procédure B/.test(txt('#side-pane .side-pane-title')));
+  $('#side-pane-promote').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('cote a cote : « Ouvrir ici » bascule la page dans la vue principale',
+    !estVisible(win, $('#side-pane')) && /Procédure B/.test(txt('#article-view')));
+  for (const a of [pA, pB, pC]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
+  // --- Notes : capture rapide et note du jour ----------------------------------
+  check('notes : bouton « Note rapide » visible pour un redacteur', estVisible(win, $('#btn-quick-capture')));
+  doc.body.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+  await wait(100);
+  check('notes : la touche c ouvre la capture rapide', $('#modal-capture').classList.contains('open'));
+  $('#capture-text').value = '# Idée : automatiser les sauvegardes\nVoir avec [[Article cible]].';
+  $('#capture-text').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+  await wait(900);
+  const noteArt = win.eval('ARTICLES').find(a => a.titre === 'Idée : automatiser les sauvegardes');
+  const inbox = noteArt && win.eval('catPath')(noteArt.categoryId);
+  check('notes : capture enregistree, titre tire de la premiere ligne, rangee dans la boite de reception',
+    !!noteArt && inbox === 'Notes > Boîte de réception' && noteArt.statut === 'brouillon' &&
+    noteArt.contenu === 'Voir avec [[Article cible]].', noteArt ? inbox + ' / ' + noteArt.contenu : 'absente');
+  check('notes : fenetre de capture refermee', !$('#modal-capture').classList.contains('open'));
+  const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const hier = new Date(Date.now() - 86400000);
+  const jHier = await apiW('/api/articles', { method: 'POST', body: JSON.stringify({ titre: 'Journal ' + iso(hier), format: 'markdown', statut: 'publie', contenu: 'x' }) });
+  await win.eval('loadAll')();
+  await win.openDailyNote();
+  await wait(600);
+  const jour = win.eval('ARTICLES').find(a => a.titre === 'Journal ' + iso(new Date()));
+  check('notes : note du jour creee dans Notes > Journal et ouverte en edition',
+    !!jour && win.eval('catPath')(jour.categoryId) === 'Notes > Journal' && estVisible(win, $('#edit-panel')) &&
+    $('#f-titre').value === jour.titre);
+  check('notes : la note du jour renvoie a la precedente', !!jour && jour.contenu.includes('[[Journal ' + iso(hier) + ']]'));
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  const avantNb = win.eval('ARTICLES').length;
+  await win.openDailyNote();
+  await wait(500);
+  check('notes : un second appel ouvre la meme note sans doublon',
+    win.eval('ARTICLES').length === avantNb && /Journal/.test(txt('#article-view')));
+  for (const a of [noteArt, jour, jHier]) if (a) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
+  // --- Procedures : responsable et executions ----------------------------------
+  const proc = await mk({ titre: 'Procédure de bascule', responsable: 'Équipe réseau',
+    contenu: '## Étapes\n\n- [ ] Prévenir les équipes\n- [ ] Basculer le lien\n- [ ] Vérifier' });
+  await win.eval('loadAll')();
+  win.openArticle(proc.id);
+  await wait(600);
+  check('procedure : responsable affiche sur la page', /responsable : Équipe réseau/.test(txt('#article-view')));
+  check('procedure : bouton de demarrage avec le nombre d\'etapes', /Démarrer une exécution \(3 étapes\)/.test(txt('#article-executions')));
+  $('#btn-exec-start').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(500);
+  check('procedure : execution en cours avec ses 3 etapes', doc.querySelectorAll('#article-executions [data-exec-step]').length === 3);
+  const cb0 = $('#article-executions [data-exec-step="0"]');
+  cb0.checked = true;
+  cb0.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await wait(500);
+  check('procedure : etape cochee tracee (qui)', /Administrateur/.test(txt('#article-executions .exec-step.done')) &&
+    /1 \/ 3/.test(txt('#article-executions .exec-count')));
+  const avantContenu = (await apiW('/api/articles/' + proc.id)).contenu;
+  check('procedure : le texte de la procedure n\'est pas modifie', /- \[ \] Prévenir les équipes/.test(avantContenu));
+  [...doc.querySelectorAll('#article-executions [data-exec-close]')].find(b => b.dataset.execClose === 'terminee')
+    .dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(600);
+  check('procedure : execution terminee archivee dans l\'historique',
+    /Historique des exécutions \(1\)/.test(txt('#article-executions')) && /Terminée incomplète/.test(txt('#article-executions')) &&
+    !!$('#btn-exec-start'));
+  win.startArticleEdit(win.eval('ARTICLES').find(a => a.id === proc.id));
+  await wait(200);
+  check('procedure : champ responsable pre-rempli en edition', $('#f-responsable').value === 'Équipe réseau');
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  await apiW('/api/articles/' + proc.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
+  // --- Integrations ![[...]] -----------------------------------------------------
+  const src = await mk({ titre: 'Prérequis communs', contenu: '## Accès\n\nCompte d\'administration requis.\n\n## Règles\n\n- [ ] Prévenir\n\n## Annexe\n\nTexte annexe.' });
+  const hote = await mk({ titre: 'Procédure hôte', contenu: '## Intro\n\nAvant tout :\n\n![[Prérequis communs#Règles]]\n\nEt aussi ![[prérequis communs|Rappel]]\n\n![[Page fantôme]]' });
+  const boucle = await mk({ titre: 'Page en boucle', contenu: '![[Page en boucle]]' });
+  await win.eval('loadAll')();
+  win.openArticle(hote.id);
+  await wait(500);
+  const embeds = [...doc.querySelectorAll('#article-body .embed')];
+  check('integration : trois blocs integres', embeds.length === 3, String(embeds.length));
+  check('integration : une section seule (titre et contenu, sans la suite)',
+    /Règles/.test(embeds[0].textContent) && /Prévenir/.test(embeds[0].textContent) &&
+    !/Annexe/.test(embeds[0].textContent) && !/Accès/.test(embeds[0].textContent));
+  check('integration : page entiere avec sa legende, titre insensible a la casse',
+    /Rappel/.test(embeds[1].querySelector('.embed-head').textContent) && /Annexe/.test(embeds[1].textContent));
+  check('integration : cible absente signalee', embeds[2].classList.contains('embed-missing') && /Page fantôme/.test(embeds[2].textContent));
+  check('integration : les titres integres ne polluent pas le sommaire de l\'article',
+    !/Annexe/.test(txt('#article-toc')));
+  check('integration : les cases integrees sont en lecture seule', !!embeds[0].querySelector('li.task-item input[disabled]'));
+  embeds[1].querySelector('.embed-source').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('integration : le titre du bloc ouvre la source', /Prérequis communs/.test(txt('#article-view h1')));
+  win.openArticle(boucle.id);
+  await wait(400);
+  check('integration : une page qui s\'integre elle-meme ne boucle pas', /boucle/.test(txt('#article-body .embed-missing')));
+  for (const a of [src, hote, boucle]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
+  // --- Proprietes et vue tableau ---------------------------------------------------
+  win.startArticleEdit(null);
+  await wait(200);
+  $('#f-titre').value = 'Serveur web';
+  $('#btn-prop-add').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  $('#btn-prop-add').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  const pr = doc.querySelectorAll('#f-props .prop-row');
+  pr[0].querySelector('.prop-key').value = 'Criticité'; pr[0].querySelector('.prop-val').value = 'Haute';
+  pr[1].querySelector('.prop-key').value = 'Système'; pr[1].querySelector('.prop-val').value = 'Debian 12';
+  await win.saveArticle(false);
+  await wait(600);
+  const srvA = win.eval('ARTICLES').find(a => a.titre === 'Serveur web');
+  check('proprietes : saisies dans le formulaire et enregistrees',
+    !!srvA && srvA.proprietes['Criticité'] === 'Haute' && srvA.proprietes['Système'] === 'Debian 12');
+  check('proprietes : affichees en tete de page', /Criticité\s*Haute/.test(txt('#article-view .props-view')));
+  const srvB = await mk({ titre: 'Serveur base', proprietes: { 'Criticité': 'Basse', 'Système': 'Rocky 9' } });
+  await win.eval('loadAll')();
+  win.selectCategory('__none__');
+  await wait(200);
+  if (!win.eval('listTable')) $('#btn-list-table').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(200);
+  const entetes = [...doc.querySelectorAll('.table-props th')].map(th => th.textContent);
+  check('vue tableau : une colonne par propriete', entetes.some(t => /Criticité/.test(t)) && entetes.some(t => /Système/.test(t)), entetes.join('|'));
+  [...doc.querySelectorAll('.table-props th')].find(th => /Criticité/.test(th.textContent))
+    .dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(100);
+  const premieres = () => [...doc.querySelectorAll('.table-props tbody tr[data-table-art] .cell-title')].map(td => td.textContent);
+  check('vue tableau : tri par propriete (vides en bas)', premieres()[0] === 'Serveur base' && premieres()[1] === 'Serveur web', premieres().join('|'));
+  $('#table-filter').value = 'debian';
+  $('#table-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+  await wait(100);
+  check('vue tableau : filtre sur toutes les colonnes', premieres().length === 1 && premieres()[0] === 'Serveur web', premieres().join('|'));
+  $('#table-filter').value = '';
+  $('#table-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+  doc.querySelector('.table-props tbody tr[data-table-art]').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(400);
+  check('vue tableau : clic sur une ligne ouvre la page', estVisible(win, $('#article-view')));
+  $('#btn-list-table').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  for (const a of [srvA, srvB]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
+  // Assistant de premier lancement (setup.js) : la logique d'ouverture et de
+  // validation est testee ici ; l'enregistrement reel (mode autonome) l'est
+  // dans le navigateur et par tests/test-api.sh (POST /api/me/password).
+  check('premier lancement : ferme hors mode autonome', !win.eval('setupShouldOpen()') && !$('#modal-setup').classList.contains('open'));
+  win.eval("ME.authMode = 'standalone'; ME.defaultPassword = true;");
+  check('premier lancement : prevu pour l\'admin autonome au mot de passe par defaut', !!win.eval('setupShouldOpen()'));
+  win.eval('openSetupAssistant()');
+  check('premier lancement : la fenetre s\'ouvre', $('#modal-setup').classList.contains('open'));
+  $('#setup-pass').value = 'court'; $('#setup-confirm').value = 'court';
+  $('#btn-setup-save').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('premier lancement : mot de passe trop court refuse', /8 caract/.test(txt('#setup-error')), txt('#setup-error'));
+  $('#setup-pass').value = 'LongEtSur2026!'; $('#setup-confirm').value = 'Different2026!';
+  $('#btn-setup-save').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('premier lancement : confirmation differente refusee', /correspondent pas/.test(txt('#setup-error')), txt('#setup-error'));
+  $('#setup-pass').value = 'ChangeMoi123!'; $('#setup-confirm').value = 'ChangeMoi123!';
+  $('#btn-setup-save').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(50);
+  check('premier lancement : mot de passe par defaut refuse', /différent/.test(txt('#setup-error')), txt('#setup-error'));
+  $('#btn-setup-later').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  check('premier lancement : Plus tard ferme la fenetre', !$('#modal-setup').classList.contains('open'));
+  win.eval("ME.authMode = 'annuaire'; ME.defaultPassword = false;");
 
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));

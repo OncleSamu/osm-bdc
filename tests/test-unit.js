@@ -74,6 +74,34 @@ test('refsCitedBy dédoublonne les références ART et DOC en majuscules', () =>
   assert.deepEqual(refs, ['ART-0001', 'DOC-0004']);
 });
 
+test('linkInternalRefs rend [[Nom de la page]] en lien #page/ et laisse les references telles quelles', () => {
+  const html = text.linkInternalRefs('<p>Voir [[L&#39;accueil &amp; co|ici]], [[Note]] et [[ART-0001]]</p><code>[[pas moi]]</code>');
+  assert.match(html, /<a href="#page\/L'accueil%20%26%20co">ici<\/a>/);
+  assert.match(html, /<a href="#page\/Note">Note<\/a>/);
+  assert.match(html, /<a href="#ART-0001">ART-0001<\/a>/);
+  assert.match(html, /<code>\[\[pas moi\]\]<\/code>/);
+});
+
+test('linkInternalRefs rend ![[...]] en lien #embed/ (titre, section, reference, legende)', () => {
+  const html = text.linkInternalRefs('<p>![[Politique#Règles]]</p><p>![[ART-0002|légende]]</p>');
+  assert.match(html, /<a href="#embed\/Politique%23R%C3%A8gles">Politique#Règles<\/a>/);
+  assert.match(html, /<a href="#embed\/ART-0002">légende<\/a>/);
+  assert.deepEqual(text.titlesCitedBy({ contenu: '![[Politique]]' }), ['politique']);
+});
+
+test('titlesCitedBy normalise les titres cites (accents, casse, espaces) et ignore les references', () => {
+  assert.deepEqual(text.titlesCitedBy({ contenu: 'a [[Été  Chaud]] [[ART-0001]] [[B|libellé]]' }), ['ete chaud', 'b']);
+  assert.equal(text.normTitle('  L&#39;Été   Chaud '), "l'ete chaud");
+});
+
+test('renameWikiLinks suit un renommage sans toucher aux autres liens', () => {
+  const r = text.renameWikiLinks('x [[été chaud]] [[Ete Chaud|lib]] [[autre]] [[ART-0001]]', 'Été chaud', 'Hiver', 'markdown');
+  assert.equal(r.n, 2);
+  assert.equal(r.contenu, 'x [[Hiver]] [[Hiver|lib]] [[autre]] [[ART-0001]]');
+  const h = text.renameWikiLinks('<p>[[Vieux]]</p>', 'Vieux', "L'outil <neuf>", 'html');
+  assert.equal(h.contenu, '<p>[[L&#39;outil &lt;neuf&gt;]]</p>');
+});
+
 test('sanitizeCommentText retire les chevrons, normalise CRLF et borne à COMMENT_MAX_LENGTH', () => {
   assert.equal(text.sanitizeCommentText('  <b>Salut</b>\r\nLigne 2  '), 'bSalut/b\nLigne 2');
   const longText = 'a'.repeat(text.COMMENT_MAX_LENGTH + 500);
@@ -258,3 +286,107 @@ test('createLocalUsersStore crée admin par défaut, gère CRUD, mot de passe et
   }
 });
 
+
+// --- lib/zip.js (export / import complet) -------------------------------------
+
+const zip = require('../lib/zip');
+
+test('ZipWriter puis openZip : aller-retour des fichiers, noms UTF-8 compris', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'osm-zip-'));
+  try {
+    const src = path.join(dir, 'source.bin');
+    const binaire = Buffer.alloc(3 * 1024 * 1024 + 17);
+    for (let i = 0; i < binaire.length; i++) binaire[i] = (i * 31) & 0xFF;
+    fs.writeFileSync(src, binaire);
+    const cible = path.join(dir, 'a.zip');
+    const fd = fs.openSync(cible, 'w');
+    const w = new zip.ZipWriter(fd);
+    w.addBuffer('export.json', Buffer.from('{"ok":true}'));
+    w.addFile('documents/gros.bin', src);
+    w.addBuffer('Schéma réseau.txt', Buffer.from('é'));
+    w.addBuffer('vide.txt', Buffer.alloc(0));
+    assert.throws(() => w.addBuffer('export.json', Buffer.from('x')), /double/);
+    w.finish();
+    fs.closeSync(fd);
+    const z = zip.openZip(cible);
+    try {
+      assert.deepEqual([...z.entries.keys()], ['export.json', 'documents/gros.bin', 'Schéma réseau.txt', 'vide.txt']);
+      assert.equal(z.read('export.json').toString(), '{"ok":true}');
+      assert.ok(z.read('documents/gros.bin').equals(binaire));
+      assert.equal(z.read('Schéma réseau.txt').toString(), 'é');
+      assert.equal(z.read('vide.txt').length, 0);
+      assert.equal(z.read('absent'), null);
+    } finally { z.close(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('openZip lit une archive compressee (deflate) et refuse une entree endommagee', () => {
+  const zlib = require('node:zlib');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'osm-zip-'));
+  try {
+    // archive "deflate" construite a la main (comme celle d'un outil du systeme)
+    const nom = Buffer.from('dossier/note.txt');
+    const donnees = Buffer.from('bonjour '.repeat(200));
+    const comp = zlib.deflateRawSync(donnees);
+    const crc = zip.crc32Update(0, donnees);
+    const lh = Buffer.alloc(30);
+    lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(8, 8);
+    lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(donnees.length, 22);
+    lh.writeUInt16LE(nom.length, 26);
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(8, 10);
+    cd.writeUInt32LE(crc, 16); cd.writeUInt32LE(comp.length, 20); cd.writeUInt32LE(donnees.length, 24);
+    cd.writeUInt16LE(nom.length, 28); cd.writeUInt32LE(0, 42);
+    const debutCd = 30 + nom.length + comp.length;
+    const fin = Buffer.alloc(22);
+    fin.writeUInt32LE(0x06054b50, 0); fin.writeUInt16LE(1, 8); fin.writeUInt16LE(1, 10);
+    fin.writeUInt32LE(46 + nom.length, 12); fin.writeUInt32LE(debutCd, 16);
+    const archive = Buffer.concat([lh, nom, comp, cd, nom, fin]);
+    const f = path.join(dir, 'd.zip');
+    fs.writeFileSync(f, archive);
+    let z = zip.openZip(f);
+    assert.ok(z.read('dossier/note.txt').equals(donnees));
+    z.close();
+    // octet modifie dans les donnees compressees : erreur explicite, jamais de contenu faux
+    archive[30 + nom.length + 2] ^= 0xFF;
+    fs.writeFileSync(f, archive);
+    z = zip.openZip(f);
+    assert.throws(() => z.read('dossier/note.txt'));
+    z.close();
+    fs.writeFileSync(f, 'pas une archive');
+    assert.throws(() => zip.openZip(f), /pas une archive ZIP/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// --- Import Markdown avec ses fichiers ------------------------------------------
+
+test('rewriteLocalMarkdownRefs reecrit les fichiers locaux, jamais les URL ni le code', () => {
+  const fichiers = { 'schéma réseau.png': '/api/attachments/1-s.png', 'proc.pdf': '/api/attachments/1-p.pdf' };
+  const lookup = (nom) => fichiers[nom.toLowerCase()] || null;
+  const md = [
+    '![schéma](images/Sch%C3%A9ma%20r%C3%A9seau.png)',
+    '[La procédure](./proc.pdf "titre")',
+    '![x](<proc.pdf>)',
+    '![web](https://exemple.org/proc.pdf)',
+    '[ancre](#proc.pdf)',
+    '![absolu](/api/attachments/9-x.png)',
+    '![inconnu](autre.png)',
+    '```',
+    '![code](proc.pdf)',
+    '```'
+  ].join('\n');
+  assert.equal(text.rewriteLocalMarkdownRefs(md, lookup), [
+    '![schéma](/api/attachments/1-s.png)',
+    '[La procédure](/api/attachments/1-p.pdf "titre")',
+    '![x](/api/attachments/1-p.pdf)',
+    '![web](https://exemple.org/proc.pdf)',
+    '[ancre](#proc.pdf)',
+    '![absolu](/api/attachments/9-x.png)',
+    '![inconnu](autre.png)',
+    '```',
+    '![code](proc.pdf)',
+    '```'
+  ].join('\n'));
+  assert.equal(text.localRefName('dossier\\sous\\image.png'), 'image.png');
+  assert.equal(text.localRefName('mailto:a@b.c'), null);
+});

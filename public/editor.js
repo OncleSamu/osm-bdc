@@ -216,9 +216,28 @@ function acCandidats(requete) {
     ...ARTICLES.map(a => ({ ref: a.ref, titre: a.titre })),
     ...DOCUMENTS.map(d => ({ ref: d.ref, titre: d.name }))
   ];
-  return tous
+  const liste = tous
     .filter(x => !q || foldAccentsClient(x.titre).includes(q) || foldAccentsClient(x.ref).includes(q))
     .slice(0, 8);
+  // Facon Obsidian : un titre qui n'existe pas encore peut etre lie tout de suite ;
+  // le lien s'affiche en "a creer" et un clic cree la page.
+  const saisi = requete.trim();
+  if (saisi.length >= 2 && !/^(?:ART|DOC)-\d+$/i.test(saisi) && !findByTitle(saisi)) {
+    liste.push({ ref: '', titre: saisi, nouvelle: true });
+  }
+  return liste;
+}
+
+// Texte a inserer pour un candidat : [[Titre]] (lisible, suit les renommages),
+// sauf si le titre est ambigu (deux pages du meme nom) ou contient des
+// caracteres reserves a la syntaxe, auquel cas la reference reste plus sure.
+function acLienPour(a) {
+  if (a.nouvelle) return '[[' + a.titre.replace(/[[\]|]/g, ' ').trim() + ']]';
+  const k = normTitleClient(a.titre);
+  const homonymes = ARTICLES.filter(x => normTitleClient(x.titre) === k).length +
+    DOCUMENTS.filter(x => normTitleClient(x.name) === k).length;
+  if (homonymes > 1 || /[[\]|\n]/.test(a.titre)) return '[[' + a.ref + ']]';
+  return '[[' + a.titre + ']]';
 }
 
 // x, y : coordonnees ecran (viewport) ou placer le menu ; onPick(article) est appele
@@ -232,7 +251,9 @@ function acShow(x, y, requete, onPick) {
   acBox.style.left = Math.round(x) + 'px';
   acBox.style.top = Math.round(y) + 'px';
   acBox.innerHTML = items.map((a, i) =>
-    '<div class="ac-item" data-i="' + i + '"><span class="ac-ref">' + esc(a.ref) + '</span> ' + esc(a.titre) + '</div>').join('');
+    (a.nouvelle
+      ? '<div class="ac-item ac-new" data-i="' + i + '"><span class="ac-ref">Nouvelle page</span> ' + esc(a.titre) + '</div>'
+      : '<div class="ac-item" data-i="' + i + '"><span class="ac-ref">' + esc(a.ref) + '</span> ' + esc(a.titre) + '</div>')).join('');
   document.body.appendChild(acBox);
   acBox.querySelectorAll('.ac-item').forEach((el, i) => {
     // mousedown (pas click) : se declenche avant que le blur du champ ne ferme le menu
@@ -283,7 +304,7 @@ function wireLinkAutocomplete(champ, estTextarea) {
       const rect = textareaCaretRect(champ, pos);
       acShow(rect.x, rect.y, m[1], (a) => {
         const debut = pos - m[0].length;
-        const inserer = '[[' + a.ref + ']]';
+        const inserer = acLienPour(a);
         champ.value = champ.value.slice(0, debut) + inserer + champ.value.slice(pos);
         const nouvellePos = debut + inserer.length;
         champ.selectionStart = champ.selectionEnd = nouvellePos;
@@ -303,7 +324,7 @@ function wireLinkAutocomplete(champ, estTextarea) {
       const r = rects.length ? rects[0] : champ.getBoundingClientRect();
       acShow(r.left, r.bottom + 4, m[1], (a) => {
         const debut = offset - m[0].length;
-        const inserer = '[[' + a.ref + ']]';
+        const inserer = acLienPour(a);
         noeud.textContent = noeud.textContent.slice(0, debut) + inserer + noeud.textContent.slice(offset);
         const nouvelleRange = document.createRange();
         nouvelleRange.setStart(noeud, debut + inserer.length);
@@ -347,7 +368,7 @@ const BLOCK_LABELS = {
   citation: 'Citation', code: 'Bloc de code', depliable: 'Section repliable',
   'encadre-info': 'Encadré d’information',
   'encadre-avertissement': 'Encadré d’avertissement', separateur: 'Séparateur',
-  image: 'Image', tableau: 'Tableau', 'html-brut': 'Contenu existant'
+  image: 'Image ou fichier (PDF…)', tableau: 'Tableau', 'html-brut': 'Contenu existant'
 };
 // Texte-repere affiche dans un bloc vide : phrase engageante plutot que le seul
 // nom du type de bloc (soin visuel, brief 3b). BLOCK_LABELS reste court pour le
@@ -1224,6 +1245,9 @@ function pasteAsPlainText(e) {
   const cible = e.target.closest && e.target.closest('[contenteditable="true"]');
   if (!cible) return;
   const presse = e.clipboardData || window.clipboardData;
+  // fichiers colles (capture d'ecran, PDF copie depuis l'explorateur) : laisses
+  // a handleFileDrop (app.js), qui les televerse et les insere
+  if (presse && presse.files && presse.files.length) return;
   const texte = presse ? presse.getData('text/plain') : '';
   if (!texte) return;
   e.preventDefault();
@@ -1558,6 +1582,21 @@ var BlockEditor = {
   focus() { if (blocks[0]) focusBlockStart(blocks[0].id); },
   undo() { beUndo(); },
   redo() { beRedo(); },
+  // Fichier non image (PDF, bureautique...) : un paragraphe ne contenant que le
+  // lien. A la lecture, un PDF seul sur sa ligne s'affiche avec son apercu
+  // integre (decoratePdfEmbeds, app.js) ; tout autre fichier reste un lien.
+  insertFileBlock(url, name) {
+    bePushUndo();
+    syncLiveBlocksIntoModel();
+    const lien = '<a href="' + esc(url) + '">' + esc(name || 'Fichier') + '</a>';
+    const nb = newBlock('paragraphe', lien);
+    const idFocus = currentFocusedBlockId();
+    const ref = idFocus && blocks.find(x => x.id === idFocus);
+    if (ref && isTextType(ref.type) && !blockLiveContent(ref).replace(/<[^>]*>/g, '').trim() && ref.type === 'paragraphe') {
+      ref.content = lien;
+    } else if (ref) insertBlockAfter(ref, nb); else blocks.push(nb);
+    renderBlockList();
+  },
   insertImageBlock(url, name) {
     bePushUndo();
     syncLiveBlocksIntoModel();
@@ -1620,21 +1659,46 @@ document.getElementById('be-color').addEventListener('change', function () { app
 document.getElementById('be-highlight').addEventListener('change', function () { applyInlineStyle('backgroundColor', this.value); });
 
 // --- Import Markdown ----------------------------------------------------------
-document.getElementById('md-files').addEventListener('change', async (e) => {
+// Les images et PDF selectionnes en meme temps que les .md sont envoyes avec
+// eux : le serveur les rattache aux articles qui les citent et corrige les
+// liens (ex. un dossier exporte d'Obsidian, de Joplin ou de GitHub).
+document.getElementById('md-files').addEventListener('change', (e) => {
   const files = Array.from(e.target.files || []);
-  if (!files.length) return;
+  e.target.value = '';
+  if (files.length) importMarkdownFiles(files);
+});
+
+async function importMarkdownFiles(files) {
+  const mds = files.filter(f => /\.(md|markdown|txt)$/i.test(f.name));
+  const autres = files.filter(f => !mds.includes(f));
+  if (!mds.length) { alert('Sélectionnez au moins un fichier Markdown (.md), avec ses images ou PDF si besoin.'); return; }
+  const tropGros = autres.filter(f => f.size > 5 * 1024 * 1024);
+  const assetsOk = autres.filter(f => f.size <= 5 * 1024 * 1024);
+  const total = assetsOk.reduce((n, f) => n + f.size, 0);
+  if (total > 20 * 1024 * 1024) {
+    alert('Trop de fichiers joints en une fois (20 Mo maximum au total) : importez en plusieurs fois.');
+    return;
+  }
   try {
     const payload = {
       categoryId: typeof currentFilter.catId === 'number' ? currentFilter.catId : null,
-      files: await Promise.all(files.map(f => f.text().then(content => ({ name: f.name, content }))))
+      files: await Promise.all(mds.map(f => f.text().then(content => ({ name: f.name, content })))),
+      assets: await Promise.all(assetsOk.map(f => readFileAsDataURL(f).then(dataBase64 => ({ name: f.name, dataBase64 }))))
     };
     const out = await api('/api/articles/import-markdown', { method: 'POST', body: JSON.stringify(payload) });
-    alert(out.created.length + ' article(s) créé(s) en brouillon' +
-      (payload.categoryId ? ' dans « ' + catPath(payload.categoryId) + ' »' : '') + '.');
+    const nbFichiers = out.created.reduce((n, c) => n + (c.fichiers || 0), 0);
+    let msg = out.created.length + ' article(s) créé(s) en brouillon' +
+      (payload.categoryId ? ' dans « ' + catPath(payload.categoryId) + ' »' : '') + '.';
+    if (nbFichiers) msg += '\n' + nbFichiers + ' image(s) ou fichier(s) rattaché(s) aux articles.';
+    if ((out.fichiersNonCites || []).length) {
+      msg += '\nNon cités dans les articles, donc non importés : ' + out.fichiersNonCites.join(', ') + '.';
+    }
+    const ignores = tropGros.map(f => f.name).concat(out.fichiersIgnores || []);
+    if (ignores.length) msg += '\nIgnorés (plus de 5 Mo) : ' + ignores.join(', ') + '.';
+    alert(msg);
     await loadAll();
   } catch (err) { alert(err.message); }
-  e.target.value = '';
-});
+}
 
 // Choix d'un article cible pour un lien interne : la reference suffit, le libelle
 // affiche est resolu a l'affichage (donc toujours a jour). Seul appelant restant :

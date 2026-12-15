@@ -419,6 +419,58 @@ PY
 check "liens entrants signales sur la cible" ok "$(A $B/api/articles/$CIBLE_ID | python3 -c "
 import sys,json;a=json.load(sys.stdin);print('ok' if len(a.get('backlinks',[]))==1 and a['backlinks'][0]['titre']=='Article source' else 'ko')")"
 
+# --- Liens par titre [[Nom de la page]] (facon Obsidian) -----------------------------
+CIBLE_TITRE=$(jget "$DATA/cible.json" "d['titre']")
+python3 - "$CIBLE_TITRE" > "$DATA/wiki-payload.json" << 'PY'
+import json, sys
+t = sys.argv[1]
+json.dump({"titre": "Page wiki", "format": "markdown", "statut": "publie",
+           "contenu": "Voir [[%s]], [[%s|autre libelle]] et [[Page a creer]]." % (t.upper(), t)}, sys.stdout)
+PY
+A -X POST $B/api/articles --data-binary @"$DATA/wiki-payload.json" > "$DATA/wiki.json"
+WIKI_ID=$(jget "$DATA/wiki.json" "d['id']")
+check "lien par titre : rendu en ancre #page/" ok "$(python3 - "$DATA/wiki.json" << 'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))['contenuHtml']
+print('ok' if c.count('href="#page/') == 3 and '>autre libelle</a>' in c else 'ko : ' + c[:400])
+PY
+)"
+check "lien par titre : compte dans les liens entrants (casse ignoree)" ok "$(A $B/api/articles/$CIBLE_ID | python3 -c "
+import sys,json;a=json.load(sys.stdin);print('ok' if any(b['titre']=='Page wiki' for b in a.get('backlinks',[])) else 'ko')")"
+check "lien par titre vers une page absente : signale en lien mort" ok "$(A "$B/api/maintenance" | python3 -c "
+import sys,json;lm=json.load(sys.stdin)['liensMorts'];print('ok' if any('Page a creer' in x['cibles'] for x in lm) else 'ko')")"
+A -X PUT $B/api/articles/$CIBLE_ID -d '{"titre":"Cible renommée"}' > "$DATA/renomme.json"
+check "renommage : liens [[titre]] mis a jour ailleurs" 2 "$(jget "$DATA/renomme.json" "d.get('liensMisAJour', 0)")"
+check "renommage : contenu de la page qui cite reecrit" ok "$(A $B/api/articles/$WIKI_ID | python3 -c "
+import sys,json;a=json.load(sys.stdin);print('ok' if '[[Cible renommée]]' in a['contenu'] and '[[Cible renommée|autre libelle]]' in a['contenu'] and '[[Page a creer]]' in a['contenu'] else 'ko : ' + a['contenu'])")"
+A -X PUT $B/api/articles/$CIBLE_ID -d "{\"titre\":\"$CIBLE_TITRE\"}" > /dev/null
+A -X DELETE $B/api/articles/$WIKI_ID > /dev/null
+
+# --- Procedures : responsable et executions tracees ----------------------------------
+A -X POST $B/api/articles -d '{"titre":"Procédure test","format":"markdown","statut":"publie","responsable":"Équipe <b>réseau</b>","contenu":"- [ ] Un\n- [ ] Deux"}' > "$DATA/proc.json"
+PROC_ID=$(jget "$DATA/proc.json" "d['id']")
+check "responsable enregistre (chevrons retires)" "Équipe bréseau/b" "$(jget "$DATA/proc.json" "d['responsable']")"
+check "execution sans etape refusee -> 400" 400 "$(code -b $JAR -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -X POST $B/api/articles/$PROC_ID/executions -d '{"etapes":[]}')"
+A -X POST $B/api/articles/$PROC_ID/executions -d '{"etapes":["Un","Deux"]}' > "$DATA/exec.json"
+EXEC_ID=$(jget "$DATA/exec.json" "d['id']")
+check "execution demarree avec ses etapes" "2 en_cours" "$(jget "$DATA/exec.json" "str(d['total'])+' '+d['statut']")"
+check "seconde execution simultanee refusee -> 409" 409 "$(code -b $JAR -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -X POST $B/api/articles/$PROC_ID/executions -d '{"etapes":["X"]}')"
+A -X PUT $B/api/articles/$PROC_ID/executions/$EXEC_ID/etapes/0 -d '{"fait":true,"note":"ok <script>"}' > "$DATA/exec1.json"
+check "etape cochee : qui, quand, note assainie" "1 Administrateur ok script" "$(jget "$DATA/exec1.json" "str(d['faites'])+' '+d['etapes'][0]['par']+' '+d['etapes'][0]['note']")"
+A -X POST $B/api/articles/$PROC_ID/executions/$EXEC_ID/cloture -d '{"statut":"terminee"}' > "$DATA/exec2.json"
+check "execution close : statut et date de fin" "terminee True" "$(jget "$DATA/exec2.json" "d['statut']+' '+str(bool(d['finishedAt']))")"
+check "execution close : plus modifiable -> 409" 409 "$(code -b $JAR -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -X PUT $B/api/articles/$PROC_ID/executions/$EXEC_ID/etapes/1 -d '{"fait":true}')"
+check "historique des executions" 1 "$(A $B/api/articles/$PROC_ID/executions | python3 -c "import sys,json;print(len(json.load(sys.stdin)))")"
+A -X DELETE $B/api/articles/$PROC_ID > /dev/null
+
+# --- Proprietes libres ----------------------------------------------------------------
+A -X POST $B/api/articles -d '{"titre":"Fiche serveur","format":"markdown","statut":"publie","contenu":"x","proprietes":{"Système":"Debian <12>","Vide":"","__proto__":"x","Criticité":"Haute"}}' > "$DATA/props.json"
+check "proprietes : enregistrees, assainies, vides et cles reservees ignorees" "Criticité=Haute|Système=Debian 12" "$(jget "$DATA/props.json" "'|'.join(sorted(k+'='+v for k,v in d['proprietes'].items()))")"
+PROPS_ID=$(jget "$DATA/props.json" "d['id']")
+A -X PUT $B/api/articles/$PROPS_ID -d '{"titre":"Fiche serveur 2"}' > "$DATA/props2.json"
+check "proprietes : conservees lors d'une mise a jour partielle" 2 "$(jget "$DATA/props2.json" "len(d['proprietes'])")"
+A -X DELETE $B/api/articles/$PROPS_ID > /dev/null
+
 # --- Apercu Markdown ---------------------------------------------------------------
 check "apercu : rendu identique et assaini" ok "$(A -X POST $B/api/preview -d '{"format":"markdown","contenu":"# Titre\n\n**gras**\n\n<script>alert(1)</script>"}' | python3 -c "
 import sys,json;h=json.load(sys.stdin)['html']
@@ -697,6 +749,57 @@ IMPSAFETY=$(echo "$IMPRESP" | python3 -c "import sys,json;print(json.load(sys.st
 check "sauvegarde de securite creee avant import (fichiers compris)" ok \
   "$([ -f "$DATA/backups/$IMPSAFETY" ] && [ -d "$DATA/backups/${IMPSAFETY%.json}-fichiers" ] && echo ok || echo ko)"
 check "acces restreint conserve apres import" 404 "$(code -b $JT $B/api/articles/$ART)"
+
+# --- Export / import complet en archive ZIP (fichiers compris) -------------------
+check "export ZIP en lecture -> 403" 403 "$(code -b $JL $B/api/export-archive)"
+check "export ZIP -> 200" 200 "$(curl -s -b $JAR -o "$DATA/export.zip" -w '%{http_code}' $B/api/export-archive)"
+check "export ZIP : archive valide, export JSON et fichiers des documents inclus" ok "$(python3 - "$DATA/export.zip" "$DATA" <<'PY'
+import sys, zipfile, os, json
+z = zipfile.ZipFile(sys.argv[1])
+noms = z.namelist()
+ok = z.testzip() is None and 'osm-bdc-export.json' in noms and 'LISEZMOI.txt' in noms
+etat = json.loads(z.read('osm-bdc-export.json'))['state']
+for d in etat['documents']:
+    if os.path.exists(os.path.join(sys.argv[2], 'documents', d['file'])):
+        ok = ok and ('documents/' + d['file']) in noms
+for a in etat['articles']:
+    for att in a.get('attachments') or []:
+        if os.path.exists(os.path.join(sys.argv[2], 'attachments', att['file'])):
+            ok = ok and ('attachments/' + att['file']) in noms
+print('ok' if ok and any(n.startswith('documents/') for n in noms) else 'ko')
+PY
+)"
+# perte des fichiers sur le serveur (nouvelle machine) : l'import ZIP les restaure
+DOCFILE=$(A $B/api/documents/$DOC | python3 -c "import sys,json;print(json.load(sys.stdin)['file'])")
+mv "$DATA/documents/$DOCFILE" "$DATA/doc-retire.bin"
+check "document absent du disque -> 404" 404 "$(code -b $JAR $B/api/documents/$DOC/file)"
+ZIPRESP=$(curl -s -b $JAR -X POST -H 'Content-Type: application/zip' -H "X-CSRF-Token: $CSRF" --data-binary @"$DATA/export.zip" $B/api/import-archive)
+check "import ZIP : fichiers restaures, aucun manquant" ok "$(echo "$ZIPRESP" | python3 -c "
+import sys,json;d=json.load(sys.stdin);print('ok' if d.get('ok') and d.get('fichiers',0)>=1 and d.get('manquants')==0 and d.get('safety','').startswith('backup-') else 'ko : '+str(d))")"
+check "import ZIP : document de nouveau servi a l'identique" ok "$(curl -s -b $JAR $B/api/documents/$DOC/file | cmp -s - "$DATA/doc-retire.bin" && echo ok || echo ko)"
+check "import ZIP en lecture -> 403" 403 "$(code -b $JL -X POST -H 'Content-Type: application/zip' --data-binary @"$DATA/export.zip" $B/api/import-archive)"
+echo "pas une archive" > "$DATA/faux.zip"
+check "import ZIP : fichier qui n'est pas une archive -> 400" 400 "$(code -b $JAR -X POST -H 'Content-Type: application/zip' -H "X-CSRF-Token: $CSRF" --data-binary @"$DATA/faux.zip" $B/api/import-archive)"
+python3 - "$DATA/export.zip" "$DATA/abime.zip" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], 'rb').read())
+i = b.find(b'documents/')            # premier fichier de document (en-tete local)
+i = b.find(b'%PDF', i) if b.find(b'%PDF', i) > 0 else i + 200
+b[i + 20] ^= 0xFF
+open(sys.argv[2], 'wb').write(b)
+PY
+check "import ZIP : archive endommagee refusee entiere -> 400" 400 "$(code -b $JAR -X POST -H 'Content-Type: application/zip' -H "X-CSRF-Token: $CSRF" --data-binary @"$DATA/abime.zip" $B/api/import-archive)"
+
+# --- Import Markdown avec ses images (liens relatifs reecrits) ------------------
+PNGB64=$(printf '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082' | python3 -c "import sys,binascii,base64;print(base64.b64encode(binascii.unhexlify(sys.stdin.read().strip())).decode())")
+MDIMP=$(A -X POST $B/api/articles/import-markdown -d "{\"files\":[{\"name\":\"note.md\",\"content\":\"# Note avec image\\n\\n![schema](images/Sch%C3%A9ma%20r%C3%A9seau.png)\\n\\n![web](https://exemple.org/x.png)\"}],\"assets\":[{\"name\":\"schéma réseau.png\",\"dataBase64\":\"$PNGB64\"},{\"name\":\"inutile.png\",\"dataBase64\":\"$PNGB64\"}]}")
+MDID=$(echo "$MDIMP" | python3 -c "import sys,json;print(json.load(sys.stdin)['created'][0]['id'])")
+check "import Markdown : fichier non cite signale" ok "$(echo "$MDIMP" | python3 -c "
+import sys,json;d=json.load(sys.stdin);print('ok' if d['fichiersNonCites']==['inutile.png'] and d['created'][0]['fichiers']==1 else 'ko : '+str(d))")"
+MDURL=$(A $B/api/articles/$MDID | python3 -c "
+import sys,json,re;a=json.load(sys.stdin);m=re.search(r'\]\((/api/attachments/[^)]+)\)',a['contenu']);print(m.group(1) if m and 'https://exemple.org/x.png' in a['contenu'] else 'ko')")
+check "import Markdown : lien d'image relatif reecrit vers la piece jointe" ok "$(case "$MDURL" in /api/attachments/*) echo ok;; *) echo "ko $MDURL";; esac)"
+check "import Markdown : image importee servie" 200 "$(code -b $JAR $B$MDURL)"
 
 # --- Garantie de migration a l'import (AUDIT-STABILITE-1.0.md 1.4 et 3) ---------------
 # Un import v1 (categorie en chaine, pas de version, pas de documents/modeles) doit
@@ -1065,6 +1168,38 @@ check "mode autonome : suppression du compte redacteur -> 200" 200 \
   "$(code -b $J7 -X DELETE $B7/api/users/alice -H "X-CSRF-Token: $CSRF7")"
 kill $SRV7 2>/dev/null
 rm -rf "$DATA7" "$J7"
+
+# --- Secret de session genere et conserve (deploiement simplifie, 1.5) --------
+# Sans SESSION_SECRET, le serveur cree DATA/.session-secret (droits 600) et le
+# relit au redemarrage : une session ouverte survit donc a un redemarrage.
+PORT8=3112; B8="http://127.0.0.1:$PORT8"; DATA8=$(mktemp -d); J8=$(mktemp)
+demarre8() {
+  env -u SESSION_SECRET OSM_DATA_DIR="$DATA8" OSM_STANDALONE=1 PORT=$PORT8 node server.js >> "$DATA8/log" 2>&1 &
+  SRV8=$!
+  for i in $(seq 1 20); do curl -s -o /dev/null "$B8/login.html" && break; sleep 0.3; done
+}
+demarre8
+check "secret auto : fichier .session-secret cree" "oui" "$([ -s "$DATA8/.session-secret" ] && echo oui || echo non)"
+check "secret auto : droits 600" "600" "$(stat -c %a "$DATA8/.session-secret" 2>/dev/null)"
+SECRET8=$(cat "$DATA8/.session-secret" 2>/dev/null)
+code -c $J8 -X POST $B8/login -H 'Content-Type: application/json' -d '{"username":"admin","password":"ChangeMoi123!"}' > /dev/null
+check "secret auto : session ouverte -> 200" 200 "$(code -b $J8 $B8/api/me)"
+sleep 1.5   # ecriture debouncee du store de sessions (1 s)
+kill $SRV8 2>/dev/null; wait $SRV8 2>/dev/null
+demarre8
+check "secret auto : meme secret apres redemarrage" "$SECRET8" "$(cat "$DATA8/.session-secret" 2>/dev/null)"
+check "secret auto : session toujours valide apres redemarrage -> 200" 200 "$(code -b $J8 $B8/api/me)"
+kill $SRV8 2>/dev/null; wait $SRV8 2>/dev/null
+rm -rf "$DATA8" "$J8"
+
+# --- Dossier de donnees non inscriptible : arret avec un message clair --------
+DATA9=$(mktemp -d); chmod 555 "$DATA9"
+if [ "$(id -u)" != "0" ]; then
+  env -u SESSION_SECRET OSM_DATA_DIR="$DATA9/sous" OSM_STANDALONE=1 PORT=3113 timeout 5 node server.js > "$DATA9.log" 2>&1
+  check "dossier non inscriptible : arret code 1" 1 "$?"
+  check "dossier non inscriptible : message explicite" "oui" "$(grep -q 'accessible en' "$DATA9.log" && echo oui || echo non)"
+fi
+chmod 755 "$DATA9"; rm -rf "$DATA9" "$DATA9.log"
 
 rm -f "$JR" "$JT" "$JL"
 echo ""

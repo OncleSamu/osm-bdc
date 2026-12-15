@@ -50,6 +50,7 @@ const { hardeningHeaders, DEFAULT_CSP } = require('./lib/common/http');
 const { buildSanitizer, DEFAULT_ALLOWED_TAGS } = require('./lib/common/sanitize');
 const { buildBackupManager } = require('./lib/common/backup');
 const { exportHeaders } = require('./lib/common/exchange');
+const { ZipWriter, openZip } = require('./lib/zip');
 const { buildSsoResolver } = require('./lib/common/sso');
 const { buildOidcClient } = require('./lib/common/oidc');
 const { requireToolEnabled } = require('./lib/common/toolgate');
@@ -57,7 +58,8 @@ const { requireToolEnabled } = require('./lib/common/toolgate');
 // Modules metiers propres a OSM-BDC (logique pure et testable unitairement)
 const {
   todayIsoLocal, stripHtml, foldAccents, extractSnippet, parseQuery,
-  linkInternalRefs, refsCitedBy, sanitizeCommentText
+  linkInternalRefs, refsCitedBy, titlesCitedBy, normTitle, renameWikiLinks, sanitizeCommentText,
+  rewriteLocalMarkdownRefs
 } = require('./lib/text');
 const { NEVER_INLINE, fileKind, sendFile, writeBinaryAtomic, copyDirInto } = require('./lib/files');
 const { SCHEMA_VERSION, defaultTemplates, migrateStateObject } = require('./lib/migrations');
@@ -134,7 +136,18 @@ const ARTICLE_FORMATS = ['html', 'markdown'];
 // Persistance : fichiers JSON, ecritures atomiques (tmp + rename)
 // ---------------------------------------------------------------------------
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
+// Dossier de donnees non inscriptible (cas typique : dossier hote monte dans le
+// conteneur sans les droits de l'utilisateur node) : message clair et arret,
+// plutot qu'une pile d'erreurs EACCES a la premiere ecriture.
+try {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.accessSync(DATA_DIR, fs.constants.W_OK);
+} catch (e) {
+  console.error('[OSM-BDC] Le dossier de données ' + DATA_DIR + ' n\u2019est pas accessible en écriture (' + e.code + ').');
+  console.error('[OSM-BDC] Solution la plus simple : utiliser un volume Docker nommé (voir docker-compose.standalone.yml),');
+  console.error('[OSM-BDC] ou, pour un dossier de l\u2019hôte : sudo chown -R 1000:1000 <dossier>.');
+  process.exit(1);
+}
 fs.mkdirSync(ATTACH_DIR, { recursive: true });
 fs.mkdirSync(DOC_DIR, { recursive: true });
 fs.mkdirSync(SESSION_DIR, { recursive: true });
@@ -616,10 +629,29 @@ app.use(requireToolEnabled({ nomAffiche: 'OSM-BDC', estActif }));
 app.use(express.json({ limit: '30mb' }));
 app.use(express.urlencoded({ extended: false }));
 
-if (!process.env.SESSION_SECRET) {
-  console.warn('[OSM-BDC] Attention : SESSION_SECRET non défini, un secret aléatoire est généré (les sessions ne survivront pas à un changement de secret).');
+// Secret de session : SESSION_SECRET s'il est defini ; sinon un secret aleatoire
+// genere au premier demarrage et conserve dans le dossier de donnees
+// (.session-secret, lisible par le seul proprietaire). Les sessions survivent
+// ainsi aux redemarrages et mises a jour sans rien configurer.
+function loadOrCreateSessionSecret() {
+  const fichier = path.join(DATA_DIR, '.session-secret');
+  try {
+    const existant = fs.readFileSync(fichier, 'utf8').trim();
+    if (existant.length >= 32) return existant;
+  } catch (e) { /* premier demarrage */ }
+  const neuf = crypto.randomBytes(48).toString('hex');
+  try {
+    fs.writeFileSync(fichier, neuf + '\n', { mode: 0o600 });
+  } catch (e) {
+    console.warn('[OSM-BDC] Attention : secret de session impossible à conserver (' + e.code + '), les sessions ne survivront pas au redémarrage.');
+  }
+  return neuf;
 }
-const sessionSecret = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+if (!process.env.SESSION_SECRET) {
+  console.warn('[OSM-BDC] SESSION_SECRET non défini : secret généré et conservé dans ' +
+    path.join(DATA_DIR, '.session-secret') + ' (à définir explicitement si plusieurs outils partagent les sessions).');
+}
+const sessionSecret = process.env.SESSION_SECRET || loadOrCreateSessionSecret();
 
 app.use(session({
   store: new FileSessionStore({ file: path.join(SSO_SESSIONS_DIR || SESSION_DIR, 'sessions.json'), ttl: 8 * 60 * 60 * 1000 }),
@@ -1215,14 +1247,36 @@ app.get('/api/articles', (req, res) => {
   res.json(state.articles.filter(a => !a.deleted && canSeeCategory(user, a.categoryId)));
 });
 
+// Resolution d'un lien par titre [[Nom]] vers une reference ART-/DOC-, parmi les
+// contenus fournis (deja filtres selon les acces du demandeur). Article d'abord,
+// puis document (nom complet, ou sans son extension). Premier trouve par
+// reference croissante si deux pages portent le meme titre.
+function titleIndex(articles, documents) {
+  const idx = new Map();
+  [...articles].sort((a, b) => a.id - b.id).forEach(a => {
+    const k = normTitle(a.titre);
+    if (k && !idx.has(k)) idx.set(k, a.ref);
+  });
+  [...documents].sort((a, b) => a.id - b.id).forEach(d => {
+    const k = normTitle(d.name);
+    if (k && !idx.has(k)) idx.set(k, d.ref);
+    const sansExt = normTitle(String(d.name || '').replace(/\.[a-z0-9]{1,5}$/i, ''));
+    if (sansExt && !idx.has(sansExt)) idx.set(sansExt, d.ref);
+  });
+  return idx;
+}
+
 app.get('/api/articles/:id', (req, res) => {
   const article = findArticle(req, res);
   if (!article) return;
   const user = req.session.user;
-  // liens entrants : articles visibles qui citent [[<ref>]]
-  const backlinks = state.articles
-    .filter(a => !a.deleted && a.id !== article.id && canSeeCategory(user, a.categoryId))
-    .filter(a => refsCitedBy(a).includes(article.ref))
+  // liens entrants : articles visibles qui citent [[<ref>]] ou [[<titre>]]
+  const visibles = state.articles.filter(a => !a.deleted && canSeeCategory(user, a.categoryId));
+  const idx = titleIndex(visibles, state.documents.filter(d => !d.deleted && canSeeCategory(user, d.categoryId)));
+  const backlinks = visibles
+    .filter(a => a.id !== article.id)
+    .filter(a => refsCitedBy(a).includes(article.ref) ||
+      titlesCitedBy(a).some(t => idx.get(t) === article.ref))
     .map(a => ({ id: a.id, ref: a.ref, titre: a.titre }));
   res.json({ ...article, backlinks });
 });
@@ -1280,6 +1334,25 @@ function applyArticleFields(req, article, body, isNew) {
   if (isNew || body.epingle !== undefined) {
     article.epingle = !!body.epingle;
   }
+  // Responsable [optionnel] : la personne qui tient la page a jour (procedure,
+  // politique...). Texte libre, comme createdBy/updatedBy : un nom affiche, pas
+  // un compte (les comptes vivent dans OSM-ANNUAIRE ou users.json).
+  if (isNew || body.responsable !== undefined) {
+    article.responsable = String(body.responsable || '').replace(/[<>]/g, '').trim().slice(0, 100) || null;
+  }
+  // Proprietes libres [optionnel] : { nom: valeur } en texte brut (Version,
+  // Systeme, Criticite...), affichees sur la page et en colonnes dans la vue
+  // tableau. Bornees : 20 paires, nom 40 caracteres, valeur 200.
+  if (isNew || body.proprietes !== undefined) {
+    const out = {};
+    const src = body.proprietes && typeof body.proprietes === 'object' && !Array.isArray(body.proprietes) ? body.proprietes : {};
+    Object.keys(src).slice(0, 20).forEach(k => {
+      const cle = String(k).replace(/[<>]/g, '').trim().slice(0, 40);
+      const val = String(src[k] == null ? '' : src[k]).replace(/[<>]/g, '').trim().slice(0, 200);
+      if (cle && val && !['__proto__', 'constructor', 'prototype'].includes(cle)) out[cle] = val;
+    });
+    article.proprietes = out;
+  }
   if (isNew || body.format !== undefined) {
     article.format = ARTICLE_FORMATS.includes(body.format) ? body.format : 'html';
   }
@@ -1329,6 +1402,25 @@ app.post('/api/articles', requireWrite, (req, res) => {
 
 // Import de fichiers Markdown : chaque fichier devient un article.
 // Titre = premier titre "# " du fichier, sinon nom du fichier sans extension.
+// Les fichiers selectionnes en meme temps que les .md (images, PDF...) sont
+// rattaches comme pieces jointes a chaque article qui les cite, et les liens
+// relatifs du Markdown sont reecrits vers eux : un dossier exporte d'un autre
+// outil (Obsidian, Joplin, Notion, GitHub...) arrive avec ses images.
+function decodeUpload(dataBase64) {
+  try { return Buffer.from(String(dataBase64 || '').replace(/^data:[^;]*;base64,/, ''), 'base64'); }
+  catch (e) { return Buffer.alloc(0); }
+}
+
+function storeAttachment(article, name, buffer, who) {
+  const safeName = String(name).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+  const file = article.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6) + '-' + safeName;
+  writeBinaryAtomic(path.join(ATTACH_DIR, file), buffer);
+  const att = { file, name: String(name).slice(0, 200), size: buffer.length, by: who, at: new Date().toISOString() };
+  article.attachments = article.attachments || [];
+  article.attachments.push(att);
+  return att;
+}
+
 app.post('/api/articles/import-markdown', requireWrite, (req, res) => {
   const body = req.body || {};
   const files = Array.isArray(body.files) ? body.files.slice(0, 50) : null;
@@ -1337,9 +1429,20 @@ app.post('/api/articles/import-markdown', requireWrite, (req, res) => {
   if (cid && !canSeeCategory(req.session.user, cid)) {
     return res.status(404).json({ error: 'Catégorie introuvable' });
   }
+  // Fichiers joints : indexes par nom (sans la casse), decodes une seule fois.
+  const assets = new Map();
+  const ignores = [];
+  for (const a of (Array.isArray(body.assets) ? body.assets.slice(0, 200) : [])) {
+    const nom = String((a && a.name) || '').split(/[\\/]/).pop();
+    if (!nom) continue;
+    const buffer = decodeUpload(a.dataBase64);
+    if (!buffer.length || buffer.length > MAX_ATTACH_SIZE) { ignores.push(nom); continue; }
+    assets.set(nom.toLowerCase(), { name: nom, buffer });
+  }
+  const utilises = new Set();
   const created = [];
   for (const f of files) {
-    const content = String(f.content || '');
+    let content = String(f.content || '');
     if (content.length > 500000) continue;
     const m = /^#\s+(.+)$/m.exec(content);
     const titre = (m ? m[1] : String(f.name || 'Sans titre').replace(/\.(md|markdown|txt)$/i, '')).trim().slice(0, 300);
@@ -1350,18 +1453,31 @@ app.post('/api/articles/import-markdown', requireWrite, (req, res) => {
       id: newId(),
       ref: 'ART-' + String(state.meta.counterArt).padStart(4, '0'),
       titre, categoryId: cid, tags: [], statut: 'brouillon', epingle: false,
-      format: 'markdown', contenu: content,
-      contenuHtml: renderContent('markdown', content),
+      format: 'markdown', contenu: '',
       createdAt: now, createdBy: who, updatedAt: now, updatedBy: who,
       attachments: [], deleted: false, deletedAt: null, deletedBy: null
     };
+    if (assets.size) {
+      const parArticle = new Map();
+      content = rewriteLocalMarkdownRefs(content, (nom) => {
+        const cle = nom.toLowerCase();
+        const asset = assets.get(cle);
+        if (!asset) return null;
+        if (!parArticle.has(cle)) parArticle.set(cle, storeAttachment(article, asset.name, asset.buffer, who));
+        utilises.add(cle);
+        return '/api/attachments/' + encodeURIComponent(parArticle.get(cle).file);
+      });
+    }
+    article.contenu = content;
+    article.contenuHtml = renderContent('markdown', content);
     article.resume = stripHtml(article.contenuHtml).slice(0, 200);
     state.articles.push(article);
-    created.push({ id: article.id, ref: article.ref, titre: article.titre });
+    created.push({ id: article.id, ref: article.ref, titre: article.titre, fichiers: article.attachments.length });
     addHistory(req.session.user.username, 'import_markdown', article, String(f.name || ''));
   }
   saveState();
-  res.json({ ok: true, created });
+  const nonCites = [...assets.keys()].filter(k => !utilises.has(k)).map(k => assets.get(k).name);
+  res.json({ ok: true, created, fichiersNonCites: nonCites, fichiersIgnores: ignores });
 });
 
 app.put('/api/articles/:id', requireWrite, (req, res) => {
@@ -1401,10 +1517,29 @@ app.put('/api/articles/:id', requireWrite, (req, res) => {
   if (contentChanged || before.titre !== article.titre) {
     rev = pushRevision(snapshot, req.session.user.displayName || req.session.user.username);
   }
+  // Renommage : les liens [[ancien titre]] des autres pages suivent, comme dans
+  // Obsidian, pour qu'un changement de titre ne casse aucun lien. Seulement si
+  // aucune autre page ne porte encore l'ancien titre (sinon le lien reste valide
+  // vers celle-ci). Les liens par reference [[ART-xxxx]] n'ont rien a faire.
+  let liensMisAJour = 0;
+  if (before.titre !== article.titre && normTitle(before.titre) !== normTitle(article.titre) &&
+      !state.articles.some(a => !a.deleted && a.id !== article.id && normTitle(a.titre) === normTitle(before.titre))) {
+    state.articles.forEach(a => {
+      if (a.deleted) return;
+      const r = renameWikiLinks(a.contenu, before.titre, article.titre, a.format);
+      if (!r.n) return;
+      a.contenu = r.contenu;
+      a.contenuHtml = renderContent(a.format, a.contenu);
+      a.resume = stripHtml(a.contenuHtml).slice(0, 200);
+      liensMisAJour += r.n;
+    });
+    if (liensMisAJour) saveState();
+  }
   addHistory(req.session.user.username, 'modification', article,
     (changed.length ? 'Champs : ' + changed.join(', ') : 'Aucun champ suivi') +
-    (rev ? ' (version ' + rev + ' archivée)' : ''));
-  res.json(article);
+    (rev ? ' (version ' + rev + ' archivée)' : '') +
+    (liensMisAJour ? ' ; ' + liensMisAJour + ' lien(s) [[titre]] mis à jour' : ''));
+  res.json(liensMisAJour ? { ...article, liensMisAJour } : article);
 });
 
 app.post('/api/articles/:id/duplicate', requireWrite, (req, res) => {
@@ -1673,6 +1808,98 @@ app.delete('/api/articles/:id/comments/:commentId', (req, res) => {
   saveState();
   addHistory(req.session.user.username, 'commentaire_suppression', article, commentaire.texte.slice(0, 100));
   res.json({ ok: true });
+});
+
+// --- Executions de procedure (etape 2 du plan « mode wiki ») ------------------------
+// Derouler une procedure sans toucher a son texte : une execution fige la liste
+// des etapes (taches [ ] de l'article) au demarrage, puis trace qui a coche chaque
+// etape et quand, avec une note facultative. Stockees sur l'article
+// (article.executions[]) comme les commentaires : petits enregistrements, purges
+// avec l'article, aucun fichier annexe, aucune migration (champ optionnel).
+// Ouvertes a tout compte qui voit l'article, lecture seule comprise : executer
+// une procedure n'est pas la rediger (meme choix que les commentaires).
+const EXECUTIONS_KEEP = 50;
+const EXEC_STATUTS = ['terminee', 'abandonnee'];
+
+function executionView(e) {
+  const faites = e.etapes.filter(x => x.fait).length;
+  return { ...e, faites, total: e.etapes.length };
+}
+
+app.get('/api/articles/:id/executions', (req, res) => {
+  const article = findArticle(req, res);
+  if (!article) return;
+  res.json((article.executions || []).slice().reverse().map(executionView));
+});
+
+app.post('/api/articles/:id/executions', (req, res) => {
+  const article = findArticle(req, res);
+  if (!article) return;
+  const etapes = (Array.isArray((req.body || {}).etapes) ? req.body.etapes : [])
+    .map(t => String(t || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 300))
+    .filter(Boolean).slice(0, 200);
+  if (!etapes.length) return res.status(400).json({ error: 'Aucune étape à exécuter : ajoutez des cases à cocher [ ] à la procédure' });
+  article.executions = article.executions || [];
+  if (article.executions.some(x => !x.finishedAt)) {
+    return res.status(409).json({ error: 'Une exécution est déjà en cours pour cette procédure' });
+  }
+  const user = req.session.user;
+  const execution = {
+    id: newId(),
+    username: user.username,
+    by: user.displayName || user.username,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    statut: 'en_cours',
+    etapes: etapes.map(texte => ({ texte, fait: false, par: null, at: null, note: '' }))
+  };
+  article.executions.push(execution);
+  if (article.executions.length > EXECUTIONS_KEEP) article.executions = article.executions.slice(-EXECUTIONS_KEEP);
+  saveState();
+  addHistory(user.username, 'execution_debut', article, etapes.length + ' étape(s)');
+  res.json(executionView(execution));
+});
+
+function findExecution(req, res, article) {
+  const eid = parseInt(req.params.eid, 10);
+  const e = (article.executions || []).find(x => x.id === eid);
+  if (!e) { res.status(404).json({ error: 'Exécution introuvable' }); return null; }
+  if (e.finishedAt) { res.status(409).json({ error: 'Cette exécution est close' }); return null; }
+  return e;
+}
+
+app.put('/api/articles/:id/executions/:eid/etapes/:i', (req, res) => {
+  const article = findArticle(req, res);
+  if (!article) return;
+  const e = findExecution(req, res, article);
+  if (!e) return;
+  const etape = e.etapes[parseInt(req.params.i, 10)];
+  if (!etape) return res.status(404).json({ error: 'Étape introuvable' });
+  const body = req.body || {};
+  if (body.fait !== undefined) {
+    etape.fait = !!body.fait;
+    etape.par = etape.fait ? (req.session.user.displayName || req.session.user.username) : null;
+    etape.at = etape.fait ? new Date().toISOString() : null;
+  }
+  if (body.note !== undefined) etape.note = sanitizeCommentText(body.note).slice(0, 500);
+  saveState();
+  res.json(executionView(e));
+});
+
+app.post('/api/articles/:id/executions/:eid/cloture', (req, res) => {
+  const article = findArticle(req, res);
+  if (!article) return;
+  const e = findExecution(req, res, article);
+  if (!e) return;
+  const statut = EXEC_STATUTS.includes((req.body || {}).statut) ? req.body.statut : 'terminee';
+  e.statut = statut;
+  e.finishedAt = new Date().toISOString();
+  e.closedBy = req.session.user.displayName || req.session.user.username;
+  saveState();
+  const faites = e.etapes.filter(x => x.fait).length;
+  addHistory(req.session.user.username, 'execution_fin', article,
+    (statut === 'terminee' ? 'Terminée' : 'Abandonnée') + ' : ' + faites + '/' + e.etapes.length + ' étape(s)');
+  res.json(executionView(e));
 });
 
 // --- Preferences personnelles : favoris et recemment consultes (brief 3e) -------
@@ -2021,11 +2248,24 @@ app.get('/api/maintenance', requireWrite, (req, res) => {
   // liens internes pointant vers une reference inexistante ou inaccessible
   const liensMorts = [];
   const cites = new Set();
+  const idxTitres = titleIndex(articles, documents);
   articles.forEach(a => {
     const manquants = [];
     refsCitedBy(a).forEach(ref => {
       if (refsExistantes.has(ref)) cites.add(ref); else manquants.push(ref);
     });
+    // liens par titre [[Nom]] : morts si aucune page visible ne porte ce titre
+    const re = /\[\[([^[\]|\n]{1,200}?)(?:\|[^[\]\n]{1,120}?)?\]\]/g;
+    let m;
+    const vus = new Set();
+    while ((m = re.exec(String(a.contenu || ''))) !== null) {
+      const brut = m[1].trim();
+      const cle = normTitle(brut);
+      if (!cle || /^(?:ART|DOC)-\d{1,6}$/i.test(brut) || vus.has(cle)) continue;
+      vus.add(cle);
+      const ref = idxTitres.get(cle);
+      if (ref) cites.add(ref); else manquants.push(brut.replace(/&#0*39;/g, "'").replace(/&amp;/g, '&'));
+    }
     if (manquants.length) liensMorts.push({ ...fiche(a), cibles: manquants });
   });
 
@@ -2106,25 +2346,33 @@ app.get('/api/export', requireAdmin, (req, res) => {
   res.json({ exportedAt: new Date().toISOString(), state, groups, history });
 });
 
-app.post('/api/import', requireAdmin, (req, res) => {
-  const body = req.body || {};
-  const incoming = body.state;
+// Validation commune a l'import JSON et a l'import d'archive ZIP.
+function importError(body) {
+  const incoming = body && body.state;
   if (!incoming || !Array.isArray(incoming.articles) || !incoming.meta) {
-    return res.status(400).json({ error: 'Export OSM-BDC attendu ({state:{meta, articles}})' });
+    return 'Export OSM-BDC attendu ({state:{meta, articles}})';
   }
   // Garantie de migration (AUDIT-STABILITE-1.0.md, point 3) : refuser un
   // schema plus recent que celui que ce code sait lire, symetrique du refus
   // de demarrage sur un bdc.json trop recent.
   if (incoming.meta.version > SCHEMA_VERSION) {
-    return res.status(400).json({ error: 'Format plus récent que celui compris par ce serveur ' +
-      '(schéma ' + incoming.meta.version + ' > ' + SCHEMA_VERSION + ')' });
+    return 'Format plus récent que celui compris par ce serveur ' +
+      '(schéma ' + incoming.meta.version + ' > ' + SCHEMA_VERSION + ')';
   }
+  return null;
+}
+
+// Remplacement de l'etat par un export. writeBinaries (optionnel) est appele
+// APRES la sauvegarde de securite et AVANT le remplacement de l'etat : c'est
+// l'import d'archive ZIP qui y depose les fichiers (pieces jointes, documents,
+// versions). Les fichiers deja presents sur l'instance ne sont jamais effaces.
+function applyImport(body, username, writeBinaries) {
+  const incoming = body.state;
   // sauvegarde de securite AVANT d'ecraser, binaires compris (meme mecanisme
-  // que la restauration) : l'import lui-meme reste limite aux metadonnees
-  // (l'export ne contient jamais les fichiers, AUDIT-STABILITE-1.0.md 1.1),
-  // mais ce qui est deja depose sur cette instance est desormais protege par
-  // une vraie sauvegarde complete avant d'etre remplace.
-  const safety = makeFullBackup('avant import (' + req.session.user.username + ')');
+  // que la restauration) : ce qui est deja depose sur cette instance est
+  // protege par une vraie sauvegarde complete avant d'etre remplace.
+  const safety = makeFullBackup('avant import (' + username + ')');
+  const binaires = writeBinaries ? writeBinaries() : null;
   // Chaine de migration (AUDIT-STABILITE-1.0.md, point 1.4) : un import d'un
   // export ancien (categories en chaines, pas de corbeille, pas de modeles de
   // page) suit desormais exactement le meme chemin qu'un chargement depuis
@@ -2144,10 +2392,200 @@ app.post('/api/import', requireAdmin, (req, res) => {
   saveState();
   if (Array.isArray(body.groups)) { groups = body.groups; saveGroups(); }
   if (Array.isArray(body.history)) { history = body.history.slice(0, HISTORY_MAX); saveHistory(); }
-  addHistory(req.session.user.username, 'import', null,
+  // Fichiers references par l'etat importe mais absents du disque : signales
+  // (un import JSON seul n'apporte aucun fichier, voir /api/import-archive).
+  const manquants = missingBinaries();
+  addHistory(username, 'import', null,
     incoming.articles.length + ' article(s), ' + incoming.documents.length + ' document(s)' +
+    (binaires ? ', ' + binaires.fichiers + ' fichier(s) restauré(s)' : '') +
+    (manquants.length ? ', ' + manquants.length + ' fichier(s) manquant(s)' : '') +
     ' (sauvegarde de sécurité : ' + safety + ')');
-  res.json({ ok: true, articles: state.articles.length, documents: state.documents.length, safety });
+  return {
+    ok: true, articles: state.articles.length, documents: state.documents.length, safety,
+    fichiers: binaires ? binaires.fichiers : 0, manquants: manquants.length
+  };
+}
+
+// Liste des fichiers que l'etat reference et qui sont absents du disque.
+function missingBinaries() {
+  const out = [];
+  for (const a of state.articles) {
+    for (const att of a.attachments || []) {
+      if (!fs.existsSync(path.join(ATTACH_DIR, path.basename(att.file)))) out.push('attachments/' + att.file);
+    }
+  }
+  for (const d of state.documents) {
+    if (!fs.existsSync(path.join(DOC_DIR, path.basename(d.file)))) out.push('documents/' + d.file);
+  }
+  return out;
+}
+
+app.post('/api/import', requireAdmin, (req, res) => {
+  const body = req.body || {};
+  const err = importError(body);
+  if (err) return res.status(400).json({ error: err });
+  res.json(applyImport(body, req.session.user.username, null));
+});
+
+// --- Export / import complet en archive ZIP (fichiers compris) -----------------
+// L'export JSON ci-dessus ne contient que la structure et les metadonnees :
+// reimporte sur une autre instance, les images et les PDF y seraient absents.
+// L'archive ZIP contient tout ce qu'il faut pour repartir de zero :
+//   osm-bdc-export.json      meme contenu que /api/export
+//   attachments/<fichier>    pieces jointes et images des articles
+//   documents/<fichier>      documents de la bibliotheque (PDF...)
+//   doctext/<id>.txt         texte extrait des PDF (recherche)
+//   revisions/<id>.json      versions des articles
+//   LISEZMOI.txt             description du contenu
+// Les noms de fichiers sont ceux du disque (deja assainis a l'envoi) : un
+// utilisateur peut aussi ouvrir l'archive et y retrouver ses fichiers.
+const ARCHIVE_JSON = 'osm-bdc-export.json';
+const TMP_DIR = path.join(DATA_DIR, 'tmp');
+const IMPORT_ARCHIVE_MAX = parseInt(process.env.IMPORT_ARCHIVE_MAX_MB || '2048', 10) * 1024 * 1024;
+const SAFE_FILE_RE = /^[\w.-]{1,200}$/;
+
+function tmpPath(prefix) {
+  fs.mkdirSync(TMP_DIR, { recursive: true });
+  return path.join(TMP_DIR, prefix + '-' + process.pid + '-' + Date.now() + '-' +
+    Math.random().toString(36).slice(2) + '.zip');
+}
+
+function buildArchive(target) {
+  const fd = fs.openSync(target, 'w');
+  const manquants = [];
+  let fichiers = 0;
+  try {
+    const zip = new ZipWriter(fd);
+    const exportedAt = new Date().toISOString();
+    zip.addBuffer(ARCHIVE_JSON, Buffer.from(JSON.stringify({ exportedAt, state, groups, history }, null, 1), 'utf8'));
+    const ajouter = (dir, sousDossier, file) => {
+      const nom = path.basename(String(file || ''));
+      if (!SAFE_FILE_RE.test(nom)) return;
+      const full = path.join(dir, nom);
+      if (!fs.existsSync(full)) { manquants.push(sousDossier + '/' + nom); return; }
+      zip.addFile(sousDossier + '/' + nom, full);
+      fichiers++;
+    };
+    const vus = new Set();
+    for (const a of state.articles) {
+      for (const att of a.attachments || []) {
+        if (vus.has(att.file)) continue;
+        vus.add(att.file);
+        ajouter(ATTACH_DIR, 'attachments', att.file);
+      }
+      if (fs.existsSync(revisionFile(a.id))) zip.addFile('revisions/' + path.basename(revisionFile(a.id)), revisionFile(a.id));
+    }
+    for (const d of state.documents) {
+      ajouter(DOC_DIR, 'documents', d.file);
+      if (d.texteExtrait && fs.existsSync(docTextFile(d.id))) zip.addFile('doctext/' + path.basename(docTextFile(d.id)), docTextFile(d.id));
+    }
+    zip.addBuffer('LISEZMOI.txt', Buffer.from([
+      'Export complet OSM-BDC du ' + exportedAt,
+      '',
+      'Contenu :',
+      '  ' + ARCHIVE_JSON + '  articles, documents (fiches), catégories, groupes, historique',
+      '  attachments/          images et pièces jointes des articles',
+      '  documents/            documents de la bibliothèque (PDF et autres)',
+      '  doctext/              texte extrait des PDF (recherche plein texte)',
+      '  revisions/            versions des articles',
+      '',
+      state.articles.length + ' article(s), ' + state.documents.length + ' document(s), ' + fichiers + ' fichier(s).',
+      manquants.length ? manquants.length + ' fichier(s) référencé(s) mais absent(s) du serveur au moment de l’export :\n  ' + manquants.join('\n  ') : '',
+      '',
+      'Pour restaurer : onglet Administration ou bouton « Importer » d’OSM-BDC, choisir ce fichier .zip.',
+      ''
+    ].join('\r\n'), 'utf8'));
+    zip.finish();
+  } finally { fs.closeSync(fd); }
+  return { fichiers, manquants };
+}
+
+app.get('/api/export-archive', requireAdmin, (req, res) => {
+  const tmp = tmpPath('export');
+  let info;
+  try {
+    info = buildArchive(tmp);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (e2) { /* deja absent */ }
+    console.error('[OSM-BDC] Export ZIP impossible : ' + e.message);
+    return res.status(500).json({ error: 'Export impossible : ' + e.message });
+  }
+  addHistory(req.session.user.username, 'export_archive', null,
+    state.articles.length + ' article(s), ' + state.documents.length + ' document(s), ' + info.fichiers + ' fichier(s)' +
+    (info.manquants.length ? ', ' + info.manquants.length + ' manquant(s)' : ''));
+  const date = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-OSM-Fichiers', String(info.fichiers));
+  res.setHeader('X-OSM-Fichiers-Manquants', String(info.manquants.length));
+  res.setHeader('Content-Disposition', 'attachment; filename="osm-bdc-export-complet-' + date + '.zip"');
+  res.sendFile(tmp, () => { fs.unlink(tmp, () => {}); });
+});
+
+// Corps brut (application/zip ou octet-stream) ecrit en flux dans un fichier
+// temporaire : l'archive n'est jamais chargee entiere en memoire.
+function receiveToFile(req, target, max) {
+  return new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(target);
+    let total = 0; let fini = false;
+    const echec = (e) => { if (fini) return; fini = true; out.destroy(); req.unpipe(out); reject(e); };
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > max) { req.pause(); echec(Object.assign(new Error('Archive trop volumineuse'), { status: 413 })); }
+    });
+    req.on('error', echec);
+    req.on('aborted', () => echec(new Error('Envoi interrompu')));
+    out.on('error', echec);
+    out.on('finish', () => { if (!fini) { fini = true; resolve(total); } });
+    req.pipe(out);
+  });
+}
+
+app.post('/api/import-archive', requireAdmin, async (req, res) => {
+  const tmp = tmpPath('import');
+  let zip = null;
+  try {
+    await receiveToFile(req, tmp, IMPORT_ARCHIVE_MAX);
+    zip = openZip(tmp, { maxEntrySize: Math.max(MAX_DOC_SIZE, 200 * 1024 * 1024) });
+    // Le JSON peut etre a la racine ou dans un dossier (archive refaite a la
+    // main a partir d'un export decompresse) : on accepte un prefixe unique.
+    let prefixe = '';
+    if (!zip.entries.has(ARCHIVE_JSON)) {
+      const trouve = [...zip.entries.keys()].find(n => n.endsWith('/' + ARCHIVE_JSON));
+      if (!trouve) throw Object.assign(new Error('Archive OSM-BDC attendue (' + ARCHIVE_JSON + ' introuvable)'), { status: 400 });
+      prefixe = trouve.slice(0, -ARCHIVE_JSON.length);
+    }
+    let body;
+    try { body = JSON.parse(zip.read(prefixe + ARCHIVE_JSON).toString('utf8')); } catch (e) {
+      throw Object.assign(new Error('Export illisible dans l’archive : ' + e.message), { status: 400 });
+    }
+    const err = importError(body);
+    if (err) throw Object.assign(new Error(err), { status: 400 });
+    // Verification de TOUS les fichiers avant d'ecrire quoi que ce soit : une
+    // archive endommagee est refusee entiere, l'instance reste intacte.
+    const aEcrire = [];
+    const cibles = { attachments: ATTACH_DIR, documents: DOC_DIR, doctext: DOCTEXT_DIR, revisions: REVISION_DIR };
+    for (const nom of zip.entries.keys()) {
+      if (!nom.startsWith(prefixe)) continue;
+      const rel = nom.slice(prefixe.length).split('/');
+      if (rel.length !== 2 || !cibles[rel[0]] || !SAFE_FILE_RE.test(rel[1])) continue;
+      if (rel[0] === 'doctext' && !/^\d+\.txt$/.test(rel[1])) continue;
+      if (rel[0] === 'revisions' && !/^\d+\.json$/.test(rel[1])) continue;
+      zip.read(nom); // controle CRC et taille, leve une erreur si endommage
+      aEcrire.push({ nom, type: rel[0], dest: path.join(cibles[rel[0]], rel[1]) });
+    }
+    const result = applyImport(body, req.session.user.username, () => {
+      for (const f of aEcrire) writeBinaryAtomic(f.dest, zip.read(f.nom));
+      return { fichiers: aEcrire.filter(f => f.type === 'attachments' || f.type === 'documents').length };
+    });
+    res.json(result);
+  } catch (e) {
+    if (!e.status) console.error('[OSM-BDC] Import ZIP impossible : ' + e.message);
+    res.status(e.status || 400).json({ error: e.message });
+  } finally {
+    if (zip) zip.close();
+    fs.unlink(tmp, () => {});
+  }
 });
 
 // --- Utilisateurs (admin) et mot de passe personnel ---------------------------

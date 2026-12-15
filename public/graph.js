@@ -54,7 +54,9 @@ function computeGraph(opts) {
   const vus = new Set();
   const edges = [];
   const degres = new Map(nodes.map(n => [n.key, 0]));
-  const linkRe = /href="#((?:ART|DOC)-\d{1,6})"/gi;
+  // [[ART-xxxx]] rendu en href="#ART-xxxx", [[Nom de la page]] en href="#page/<titre>"
+  // (resolu ici par findByTitle, comme a l'affichage de l'article)
+  const linkRe = /href="#((?:ART|DOC)-\d{1,6}|page\/[^"]+)"/gi;
 
   filteredArticles.forEach(a => {
     const srcKey = 'art:' + a.id;
@@ -62,7 +64,14 @@ function computeGraph(opts) {
     linkRe.lastIndex = 0;
     let m;
     while ((m = linkRe.exec(html)) !== null) {
-      const ref = m[1].toUpperCase();
+      let ref = m[1].toUpperCase();
+      if (/^page\//i.test(m[1])) {
+        let titre = m[1].slice(5);
+        try { titre = decodeURIComponent(titre.replace(/&amp;/g, '&')); } catch (e) { /* titre brut */ }
+        const trouve = findByTitle(titre);
+        if (!trouve) continue;
+        ref = trouve.item.ref;
+      }
       let targetKey = byRef.get(ref);
       if (!targetKey && ref.startsWith('DOC-')) {
         const d = docByRef.get(ref);

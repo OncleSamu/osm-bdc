@@ -1,6 +1,9 @@
 # OSM-BDC - Base de connaissance de la suite OSM
 FROM node:22-alpine
 
+LABEL org.opencontainers.image.source="https://github.com/OncleSamu/osm-bdc"
+LABEL org.opencontainers.image.description="OSM-BDC : base de connaissance (notes, procedures, documentation, wiki)"
+
 WORKDIR /app
 
 # Le fichier de verrouillage est copie avec le manifeste : npm ci garantit des
@@ -17,8 +20,10 @@ COPY public ./public
 ENV PORT=3000
 ENV OSM_DATA_DIR=/data
 
-# /data est monte depuis l'hote (voir docker-compose.yml) : les droits du dossier
-# hote priment, d'ou le chown 1000:1000 a faire cote hote avant le premier lancement.
+# /data appartient a l'utilisateur node dans l'image : un volume Docker nomme
+# (docker-compose.standalone.yml, docker run -v osm-bdc-data:/data) en herite a
+# sa creation, sans chown cote hote. Seul un dossier hote monte (./data:/data,
+# docker-compose.yml de la suite) demande un chown 1000:1000 prealable.
 RUN mkdir -p /data && chown -R node:node /data /app
 USER node
 

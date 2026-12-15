@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : 1.4.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
+> **État actuel : 1.5.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
 > le semver de `package.json` (voir la promesse de compatibilité au §5) — la série
 > `v1` à `v8.28` ci-dessous reste le repère historique, elle ne continue pas. Voir §0
 > pour le résumé version par version. Étapes : v1 base minimale ; v2 Markdown, documents,
@@ -238,6 +238,91 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   adaptative (bouton *Mot de passe*, gestion des comptes dans Administration et bandeau
   d'alerte adapté) ; ajout de `docker-compose.standalone.yml` et refonte de la section
   déploiement du `README.md`.
+- **1.5.0** — objectif du propriétaire : un outil complet pour quatre usages à égalité
+  (notes, procédures, documentation, wiki), au plus près d'Obsidian et de Notion, avec
+  la navigation entre pages comme priorité, et un déploiement le plus simple possible.
+  Toujours **aucune migration** (schéma 4, champs optionnels). Livré en quatre étapes :
+- **1.5.0, étape 1 « mode wiki »** — **arborescence unique** (`public/tree.js`,
+  client seul, aucune route ni donnée modifiée) : la barre latérale montre catégories,
+  articles et documents, et accompagne le Sommaire comme les pages (elle est masquée
+  sur les autres onglets). Elle remplace la liste de catégories seule et le second
+  arbre du Sommaire (« Parcourir par catégorie », retiré), deux vues différentes de la
+  même chose jugées peu claires par le propriétaire. Décision du propriétaire : on
+  **garde les catégories** (pas de sous-pages façon Notion), mais tout se gère dans
+  l'arbre — création et renommage en ligne, menu contextuel, glisser-déposer des
+  catégories elles-mêmes (le serveur refusait déjà les cycles). La fenêtre « Gérer les
+  catégories » devient « Propriétés de la catégorie » (nom, parent, accès par groupes),
+  ouverte depuis le menu. Vérifié en navigateur (Playwright) : un vrai bogue trouvé et
+  corrigé, la zone « racine » apparaissait en tête de l'arbre au début d'un glisser et
+  décalait toutes les lignes sous le pointeur, d'où un dépôt dans la mauvaise catégorie ;
+  elle est désormais en fin d'arbre. 22 cas ajoutés à `tests/test-front.js`.
+  **Liens par titre `[[Nom de la page]]`** (même étape) : rendus côté serveur en
+  `<a href="#page/<titre encodé>">` (`lib/text.js`, `linkInternalRefs`), résolus à
+  l'affichage côté client (`findByTitle`, article d'abord puis document, nom avec ou
+  sans extension, plus ancienne référence en cas d'homonymes) : jamais figés dans
+  `contenuHtml`, pour qu'une page créée après coup rende le lien valide sans
+  réenregistrer la page qui la cite. Côté serveur, `titleIndex()` fait la même
+  résolution pour « Cité par » et les liens morts du rapport d'entretien. Le renommage
+  d'un article réécrit `[[ancien titre]]` dans le contenu des autres pages
+  (`renameWikiLinks`, sauf si une autre page porte encore l'ancien titre), sans créer de
+  version, et le signale (`liensMisAJour`). L'autocomplétion des `[[` insère désormais
+  le titre (la référence seulement en cas d'homonymes ou de `[ ] |` dans le titre) et
+  propose « Nouvelle page » pour un titre inconnu. Aucun changement de schéma.
+  **Voisinage d'une page** (même étape, `public/connections.js`, client seul) :
+  mini-graphe local radial (14 voisines au plus, les plus connectées d'abord) et
+  mentions non liées (titre de 3 caractères au moins, mot entier, sans accents ni
+  casse, hors liens et code ; articles archivés ignorés). « Lier » réécrit la première
+  mention du source en `[[Titre]]` ou `[[Titre|texte d'origine]]` avec
+  `expectedUpdatedAt` (verrouillage optimiste) ; zones exclues : liens, balises, code,
+  liens Markdown, titres et lignes de tableau Markdown. Vérifié en navigateur : libellés
+  latéraux du mini-graphe coupés dans une première version, ellipse resserrée.
+  **Deux pages côte à côte** (même étape, `public/sidepane.js`, client seul) : panneau
+  de lecture seule à droite (`#side-pane`, grille sur `#tab-contenu.has-side`), ouvert par
+  Maj+clic sur un lien interne ou une ligne de l'arborescence, ou par le menu de
+  l'arborescence. Interception des clics en phase de capture, avant les gestionnaires
+  posés par `decorateContent()`. Vérifié en navigateur, en lecture et en édition.
+  L'étape 1 du plan (mode wiki) est complète avec ce point.
+- **1.5.0, étape 2 « équilibrer les 4 usages »** — client et petits ajouts
+  serveur, **aucune migration** (champs optionnels, même raisonnement que `dateRevue`) :
+  *notes* (`public/notes.js` : capture rapide touche `c` vers *Notes > Boîte de
+  réception*, note du jour touche `j` « Journal AAAA-MM-JJ » chaînée à la veille,
+  catégories créées au premier usage) ; *procédures* (`article.responsable`, texte
+  libre ; `article.executions[]` stockées comme les commentaires, 50 conservées, routes
+  `GET/POST /api/articles/:id/executions`, `PUT .../etapes/:i`, `POST .../cloture`,
+  ouvertes à tout compte qui voit l'article, une seule exécution en cours à la fois ;
+  `public/procedures.js`) ; *documentation* (intégrations `![[...]]`, `EMBED_RE` dans
+  `lib/text.js`, rendu `#embed/`, remplacement à l'affichage par `public/embeds.js`,
+  section par titre, profondeur 3, boucles détectées ; `decorateContent()` ne redécore
+  pas un contenu intégré) ; *wiki* (`article.proprietes` { nom: valeur }, 20 paires,
+  clés réservées `__proto__`… refusées ; vue tableau, tri, filtre, export CSV protégé
+  contre l'injection de formules ; `public/properties.js`). Vérifié en navigateur.
+- **1.5.0, étape 3 « déploiement le plus simple possible »** — *secret de
+  session* : sans `SESSION_SECRET`, généré une fois (48 octets) et conservé dans
+  `DATA_DIR/.session-secret` (droits 600), relu ensuite ; l'avertissement S14 reste
+  affiché au démarrage. Les sauvegardes `backup-*.json` ne le contiennent pas.
+  *Dossier de données* : test d'écriture au démarrage, message clair et arrêt (code 1)
+  au lieu d'une cascade d'EACCES. *Plus de chown* : `docker-compose.standalone.yml`
+  passe à un volume nommé `osm-bdc-data` (le `/data` de l'image appartient à `node`,
+  le volume en hérite) et à l'image `ghcr.io/onclesamu/osm-bdc:latest` (`build: .`
+  conservé) ; `docker-compose.yml` (suite, montage lié §9) inchangé. *Image prête à
+  l'emploi* : `.github/workflows/docker-publish.yml` (GHCR, amd64 et arm64, sur
+  `master`, étiquettes `v*` et lancement manuel ; tests unitaires et conventions avant
+  publication). *Assistant de premier lancement* (`public/setup.js`, client seul) :
+  admin autonome au mot de passe par défaut, nom de la base et nouveau mot de passe en
+  un écran, via `/api/me/password` et `/api/settings` ; « Plus tard » laisse le bandeau.
+  Vérifié avec Docker (volume nommé, secret conservé au redémarrage, dossier hôte non
+  inscriptible) et en navigateur.
+- **1.5.0, fichiers (branche menée en parallèle)** — export et import complets en
+  archive ZIP (`lib/zip.js`, voir la section dédiée), aperçu intégré des PDF liés dans
+  un article, import Markdown avec ses images et dépôt de fichiers par glisser-déposer
+  sur la liste. Fusionné dans la branche 1.5 : les intégrations `![[...]]` sont décorées
+  d'abord, puis les PDF liés (`decoratePdfEmbeds`). Le bouton d'en-tête devient
+  « Exporter » (l'en-tête d'un admin tenait sur deux lignes à 1400 px).
+- **1.5.0, étape 4 « vérification finale »** — parcours complet en navigateur sur une
+  instance neuve en mode autonome (assistant, arborescence, liens `[[ ]]` et lien à
+  créer, intégration de section et de PDF, page à côté, exécution de procédure, graphe
+  local, note du jour, note rapide, vue tableau, export ZIP) sans erreur console ;
+  version portée à 1.5.0.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre
@@ -1009,6 +1094,30 @@ restauration_sauvegarde. Le versionnage du **contenu** est assuré à part par l
 révisions (voir ci-dessus) ; l'audit log ne trace que le fait qu'une modification a eu
 lieu et quels champs.
 
+### Export / import complet en archive ZIP (admin, 1.5.0)
+Constat : l'export JSON (ci-dessous) ne contient aucun fichier ; réimporté sur une autre
+instance, images et PDF y étaient introuvables. `GET /api/export-archive` produit une
+archive ZIP : `osm-bdc-export.json` (même contenu que `/api/export`), `attachments/`,
+`documents/`, `doctext/`, `revisions/` et un `LISEZMOI.txt`. `POST /api/import-archive`
+(corps `application/zip` brut, reçu en flux dans `data/tmp/`, plafond
+`IMPORT_ARCHIVE_MAX_MB`, 2048 par défaut) vérifie le CRC de **toutes** les entrées avant
+la moindre écriture, puis suit exactement le chemin de l'import JSON (`applyImport` :
+sauvegarde de sécurité complète, migration, ré-assainissement) en déposant les fichiers
+entre la sauvegarde et le remplacement de l'état. Fichiers jamais effacés, noms limités
+à `[\w.-]` (anti-traversée). Lecture et écriture ZIP par `lib/zip.js`, sans dépendance
+(stored à l'écriture, stored + deflate à la lecture pour une archive refaite à la main,
+pas de ZIP64 : 4 Go et 65 535 entrées au plus, erreur explicite sinon). Les deux imports
+signalent les fichiers référencés mais absents du disque (`manquants`).
+
+Dans le même lot : import Markdown avec ses fichiers (`assets` dans
+`/api/articles/import-markdown`, liens relatifs réécrits par
+`rewriteLocalMarkdownRefs`, `lib/text.js`), insertion de tout fichier dans l'éditeur
+(bouton « Image / PDF », glisser-déposer, collage ; le glisser-déposer d'un PDF faisait
+auparavant quitter la page), aperçu intégré des PDF à la lecture
+(`decoratePdfEmbeds`, côté client : `![nom](x.pdf)` ou lien seul sur sa ligne vers un
+fichier de l'outil — aucun changement du filtre HTML serveur ni du schéma), et
+glisser-déposer de fichiers sur la liste (documents, ou articles pour les `.md`).
+
 ### Export / import JSON (admin)
 Export complet `{exportedAt, state, groups, history}` — **métadonnées uniquement**,
 jamais les fichiers déposés (voir « Sauvegardes » ci-dessus) ; l'interface et la
@@ -1202,7 +1311,7 @@ OIDC plutôt que d'ouvrir un huitième service « OSM-AUTH » (voir
 | GET | /api/search?q=&categorie=&tag=&auteur=&statut=&format=&jours=&type= | session | recherche plein texte + filtres |
 | GET | /api/summary | session | sommaire général (arborescence + contenu + totaux) |
 | POST | /api/articles | redacteur+ | création (404 si catégorie inaccessible) |
-| POST | /api/articles/import-markdown | redacteur+ | {files:[{name,content}], categoryId} → articles |
+| POST | /api/articles/import-markdown | redacteur+ | {files:[{name,content}], assets:[{name,dataBase64}], categoryId} → articles (fichiers cités rattachés, liens réécrits) |
 | PUT | /api/articles/:id | redacteur+ | modification (champs modifiés à l'historique) |
 | DELETE | /api/articles/:id | admin | **mise à la corbeille** (soft-delete) |
 | POST | /api/articles/:id/attachments | redacteur+ | upload base64 (5 Mo) |
@@ -1227,6 +1336,8 @@ OIDC plutôt que d'ouvrir un huitième service « OSM-AUTH » (voir
 | POST | /api/backups/restore | admin | restauration {file} (sauvegarde de sécurité avant) |
 | GET | /api/history?limit=&itemId= | session | audit log filtré selon les accès |
 | GET | /api/export | admin | export complet {state, groups, history} |
+| GET | /api/export-archive | admin | archive ZIP complète (JSON + images, pièces jointes, documents, versions) |
+| POST | /api/import-archive | admin | corps application/zip → remplace l'état et restaure les fichiers |
 | POST | /api/import | admin | import complet (sauvegarde de sécurité avant) |
 | GET | /api/users | admin | roster **en lecture seule** (comptes ayant un rôle sur OSM-BDC, lu depuis OSM-ANNUAIRE) |
 

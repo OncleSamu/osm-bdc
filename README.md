@@ -6,6 +6,13 @@ documentaire** (PDF et autres), le tout rangé dans une **arborescence de catég
 sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisateurs**
 (exemple : la branche « Sécurité > PSSI » réservée au groupe « RSSI »).
 
+Depuis la version 1.5, OSM-BDC sert à égalité quatre usages : **prise de notes** (note
+rapide, note du jour), **procédures** (responsable, check-lists exécutables et tracées),
+**documentation** (intégration d'une page, d'une section ou d'un PDF dans une autre) et
+**wiki** (arborescence unique, liens `[[Nom de la page]]`, graphe local, mentions non
+liées, deux pages côte à côte, propriétés et vue tableau). Installation en une commande
+Docker, voir plus bas.
+
 ## Fonctionnalités
 
 - **Articles** : référence automatique `ART-xxxx`, titre, catégorie, tags, statuts
@@ -36,12 +43,42 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   PDF ».
 - **Import Markdown** : sélectionnez un ou plusieurs fichiers `.md`, chacun devient un
   article en brouillon (titre repris du premier `# titre` du fichier, sinon du nom du
-  fichier), rangé dans la catégorie sélectionnée.
-- **Images dans les articles** : téléversez une image (bouton, glisser-déposer ou
-  simple collage dans l'éditeur), elle est rattachée à l'article comme pièce jointe et
-  insérée dans le texte. Indispensable pour rédiger de vraies procédures illustrées.
+  fichier), rangé dans la catégorie sélectionnée. Sélectionnez **en même temps** leurs
+  images et PDF : ils sont rattachés aux articles qui les citent et les liens relatifs
+  (`![schéma](images/schema.png)`) sont corrigés — un dossier exporté d'Obsidian, de
+  Joplin ou de GitHub arrive complet.
+- **Glisser-déposer des fichiers sur la liste** : les PDF, images et autres fichiers
+  deviennent des documents de la bibliothèque, dans la catégorie affichée ; les `.md`
+  deviennent des articles (avec les images déposées en même temps).
+- **Images, PDF et fichiers dans les articles** : un seul bouton « Image / PDF », ou un
+  simple glisser-déposer ou collage dans l'éditeur (riche ou Markdown), pour une image,
+  un PDF ou tout autre fichier. Le fichier est rattaché à l'article et inséré dans le
+  texte : une image s'affiche, un **PDF s'affiche avec son aperçu intégré** (boutons
+  Ouvrir et Télécharger), tout autre fichier devient un lien. En Markdown, même syntaxe
+  pour une image et un PDF : `![nom](fichier)`. Un PDF de plus de 5 Mo (scan) est
+  déposé automatiquement dans la bibliothèque (20 Mo) et lié depuis l'article. Indispensable pour rédiger de vraies procédures illustrées.
   Un clic sur une image de l'article l'ouvre en taille réelle. Seules les images
   **hébergées par l'outil** sont acceptées : aucune image externe n'est chargée.
+- **Prise de notes** : **Note rapide** (bouton de l'en-tête, touche `c`) ouvre une petite
+  fenêtre ; on tape, `Ctrl+Entrée` enregistre. La première ligne devient le titre et la
+  note est rangée en brouillon dans *Notes > Boîte de réception*, à classer plus tard
+  par glisser-déposer. **Note du jour** (bouton du Sommaire, touche `j`) ouvre ou crée
+  « Journal AAAA-MM-JJ » dans *Notes > Journal*, avec un squelette (notes, à faire) et
+  un lien vers le jour précédent. Les catégories sont créées au premier usage.
+- **Procédures exécutables** : toute page qui contient des cases `[ ]` peut être
+  **exécutée** (« Démarrer une exécution » sous la page) : chaque étape cochée garde
+  qui l'a faite et quand, avec une note facultative, puis on termine ou abandonne.
+  Le texte de la procédure n'est jamais modifié ; l'historique des exécutions (date,
+  personne, durée, étapes faites, détail) reste sous la page. Ouvert à tout compte qui
+  voit la page, lecture seule comprise, comme les commentaires. Champ **Responsable**
+  (qui tient la page à jour) dans les propriétés de l'article, affiché sur la page et
+  dans la liste.
+- **Propriétés et vue tableau** : des propriétés libres « nom : valeur » sur chaque
+  article (Version, Système, Criticité…), saisies dans ses propriétés (les noms déjà
+  utilisés sont proposés) et affichées en tête de page. Le bouton **Vue tableau** de la
+  liste montre les articles affichés (mêmes filtres : catégorie, tag, statut,
+  recherche) en tableau, avec responsable, date de revue et une colonne par propriété,
+  tri par clic sur un en-tête, filtre sur toutes les colonnes et **export CSV**.
 - **Bibliothèque documentaire** : dépôt de documents (20 Mo maximum) avec référence
   `DOC-xxxx`, description, tags, catégorie.
 - **Consultation des documents dans le navigateur** : les PDF s'affichent directement
@@ -52,6 +89,18 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   dans la page : ils sont uniquement téléchargeables.
 - **Catégories et sous-catégories** : arborescence libre, contenu déplaçable, compteurs,
   la sélection d'une catégorie affiche aussi le contenu de ses sous-catégories.
+- **Arborescence unique dans la barre latérale** : un seul arbre pour tout l'outil,
+  visible depuis le Sommaire comme depuis les pages, qui montre les catégories **et**
+  leurs articles et documents. La page ouverte y est surlignée et sa branche dépliée
+  automatiquement ; l'état replié/déplié est mémorisé par navigateur. Un champ
+  « Filtrer l'arborescence » (sans accents ni casse) déplie ce qui correspond.
+  Tout se gère sur place : bouton « + » pour un nouvel article dans une catégorie,
+  **clic droit** (ou bouton « … », ou Maj+F10) pour le menu (nouvelle sous-catégorie,
+  renommer, déplacer vers…, propriétés et accès, export PDF de la branche, corbeille),
+  **renommage en ligne** (F2 ou double-clic), **glisser-déposer** des articles,
+  documents et catégories (zone « racine » en bas de l'arbre pendant le glisser d'une
+  catégorie). Un déplacement qui fait entrer un contenu dans une branche restreinte,
+  ou l'en fait sortir, demande confirmation. Navigation au clavier : flèches, Entrée.
 - **Accès par groupes** : l'administrateur crée des groupes d'utilisateurs et peut
   restreindre une catégorie à un ou plusieurs groupes. La restriction s'applique à toute
   la branche (articles, documents, pièces jointes, historique) et est appliquée **côté
@@ -80,10 +129,38 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   oubliés, articles quasiment vides, articles que personne ne cite, contenu sans
   catégorie ou sans tag, images jointes jamais insérées, catégories vides. Chaque ligne
   ouvre directement le contenu concerné.
-- **Liens internes** : écrivez `[[ART-0007]]` (ou `[[ART-0007|autre libellé]]`) pour
-  lier un autre article. Le libellé affiché est le **titre actuel** de la cible, donc
-  jamais périmé ; un lien mort est signalé en rouge. Chaque fiche liste les articles
-  qui la citent (« Cité par »). Bouton « Lien interne » dans l'éditeur riche.
+- **Liens internes par titre, façon Obsidian** : écrivez `[[Nom de la page]]` (ou
+  `[[Nom de la page|autre libellé]]`) pour lier un article ou un document par son titre,
+  sans accents ni casse à respecter. Taper `[[` propose les pages existantes et insère
+  leur titre ; un titre qui n'existe pas encore peut être lié tout de suite (« Nouvelle
+  page ») : le lien s'affiche en rouge et un clic **crée la page**, titre pré-rempli,
+  dans la même catégorie. **Renommer une page met à jour** les liens `[[ancien titre]]`
+  des autres pages. L'adresse `.../#page/Nom%20de%20la%20page` ouvre aussi une page.
+  La forme par référence `[[ART-0007]]` (ou `[[ART-0007|libellé]]`) reste valable : son
+  libellé suit le titre actuel. Les deux formes comptent dans « Cité par », le graphe
+  et les liens morts du rapport d'entretien.
+- **Intégrations `![[...]]`** : `![[Nom de la page]]` insère le contenu d'une autre page,
+  `![[Nom de la page#Section]]` une seule section (jusqu'au titre suivant de même
+  niveau), `![[ART-0007]]` par référence, `![[schema.png]]` ou `![[procedure.pdf]]` un
+  document (image affichée, PDF dans la visionneuse, texte en clair, autre format en
+  fiche de téléchargement), `![[...|légende]]` avec une légende. Le contenu intégré est
+  toujours celui du moment, filtré par les droits du lecteur : un texte de référence
+  (prérequis, avertissement) s'écrit une fois et se met à jour partout. Boucles et
+  imbrications excessives (plus de 3) sont signalées au lieu d'être suivies. Les cases
+  d'une procédure intégrée comptent comme étapes de l'exécution de la page hôte.
+- **Voisinage de chaque page** : sous l'article, un **mini-graphe local** montre la page
+  au centre, les pages qu'elle cite et celles qui la citent (trait plein, pointillé ou
+  épais pour les deux sens), et les liens entre ces voisines ; un clic ouvre la page,
+  « Graphe complet » bascule vers l'onglet Graphe. À côté, les **mentions non liées**
+  listent les pages qui écrivent le titre en toutes lettres sans faire de lien, avec
+  l'extrait ; « Lier » transforme la première mention en `[[Titre]]` (hors code, liens,
+  titres et tableaux Markdown), ou propose d'ouvrir la page si elle est écrite autrement.
+- **Deux pages côte à côte** : **Maj+clic** sur un lien interne (ou sur une page de
+  l'arborescence, ou « Ouvrir à côté » dans son menu) ouvre la page dans un panneau à
+  droite, sans quitter la page principale. Les liens du panneau naviguent dans le
+  panneau (Maj+clic : dans la vue principale), « Ouvrir ici » l'y bascule, Échap le
+  ferme. Le panneau reste affiché pendant l'édition, pour rédiger une procédure avec sa
+  référence sous les yeux. Sur un écran étroit, il passe sous la page.
 - **Une page par article et par document** : ouvrir un contenu affiche sa propre page
   (la liste s'efface, un bouton ramène à la liste), avec fil d'Ariane, sommaire des
   titres, métadonnées, pièces jointes et liens entrants. Chaque page a son adresse
@@ -93,10 +170,9 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   fiche d'un document. La barre Enregistrer / Annuler reste visible en bas d'écran même
   sur un long article, et quitter l'édition avec des modifications non enregistrées
   demande confirmation. Après enregistrement, on revient directement sur la page.
-- **Navigation** : onglet **Sommaire** (vue d'ensemble : épinglés, arborescence complète
-  avec le contenu de chaque catégorie, modifiés récemment), **sommaire automatique**
-  des titres à l'intérieur d'un article, **fil d'Ariane** cliquable, arborescence des
-  catégories **repliable**.
+- **Navigation** : onglet **Sommaire** (vue d'ensemble : épinglés, favoris, mes articles,
+  modifiés récemment) avec l'arborescence latérale, **sommaire automatique**
+  des titres à l'intérieur d'un article, **fil d'Ariane** cliquable.
 - **Historique** : audit log (qui / quand / quoi) sur les 2000 dernières actions.
 - **Versions d'article** : chaque enregistrement qui modifie le titre ou le contenu
   archive la version précédente (30 dernières par article). Bouton « Versions » sur la
@@ -112,11 +188,15 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   les métadonnées. Sauvegarde manuelle et restauration en un clic depuis l'onglet
   Administration ; toute restauration crée d'abord une sauvegarde de sécurité complète
   de l'état courant et ne supprime jamais un fichier déjà présent sur le disque.
-- **Export / import JSON** (admin) : métadonnées seules (articles, documents,
-  catégories, groupes, historique), jamais les fichiers déposés — signalé dans
-  l'interface. Utile pour migrer le contenu vers une autre instance ; pour une copie
-  complète fichiers compris, utilisez les sauvegardes ci-dessus ou une copie du
-  répertoire de données. Sauvegarde de sécurité complète créée avant tout import.
+- **Export / import complet en ZIP** (admin) : le bouton « Exporter » (archive ZIP complète)
+  télécharge une archive avec **tout** le contenu — articles, catégories, groupes,
+  historique, versions, images, pièces jointes et documents (PDF…). Le bouton
+  « Importer » la restaure telle quelle, ici ou sur une autre instance. L'archive est
+  vérifiée entièrement avant tout changement (une archive endommagée est refusée sans
+  rien modifier), et une sauvegarde de sécurité complète est créée avant l'import.
+  L'archive s'ouvre aussi avec l'outil de compression du système pour récupérer ses
+  fichiers à la main. Un ancien export JSON (métadonnées seules, `/api/export`) reste
+  importable ; les fichiers qui manquent alors sont signalés à la fin de l'import.
 - **Commentaires** (activables dans Administration, désactivés par défaut) : fil de
   discussion simple sous chaque article, ouvert à tout compte authentifié y compris
   en lecture seule, hérite du contrôle d'accès de l'article.
@@ -134,6 +214,28 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   bouton *Copier* sur chaque bloc de code, aperçu au survol des liens internes,
   duplication d'article, index des tags en barre latérale, tri et vue compacte.
 
+## Installation en une commande
+
+Sur n'importe quelle machine avec Docker, sans cloner le dépôt ni préparer de dossier :
+
+```bash
+docker run -d --name osm-bdc -p 3005:3000 -v osm-bdc-data:/data --restart unless-stopped ghcr.io/onclesamu/osm-bdc:latest
+```
+
+Ouvrez ensuite `http://<machine>:3005` et connectez-vous avec `admin` / `ChangeMoi123!`.
+Un assistant s'ouvre aussitôt : nom de la base et nouveau mot de passe, et c'est prêt.
+Les données vivent dans le volume Docker `osm-bdc-data` ; le secret de session est généré
+au premier démarrage et conservé dans ce volume, si bien que personne n'est déconnecté
+par un redémarrage. Rien d'autre n'est à régler pour un usage en réseau local.
+
+Mise à jour : `docker pull ghcr.io/onclesamu/osm-bdc:latest && docker rm -f osm-bdc` puis
+la même commande `docker run` (les données restent dans le volume).
+
+> L'image est publiée par le workflow `.github/workflows/docker-publish.yml` à chaque
+> fusion sur `master` et à chaque étiquette `vX.Y.Z` (amd64 et arm64). Après la toute
+> première publication, rendez le paquet public une fois dans GitHub (Packages > osm-bdc >
+> Package settings > Change visibility), sinon `docker pull` demande une authentification.
+
 ## Déploiement : deux modes au choix
 
 OSM-BDC peut tourner **seul (mode autonome, sans OSM-ANNUAIRE)** ou **intégré à la suite OSM (avec OSM-ANNUAIRE)**. Toutes les fonctionnalités du wiki (articles, documents, PDF, groupes d'accès, sauvegardes) sont strictement identiques dans les deux cas — seule la gestion des comptes change.
@@ -142,7 +244,7 @@ OSM-BDC peut tourner **seul (mode autonome, sans OSM-ANNUAIRE)** ou **intégré 
 |---|---|---|
 | **Pour qui ?** | Utiliser OSM-BDC tout seul (perso ou équipe), sans rien d'autre à installer | Intégrer OSM-BDC aux autres outils OSM avec un annuaire unique (et SSO/OIDC optionnel) |
 | **Où sont les comptes ?** | Localement dans `./data/users.json` (gérés dans Administration > Comptes) | Centralisés dans `../osm-annuaire/data/annuaire.json` (gérés dans OSM-ANNUAIRE) |
-| **Commande Docker** | `docker compose -f docker-compose.standalone.yml up -d --build` | `docker compose up -d --build` |
+| **Commande Docker** | `docker compose -f docker-compose.standalone.yml up -d` (ou la commande `docker run` ci-dessus) | `docker compose up -d --build` |
 | **Commande Node.js** | `OSM_STANDALONE=1 npm start` *(ou simplement `npm start` si aucun annuaire voisin n'existe)* | `OSM_ANNUAIRE_FILE=/chemin/annuaire.json npm start` |
 | **Premier compte** | Créé automatiquement : `admin` / `ChangeMoi123!` (changeable directement dans OSM-BDC) | Celui d'OSM-ANNUAIRE (`admin` / `ChangeMoi123!`, à changer dans OSM-ANNUAIRE) |
 
@@ -155,13 +257,11 @@ OSM-BDC peut tourner **seul (mode autonome, sans OSM-ANNUAIRE)** ou **intégré 
 #### Avec Docker (recommandé)
 
 ```bash
-# 1. Préparer le dossier de données (une seule fois — uid 1000 requis par le conteneur)
-mkdir -p data && sudo chown -R 1000:1000 data
+# 1. Démarrer (image prête à l'emploi, données dans le volume nommé osm-bdc-data)
+docker compose -f docker-compose.standalone.yml up -d
+#    ou, pour construire l'image depuis ce dépôt : ... up -d --build
 
-# 2. Construire et démarrer en mode autonome
-docker compose -f docker-compose.standalone.yml up -d --build
-
-# 3. Vérifier
+# 2. Vérifier
 docker compose -f docker-compose.standalone.yml ps
 docker compose -f docker-compose.standalone.yml logs -f
 ```
@@ -169,6 +269,7 @@ docker compose -f docker-compose.standalone.yml logs -f
 Journal attendu :
 
 ```
+[OSM-BDC] SESSION_SECRET non défini : secret généré et conservé dans /data/.session-secret (...)
 [OSM-BDC] Serveur démarré sur le port 3000
 [OSM-BDC] Données : /data
 [OSM-BDC] Sauvegardes automatiques toutes les 24 h, 14 conservées
@@ -177,7 +278,7 @@ Journal attendu :
 [OSM-BDC] Sauvegarde automatique : backup-....json
 ```
 
-Ouvrez `http://localhost:3005`, connectez-vous avec **`admin`** / **`ChangeMoi123!`**, puis cliquez sur **Changer mon mot de passe** dans le bandeau rouge. Vous pouvez ensuite créer d'autres comptes dans **Administration > Comptes utilisateurs**.
+Ouvrez `http://localhost:3005`, connectez-vous avec **`admin`** / **`ChangeMoi123!`**, puis suivez l'assistant de premier lancement (nom de la base et nouveau mot de passe ; « Plus tard » laisse le bandeau rouge en rappel). Vous pouvez ensuite créer d'autres comptes dans **Administration > Comptes utilisateurs**.
 
 #### Avec Node.js direct (Node >= 18, sans Docker)
 
@@ -247,7 +348,7 @@ docker compose exec osm-bdc sh      # ouvrir un terminal dans le conteneur
 
 | Symptôme | Cause probable | Correction |
 |---|---|---|
-| `EACCES` / `permission denied` dans les journaux | dossier `./data` non accessible à l'uid 1000 | `sudo chown -R 1000:1000 data` puis `docker compose restart` |
+| « n'est pas accessible en écriture » au démarrage | dossier hôte `./data` monté sans les droits de l'uid 1000 (mode suite) | utiliser un volume nommé comme en mode autonome, ou `sudo chown -R 1000:1000 data` puis `docker compose restart` |
 | `port is already allocated` | le port 3005 est déjà pris | changer `3005:3000` en `3006:3000` dans le fichier compose utilisé |
 | état `unhealthy` | le serveur n'a pas démarré | `docker compose logs` pour voir l'erreur |
 | page inaccessible depuis une autre machine | pare-feu de l'hôte | ouvrir le port, ou passer par un reverse proxy |
@@ -255,21 +356,20 @@ docker compose exec osm-bdc sh      # ouvrir un terminal dans le conteneur
 | `permission denied ... docker.sock` | utilisateur sans accès au démon Docker | Docker Desktop : activer l'intégration WSL de la distribution. Docker dans WSL : `sudo usermod -aG docker $USER` puis rouvrir la session |
 | `EACCES` persistant malgré le `chown` | projet placé sous `/mnt/c/...` (Windows/WSL) | déplacer le projet dans le système de fichiers Linux, par exemple `~/osm/osm-bdc` |
 
-**Avant une mise en service réelle**, décommentez dans votre fichier compose (`docker-compose.standalone.yml` ou `docker-compose.yml`) :
-`SESSION_SECRET` (une longue chaîne aléatoire, sinon les sessions ne survivent pas à un
-redémarrage) et `TRUST_PROXY=1` si vous êtes derrière un reverse proxy HTTPS.
+**Avant une mise en service réelle** derrière un reverse proxy HTTPS, décommentez
+`TRUST_PROXY=1` dans votre fichier compose. `SESSION_SECRET` est facultatif : sans lui,
+un secret est généré au premier démarrage et conservé dans `/data/.session-secret`.
+Définissez-le seulement si plusieurs outils de la suite partagent leurs sessions.
 
 ### Liste de mise en service
 
 À dérouler dans l'ordre avant d'ouvrir l'outil à d'autres personnes.
 
-1. **Secret de session** : générez-le puis décommentez `SESSION_SECRET` dans votre fichier compose :
-   ```bash
-   openssl rand -hex 32
-   ```
-   Sans secret fixe, chaque redémarrage du conteneur déconnecte tout le monde.
+1. **Secret de session** : rien à faire, il est généré et conservé dans le dossier de
+   données. Pour l'imposer (sessions partagées entre outils de la suite), définissez
+   `SESSION_SECRET` avec la sortie de `openssl rand -hex 32`.
 2. **Comptes et mot de passe administrateur** :
-   - **En mode autonome** : connectez-vous avec `admin` / `ChangeMoi123!`, changez le mot de passe immédiatement via le bouton du bandeau rouge (ou *Mot de passe* dans l'en-tête), puis créez vos comptes nominatifs dans **Administration > Comptes utilisateurs**.
+   - **En mode autonome** : connectez-vous avec `admin` / `ChangeMoi123!` et suivez l'assistant de premier lancement (ou *Mot de passe* dans l'en-tête), puis créez vos comptes nominatifs dans **Administration > Comptes utilisateurs**.
    - **En mode suite (OSM-ANNUAIRE)** : créez les comptes nominatifs et changez le mot de passe administrateur dans **OSM-ANNUAIRE** (port 3007) ; OSM-BDC les lit en lecture seule.
 3. **Titre de l'instance** : Administration, section Réglages (ou variable
    `APP_TITLE` au premier démarrage).
@@ -325,11 +425,22 @@ sudo chown -R 1000:1000 data
 docker compose up -d
 ```
 
+Avec le volume nommé `osm-bdc-data` (installation en une commande ou mode autonome) :
+
+```bash
+# Sauvegarde du volume dans le dossier courant
+docker run --rm -v osm-bdc-data:/data -v "$PWD":/sauv alpine tar czf /sauv/osm-bdc-$(date +%F).tar.gz -C /data .
+
+# Restauration (conteneur arrêté)
+docker stop osm-bdc
+docker run --rm -v osm-bdc-data:/data -v "$PWD":/sauv alpine sh -c "rm -rf /data/* /data/.session-secret && tar xzf /sauv/osm-bdc-2026-07-21.tar.gz -C /data && chown -R 1000:1000 /data"
+docker start osm-bdc
+```
+
 Placez la commande de sauvegarde dans une crontab de l'hôte et copiez l'archive hors
 de la machine. Testez une restauration au moins une fois : une sauvegarde jamais
-restaurée n'est pas une sauvegarde. L'export/import JSON (Administration), à ne pas
-confondre avec les sauvegardes ci-dessus, reste volontairement limité aux métadonnées
-— voir plus haut.
+restaurée n'est pas une sauvegarde. L'export complet en ZIP (bouton « Exporter tout
+(ZIP) ») est un complément pratique pour copier le contenu vers une autre instance.
 
 ### Mise à jour
 
@@ -384,7 +495,7 @@ en mode autonome, ou fourni par OSM-ANNUAIRE en mode suite — à changer imméd
 | `OSM_DATA_DIR` | `./data` (`/data` en Docker) | répertoire des données |
 | `OSM_STANDALONE` | auto | `1` pour forcer le mode autonome (sans OSM-ANNUAIRE, comptes dans `data/users.json`) |
 | `OSM_ANNUAIRE_FILE` | *(voir docker-compose.yml)* | chemin de l'annuaire partagé (`annuaire.json`) ; si absent et aucun annuaire voisin trouvé, bascule en mode autonome |
-| `SESSION_SECRET` | aléatoire | secret de session (à définir en production) |
+| `SESSION_SECRET` | généré et conservé dans `DATA/.session-secret` | secret de session ; à imposer seulement pour partager les sessions entre outils |
 | `BACKUP_KEEP` | 14 | nombre de sauvegardes automatiques conservées |
 | `TRASH_RETENTION_DAYS` | 30 | jours avant purge automatique de la corbeille (0 = jamais) |
 | `TRUST_PROXY` | désactivé | `1` derrière un reverse proxy (active aussi le cookie Secure) |
@@ -429,9 +540,8 @@ OSM-ANNUAIRE)*, `attachments/` (pièces jointes), `documents/` (bibliothèque), 
 d'une version antérieure est migrée automatiquement au démarrage.
 
 **Important** : les sauvegardes automatiques couvrent tout ce qui précède, fichiers
-déposés et versions d'articles (`revisions/`) compris. Seul l'export/import JSON
-(Administration) reste volontairement limité aux métadonnées — voir « Sauvegarde et
-restauration » plus haut.
+déposés et versions d'articles (`revisions/`) compris, tout comme l'export complet en
+ZIP. Seul l'ancien export JSON (`/api/export`) reste limité aux métadonnées.
 
 ## Tests
 

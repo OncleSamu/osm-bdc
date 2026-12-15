@@ -13,12 +13,13 @@
 <header class="app-header">
   <h1 id="app-title">OSM-BDC</h1>
   <input type="search" class="global-search" id="search" placeholder="Rechercher plein texte (/)">
+  <button class="btn primary small" id="btn-quick-capture" style="display:none" title="Noter une idée tout de suite, sans choisir où la ranger (touche c)">Note rapide</button>
   <button class="btn secondary small" id="btn-quick-jump" title="Aller rapidement à une page ou une action (Ctrl+K)">Saut rapide <kbd>Ctrl+K</kbd></button>
   <span class="spacer"></span>
   <span class="user-info" id="user-info"></span>
-  <button class="btn secondary small" id="btn-export" style="display:none" title="Structure et métadonnées uniquement, sans les fichiers déposés (pièces jointes, documents) : voir l'onglet Administration &gt; Sauvegardes pour une sauvegarde complète">Exporter JSON</button>
-  <button class="btn secondary small" id="btn-import" style="display:none" title="Remplace la structure et les métadonnées ; les fichiers déjà déposés sur cette instance ne sont ni supprimés ni modifiés">Importer JSON</button>
-  <input type="file" id="import-file" accept="application/json" style="display:none">
+  <button class="btn secondary small" id="btn-export" style="display:none" title="Télécharge une archive ZIP complète : articles, catégories, documents, images, PDF et pièces jointes. Réimportable telle quelle ici ou sur une autre instance.">Exporter</button>
+  <button class="btn secondary small" id="btn-import" style="display:none" title="Restaure une archive ZIP complète (ou un ancien export JSON) : remplace le contenu actuel, après une sauvegarde de sécurité automatique">Importer</button>
+  <input type="file" id="import-file" accept=".zip,application/zip,.json,application/json" style="display:none">
   <button class="btn secondary small" id="btn-my-password" style="display:none">Mot de passe</button>
   <a class="btn secondary small" href="/logout" style="text-decoration:none">Déconnexion</a>
 </header>
@@ -39,92 +40,89 @@
 </div>
 
 <main>
-
-  <!-- Onglet Sommaire : page d'accueil, point de depart plutot que liste a plat -->
-  <section id="tab-sommaire">
-    <div class="home-hero">
-      <div>
-        <h2 id="home-title">Base de connaissance</h2>
-        <div class="muted" id="summary-totals"></div>
-      </div>
-      <div class="home-hero-actions">
-        <button class="btn primary small" id="home-new-article" style="display:none">Nouvel article</button>
-        <button class="btn secondary small" data-hero-goto="contenu">Parcourir tout le contenu</button>
-        <button class="btn secondary small" id="home-search-focus">Rechercher</button>
-      </div>
-    </div>
-
-    <div class="home-starters">
-      <div class="panel home-starter">
-        <h2>Épinglés</h2>
-        <div class="muted home-starter-sub">Vos articles de référence, à retrouver en un clic.</div>
-        <div id="summary-pinned"></div>
-      </div>
-      <div class="panel home-starter">
-        <h2>Mes favoris</h2>
-        <div class="muted home-starter-sub">Personnel : vos pages marquées, sans effet pour les autres.</div>
-        <div id="summary-favoris"></div>
-      </div>
-      <div class="panel home-starter">
-        <h2>Mes articles</h2>
-        <div class="muted home-starter-sub">Ce que vous avez rédigé.</div>
-        <div id="summary-mine"></div>
-      </div>
-      <div class="panel home-starter">
-        <h2>Récemment consultés</h2>
-        <div class="muted home-starter-sub">Personnel : les pages que vous avez ouvertes.</div>
-        <div id="summary-perso-recent"></div>
-      </div>
-      <div class="panel home-starter">
-        <h2>Modifiés récemment</h2>
-        <div class="muted home-starter-sub">D'après le journal d'activité.</div>
-        <div id="summary-recent"></div>
-      </div>
-    </div>
-
-    <details class="panel home-browse">
-      <summary><h2>Parcourir par catégorie</h2></summary>
-      <div class="muted" style="margin:6px 0 10px 0">
-        Cliquez sur un titre pour l'ouvrir, sur une catégorie pour la filtrer dans
-        l'onglet Articles et documents.
-      </div>
-      <div id="summary-tree"></div>
-    </details>
-  </section>
-
-  <!-- Onglet Articles et documents -->
-  <section id="tab-contenu" style="display:none">
-    <div class="bdc-layout" id="bdc-layout">
-      <div class="bdc-sidebar" id="bdc-sidebar">
-        <div class="panel">
-          <h2>Catégories</h2>
-          <div id="cat-list"></div>
-          <div style="margin-top:10px" id="cat-actions"></div>
+  <!-- Arborescence permanente (Sommaire et Articles et documents) -->
+  <div class="bdc-layout" id="bdc-layout">
+    <aside class="bdc-sidebar" id="bdc-sidebar">
+        <div class="panel tree-panel">
+          <div class="tree-head">
+            <h2>Arborescence</h2>
+            <span class="tree-head-actions" id="tree-head-actions"></span>
+          </div>
+          <input type="search" id="tree-filter" class="tree-filter" placeholder="Filtrer l'arborescence…" autocomplete="off">
+          <div id="cat-list" class="tree" role="tree" aria-label="Arborescence des catégories, articles et documents"></div>
+          <div id="cat-actions"></div>
         </div>
-        <details class="panel sidebar-tags" id="sidebar-tags-panel" open>
-          <summary><h2>Tags</h2></summary>
-          <div id="sidebar-tags" class="sidebar-tags-list"></div>
-        </details>
-        <div class="panel">
-          <h2>Filtres</h2>
-          <label class="field">Statut des articles
-            <select id="filter-status">
-              <option value="">Tous</option>
-              <option value="publie">Publié</option>
-              <option value="brouillon">Brouillon</option>
-              <option value="archive">Archivé</option>
-            </select>
-          </label>
-          <label class="field">Type de contenu
-            <select id="filter-type">
-              <option value="">Articles et documents</option>
-              <option value="articles">Articles seulement</option>
-              <option value="documents">Documents seulement</option>
-            </select>
-          </label>
-        </div>
+      <details class="panel sidebar-tags" id="sidebar-tags-panel" open>
+        <summary><h2>Tags</h2></summary>
+        <div id="sidebar-tags" class="sidebar-tags-list"></div>
+      </details>
+      <div class="panel" id="sidebar-filters">
+        <h2>Filtres de la liste</h2>
+        <label class="field">Statut des articles
+          <select id="filter-status">
+            <option value="">Tous</option>
+            <option value="publie">Publié</option>
+            <option value="brouillon">Brouillon</option>
+            <option value="archive">Archivé</option>
+          </select>
+        </label>
+        <label class="field">Type de contenu
+          <select id="filter-type">
+            <option value="">Articles et documents</option>
+            <option value="articles">Articles seulement</option>
+            <option value="documents">Documents seulement</option>
+          </select>
+        </label>
       </div>
-      <div>
+    </aside>
+    <div class="bdc-main" id="bdc-main">
+      <!-- Onglet Sommaire : page d'accueil, point de depart plutot que liste a plat -->
+      <section id="tab-sommaire">
+        <div class="home-hero">
+          <div>
+            <h2 id="home-title">Base de connaissance</h2>
+            <div class="muted" id="summary-totals"></div>
+          </div>
+          <div class="home-hero-actions">
+            <button class="btn primary small" id="home-new-article" style="display:none">Nouvel article</button>
+            <button class="btn secondary small" id="home-daily-note" title="Ouvrir ou créer le journal d'aujourd'hui (touche j)">Note du jour</button>
+            <button class="btn secondary small" data-hero-goto="contenu">Parcourir tout le contenu</button>
+            <button class="btn secondary small" id="home-search-focus">Rechercher</button>
+          </div>
+        </div>
+
+        <div class="home-starters">
+          <div class="panel home-starter">
+            <h2>Épinglés</h2>
+            <div class="muted home-starter-sub">Vos articles de référence, à retrouver en un clic.</div>
+            <div id="summary-pinned"></div>
+          </div>
+          <div class="panel home-starter">
+            <h2>Mes favoris</h2>
+            <div class="muted home-starter-sub">Personnel : vos pages marquées, sans effet pour les autres.</div>
+            <div id="summary-favoris"></div>
+          </div>
+          <div class="panel home-starter">
+            <h2>Mes articles</h2>
+            <div class="muted home-starter-sub">Ce que vous avez rédigé.</div>
+            <div id="summary-mine"></div>
+          </div>
+          <div class="panel home-starter">
+            <h2>Récemment consultés</h2>
+            <div class="muted home-starter-sub">Personnel : les pages que vous avez ouvertes.</div>
+            <div id="summary-perso-recent"></div>
+          </div>
+          <div class="panel home-starter">
+            <h2>Modifiés récemment</h2>
+            <div class="muted home-starter-sub">D'après le journal d'activité.</div>
+            <div id="summary-recent"></div>
+          </div>
+        </div>
+
+      </section>
+
+      <!-- Onglet Articles et documents -->
+      <section id="tab-contenu" style="display:none">
         <div class="panel" id="list-panel">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <div class="crumbs" style="flex:1;min-width:180px" id="list-crumbs"></div>
@@ -134,16 +132,17 @@
               <option value="created">Créés récemment</option>
               <option value="statut">Statut</option>
             </select>
+            <button class="btn secondary small" id="btn-list-table" title="Afficher les articles en tableau, avec une colonne par propriété">Vue tableau</button>
             <button class="btn secondary small" id="btn-list-density" title="Basculer entre liste détaillée et compacte">Vue compacte</button>
             <button class="btn secondary small" id="btn-export-branch" style="display:none">Exporter la branche en PDF</button>
             <button class="btn secondary small" id="btn-adv-toggle">Recherche avancée</button>
             <span id="write-actions" style="display:none">
               <button class="btn primary small" id="btn-new">Nouvel article</button>
-              <button class="btn secondary small" id="btn-import-md">Importer Markdown</button>
+              <button class="btn secondary small" id="btn-import-md" title="Sélectionnez un ou plusieurs fichiers .md, avec leurs images et PDF : ils sont rattachés aux articles et les liens sont corrigés">Importer Markdown</button>
               <button class="btn secondary small" id="btn-new-doc">Ajouter un document</button>
             </span>
           </div>
-          <input type="file" id="md-files" accept=".md,.markdown,.txt" multiple style="display:none">
+          <input type="file" id="md-files" accept=".md,.markdown,.txt,image/*,.pdf" multiple style="display:none">
           <div class="adv-search" id="adv-search" style="display:none">
             <div class="adv-grid">
               <label class="field">Catégorie<select id="adv-cat"></select></label>
@@ -244,6 +243,14 @@
         <label class="field" style="flex:1;min-width:190px">Date de revue (rappel de relecture)
           <input type="date" id="f-date-revue">
         </label>
+        <label class="field" style="flex:1;min-width:190px">Responsable (qui tient la page à jour)
+          <input type="text" id="f-responsable" maxlength="100" list="responsables-suggestions" placeholder="Nom ou équipe">
+        </label>
+      </div>
+      <div class="props-editor">
+        <label class="field" style="margin-bottom:4px">Propriétés libres (affichées sur la page et en colonnes dans la vue tableau)</label>
+        <div id="f-props"></div>
+        <button type="button" class="btn secondary small" id="btn-prop-add">Ajouter une propriété</button>
       </div>
     </details>
     <label class="field">Contenu</label>
@@ -315,7 +322,7 @@
         </div>
         <span class="tb-sep"></span>
         <div class="tb-group">
-          <button type="button" class="tb-btn" id="be-insert-image" title="Insérer une image">Image</button>
+          <button type="button" class="tb-btn" id="be-insert-image" title="Insérer une image, un PDF ou tout autre fichier (ou glissez-le directement dans le texte)">Image / PDF</button>
           <button type="button" class="tb-btn" id="be-insert-table" title="Insérer un tableau">Tableau</button>
           <button type="button" class="tb-btn" id="be-insert-sep" title="Insérer un séparateur">Séparateur</button>
         </div>
@@ -355,7 +362,7 @@
         <div class="tb-group">
           <button type="button" class="tb-btn" data-md="lien" title="Lien externe">Lien</button>
           <button type="button" class="tb-btn" data-md="lieninterne" title="Lien vers un autre article">Lien interne</button>
-          <button type="button" class="tb-btn" id="btn-md-image" title="Téléverser et insérer une image">Image</button>
+          <button type="button" class="tb-btn" id="btn-md-image" title="Insérer une image, un PDF ou tout autre fichier (ou glissez-le directement dans le texte)">Image / PDF</button>
           <button type="button" class="tb-btn" data-md="tableau" title="Insérer un tableau">Tableau</button>
           <button type="button" class="tb-btn" data-md="separateur" title="Séparateur horizontal">Séparateur</button>
         </div>
@@ -478,9 +485,11 @@ systemctl restart nginx
       <button class="btn primary" id="btn-save-doc">Enregistrer</button>
         </div>
         </div>
-      </div>
+        <!-- Deuxieme page, affichee a cote (sidepane.js) -->
+        <aside class="panel side-pane" id="side-pane" style="display:none" aria-label="Page ouverte à côté"></aside>
+      </section>
     </div>
-  </section>
+  </div>
 
   <!-- Onglet Graphe : circulation par les liens internes entre articles et documents -->
   <section id="tab-graphe" style="display:none">
@@ -617,35 +626,63 @@ systemctl restart nginx
 
 </main>
 
-<!-- Modale de gestion des categories -->
+<!-- Modale des proprietes d'une categorie (nom, parent, acces par groupes).
+     Creer, renommer, deplacer et supprimer se font directement dans l'arborescence. -->
 <div class="modal" id="modal-cats">
-  <div class="modal-box" style="max-width:640px">
-    <h2>Gérer les catégories</h2>
-    <div id="cats-tree" style="margin-bottom:16px"></div>
-    <div class="panel" style="margin-bottom:0">
-      <h2 id="cat-form-title">Nouvelle catégorie</h2>
-      <label class="field">Nom
-        <input type="text" id="c-name" maxlength="100">
-      </label>
-      <label class="field">Catégorie parente
-        <select id="c-parent"></select>
-      </label>
-      <div id="c-groups-block" style="display:none">
-        <label class="field">Accès restreint aux groupes (aucun coché = visible par tous)</label>
-        <div id="c-groups"></div>
-      </div>
-      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:10px">
-        <button class="btn secondary small" id="btn-cat-reset">Nouvelle</button>
-        <button class="btn primary small" id="btn-cat-save">Enregistrer</button>
-      </div>
+  <div class="modal-box" style="max-width:520px">
+    <h2 id="cat-form-title">Propriétés de la catégorie</h2>
+    <label class="field">Nom
+      <input type="text" id="c-name" maxlength="100">
+    </label>
+    <label class="field">Catégorie parente
+      <select id="c-parent"></select>
+    </label>
+    <div id="c-groups-block" style="display:none">
+      <label class="field">Accès restreint aux groupes (aucun coché = visible par tous)</label>
+      <div id="c-groups"></div>
     </div>
-    <div style="display:flex;justify-content:flex-end;margin-top:16px">
-      <button class="btn secondary" id="btn-close-cats">Fermer</button>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+      <button class="btn secondary" id="btn-close-cats">Annuler</button>
+      <button class="btn primary" id="btn-cat-save">Enregistrer</button>
     </div>
   </div>
 </div>
 
-<input type="file" id="image-file" accept="image/*" style="display:none">
+<!-- Capture rapide d'une note (notes.js) -->
+<div class="modal" id="modal-capture">
+  <div class="modal-box capture-box">
+    <h2>Note rapide</h2>
+    <div class="muted capture-help">La première ligne devient le titre. La note est rangée en brouillon dans
+      Notes &gt; Boîte de réception : vous la classerez plus tard. Markdown et <code>[[liens]]</code> acceptés.</div>
+    <textarea id="capture-text" class="capture-text" rows="8" placeholder="Une idée, un compte rendu express, une commande à retenir…"></textarea>
+    <div class="capture-foot">
+      <span class="muted" id="capture-status"></span>
+      <span class="muted capture-keys"><kbd>Ctrl+Entrée</kbd> enregistrer · <kbd>Échap</kbd> fermer</span>
+      <button class="btn secondary small" id="btn-capture-cancel">Annuler</button>
+      <button class="btn secondary small" id="btn-capture-open">Enregistrer et ouvrir</button>
+      <button class="btn primary small" id="btn-capture-save">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modale "Deplacer vers..." de l'arborescence -->
+<div class="modal" id="modal-tree-move">
+  <div class="modal-box" style="max-width:480px">
+    <h2 id="tree-move-title">Déplacer</h2>
+    <label class="field">Destination
+      <select id="tree-move-target"></select>
+    </label>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+      <button class="btn secondary" id="btn-tree-move-cancel">Annuler</button>
+      <button class="btn primary" id="btn-tree-move-ok">Déplacer</button>
+    </div>
+  </div>
+</div>
+
+<!-- Menu contextuel de l'arborescence (clic droit ou bouton "Plus d'actions") -->
+<div class="tree-menu" id="tree-menu" role="menu" style="display:none"></div>
+
+<input type="file" id="image-file" multiple style="display:none">
 
 <!-- Modale des versions d'un article -->
 <div class="modal" id="modal-revisions">
@@ -727,6 +764,28 @@ systemctl restart nginx
   </div>
 </div>
 
+<!-- Assistant de premier lancement (mode autonome, mot de passe par defaut) -->
+<div class="modal" id="modal-setup">
+  <div class="modal-box" style="max-width:460px">
+    <h2>Bienvenue</h2>
+    <p class="muted" style="margin-top:0">Deux réglages avant de commencer. Vous pourrez les modifier plus tard dans les réglages.</p>
+    <label class="field">Nom de la base (affiché dans l'en-tête et les exports)
+      <input type="text" id="setup-title" maxlength="80" autocomplete="off">
+    </label>
+    <label class="field">Nouveau mot de passe administrateur (8 caractères minimum)
+      <input type="password" id="setup-pass" autocomplete="new-password">
+    </label>
+    <label class="field">Confirmer le mot de passe
+      <input type="password" id="setup-confirm" autocomplete="new-password">
+    </label>
+    <div class="setup-error" id="setup-error" role="alert" style="display:none"></div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px">
+      <button class="btn secondary" id="btn-setup-later">Plus tard</button>
+      <button class="btn primary" id="btn-setup-save">Enregistrer et commencer</button>
+    </div>
+  </div>
+</div>
+
 <!-- Palette de saut rapide (Ctrl+K) -->
 <div class="modal quick-jump-modal" id="quick-jump-modal">
   <div class="modal-box quick-jump-box">
@@ -745,11 +804,21 @@ systemctl restart nginx
 
 <div class="link-preview-card" id="link-preview-card" style="display:none"></div>
 <datalist id="tags-suggestions"></datalist>
+<datalist id="responsables-suggestions"></datalist>
+<datalist id="props-keys"></datalist>
 <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
 <script src="/osm-core.js"></script>
 <script src="/graph.js"></script>
 <script src="/editor.js"></script>
+<script src="/tree.js"></script>
+<script src="/connections.js"></script>
+<script src="/sidepane.js"></script>
+<script src="/notes.js"></script>
+<script src="/procedures.js"></script>
+<script src="/embeds.js"></script>
+<script src="/properties.js"></script>
+<script src="/setup.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
