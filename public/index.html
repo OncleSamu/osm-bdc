@@ -242,6 +242,9 @@
         <label class="field" style="flex:1;min-width:190px">Date de revue (rappel de relecture)
           <input type="date" id="f-date-revue">
         </label>
+        <label class="field" style="flex:1;min-width:190px">Responsable (qui tient la page à jour)
+          <input type="text" id="f-responsable" maxlength="100" list="responsables-suggestions" placeholder="Nom ou équipe">
+        </label>
       </div>
     </details>
     <label class="field">Contenu</label>
@@ -773,6 +776,7 @@ systemctl restart nginx
 
 <div class="link-preview-card" id="link-preview-card" style="display:none"></div>
 <datalist id="tags-suggestions"></datalist>
+<datalist id="responsables-suggestions"></datalist>
 <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
 <script src="/osm-core.js"></script>
@@ -782,6 +786,7 @@ systemctl restart nginx
 <script src="/connections.js"></script>
 <script src="/sidepane.js"></script>
 <script src="/notes.js"></script>
+<script src="/procedures.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

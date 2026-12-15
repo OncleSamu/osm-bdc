@@ -1302,6 +1302,12 @@ function applyArticleFields(req, article, body, isNew) {
   if (isNew || body.epingle !== undefined) {
     article.epingle = !!body.epingle;
   }
+  // Responsable [optionnel] : la personne qui tient la page a jour (procedure,
+  // politique...). Texte libre, comme createdBy/updatedBy : un nom affiche, pas
+  // un compte (les comptes vivent dans OSM-ANNUAIRE ou users.json).
+  if (isNew || body.responsable !== undefined) {
+    article.responsable = String(body.responsable || '').replace(/[<>]/g, '').trim().slice(0, 100) || null;
+  }
   if (isNew || body.format !== undefined) {
     article.format = ARTICLE_FORMATS.includes(body.format) ? body.format : 'html';
   }
@@ -1714,6 +1720,98 @@ app.delete('/api/articles/:id/comments/:commentId', (req, res) => {
   saveState();
   addHistory(req.session.user.username, 'commentaire_suppression', article, commentaire.texte.slice(0, 100));
   res.json({ ok: true });
+});
+
+// --- Executions de procedure (etape 2 du plan « mode wiki ») ------------------------
+// Derouler une procedure sans toucher a son texte : une execution fige la liste
+// des etapes (taches [ ] de l'article) au demarrage, puis trace qui a coche chaque
+// etape et quand, avec une note facultative. Stockees sur l'article
+// (article.executions[]) comme les commentaires : petits enregistrements, purges
+// avec l'article, aucun fichier annexe, aucune migration (champ optionnel).
+// Ouvertes a tout compte qui voit l'article, lecture seule comprise : executer
+// une procedure n'est pas la rediger (meme choix que les commentaires).
+const EXECUTIONS_KEEP = 50;
+const EXEC_STATUTS = ['terminee', 'abandonnee'];
+
+function executionView(e) {
+  const faites = e.etapes.filter(x => x.fait).length;
+  return { ...e, faites, total: e.etapes.length };
+}
+
+app.get('/api/articles/:id/executions', (req, res) => {
+  const article = findArticle(req, res);
+  if (!article) return;
+  res.json((article.executions || []).slice().reverse().map(executionView));
+});
+
+app.post('/api/articles/:id/executions', (req, res) => {
+  const article = findArticle(req, res);
+  if (!article) return;
+  const etapes = (Array.isArray((req.body || {}).etapes) ? req.body.etapes : [])
+    .map(t => String(t || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 300))
+    .filter(Boolean).slice(0, 200);
+  if (!etapes.length) return res.status(400).json({ error: 'Aucune étape à exécuter : ajoutez des cases à cocher [ ] à la procédure' });
+  article.executions = article.executions || [];
+  if (article.executions.some(x => !x.finishedAt)) {
+    return res.status(409).json({ error: 'Une exécution est déjà en cours pour cette procédure' });
+  }
+  const user = req.session.user;
+  const execution = {
+    id: newId(),
+    username: user.username,
+    by: user.displayName || user.username,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    statut: 'en_cours',
+    etapes: etapes.map(texte => ({ texte, fait: false, par: null, at: null, note: '' }))
+  };
+  article.executions.push(execution);
+  if (article.executions.length > EXECUTIONS_KEEP) article.executions = article.executions.slice(-EXECUTIONS_KEEP);
+  saveState();
+  addHistory(user.username, 'execution_debut', article, etapes.length + ' étape(s)');
+  res.json(executionView(execution));
+});
+
+function findExecution(req, res, article) {
+  const eid = parseInt(req.params.eid, 10);
+  const e = (article.executions || []).find(x => x.id === eid);
+  if (!e) { res.status(404).json({ error: 'Exécution introuvable' }); return null; }
+  if (e.finishedAt) { res.status(409).json({ error: 'Cette exécution est close' }); return null; }
+  return e;
+}
+
+app.put('/api/articles/:id/executions/:eid/etapes/:i', (req, res) => {
+  const article = findArticle(req, res);
+  if (!article) return;
+  const e = findExecution(req, res, article);
+  if (!e) return;
+  const etape = e.etapes[parseInt(req.params.i, 10)];
+  if (!etape) return res.status(404).json({ error: 'Étape introuvable' });
+  const body = req.body || {};
+  if (body.fait !== undefined) {
+    etape.fait = !!body.fait;
+    etape.par = etape.fait ? (req.session.user.displayName || req.session.user.username) : null;
+    etape.at = etape.fait ? new Date().toISOString() : null;
+  }
+  if (body.note !== undefined) etape.note = sanitizeCommentText(body.note).slice(0, 500);
+  saveState();
+  res.json(executionView(e));
+});
+
+app.post('/api/articles/:id/executions/:eid/cloture', (req, res) => {
+  const article = findArticle(req, res);
+  if (!article) return;
+  const e = findExecution(req, res, article);
+  if (!e) return;
+  const statut = EXEC_STATUTS.includes((req.body || {}).statut) ? req.body.statut : 'terminee';
+  e.statut = statut;
+  e.finishedAt = new Date().toISOString();
+  e.closedBy = req.session.user.displayName || req.session.user.username;
+  saveState();
+  const faites = e.etapes.filter(x => x.fait).length;
+  addHistory(req.session.user.username, 'execution_fin', article,
+    (statut === 'terminee' ? 'Terminée' : 'Abandonnée') + ' : ' + faites + '/' + e.etapes.length + ' étape(s)');
+  res.json(executionView(e));
 });
 
 // --- Preferences personnelles : favoris et recemment consultes (brief 3e) -------

@@ -446,6 +446,23 @@ import sys,json;a=json.load(sys.stdin);print('ok' if '[[Cible renommée]]' in a[
 A -X PUT $B/api/articles/$CIBLE_ID -d "{\"titre\":\"$CIBLE_TITRE\"}" > /dev/null
 A -X DELETE $B/api/articles/$WIKI_ID > /dev/null
 
+# --- Procedures : responsable et executions tracees ----------------------------------
+A -X POST $B/api/articles -d '{"titre":"Procédure test","format":"markdown","statut":"publie","responsable":"Équipe <b>réseau</b>","contenu":"- [ ] Un\n- [ ] Deux"}' > "$DATA/proc.json"
+PROC_ID=$(jget "$DATA/proc.json" "d['id']")
+check "responsable enregistre (chevrons retires)" "Équipe bréseau/b" "$(jget "$DATA/proc.json" "d['responsable']")"
+check "execution sans etape refusee -> 400" 400 "$(code -b $JAR -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -X POST $B/api/articles/$PROC_ID/executions -d '{"etapes":[]}')"
+A -X POST $B/api/articles/$PROC_ID/executions -d '{"etapes":["Un","Deux"]}' > "$DATA/exec.json"
+EXEC_ID=$(jget "$DATA/exec.json" "d['id']")
+check "execution demarree avec ses etapes" "2 en_cours" "$(jget "$DATA/exec.json" "str(d['total'])+' '+d['statut']")"
+check "seconde execution simultanee refusee -> 409" 409 "$(code -b $JAR -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -X POST $B/api/articles/$PROC_ID/executions -d '{"etapes":["X"]}')"
+A -X PUT $B/api/articles/$PROC_ID/executions/$EXEC_ID/etapes/0 -d '{"fait":true,"note":"ok <script>"}' > "$DATA/exec1.json"
+check "etape cochee : qui, quand, note assainie" "1 Administrateur ok script" "$(jget "$DATA/exec1.json" "str(d['faites'])+' '+d['etapes'][0]['par']+' '+d['etapes'][0]['note']")"
+A -X POST $B/api/articles/$PROC_ID/executions/$EXEC_ID/cloture -d '{"statut":"terminee"}' > "$DATA/exec2.json"
+check "execution close : statut et date de fin" "terminee True" "$(jget "$DATA/exec2.json" "d['statut']+' '+str(bool(d['finishedAt']))")"
+check "execution close : plus modifiable -> 409" 409 "$(code -b $JAR -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" -X PUT $B/api/articles/$PROC_ID/executions/$EXEC_ID/etapes/1 -d '{"fait":true}')"
+check "historique des executions" 1 "$(A $B/api/articles/$PROC_ID/executions | python3 -c "import sys,json;print(len(json.load(sys.stdin)))")"
+A -X DELETE $B/api/articles/$PROC_ID > /dev/null
+
 # --- Apercu Markdown ---------------------------------------------------------------
 check "apercu : rendu identique et assaini" ok "$(A -X POST $B/api/preview -d '{"format":"markdown","contenu":"# Titre\n\n**gras**\n\n<script>alert(1)</script>"}' | python3 -c "
 import sys,json;h=json.load(sys.stdin)['html']

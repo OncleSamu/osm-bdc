@@ -156,6 +156,7 @@ const ROLE_LABELS = { admin: 'Administrateur', redacteur: 'Rédacteur', lecture:
 const FORMAT_LABELS = { html: 'Éditeur riche', markdown: 'Markdown' };
 const ACTION_LABELS = {
   creation: 'Création d\u2019article', modification: 'Modification d\u2019article',
+  execution_debut: 'Exécution démarrée', execution_fin: 'Exécution close',
   suppression: 'Suppression d\u2019article', import_markdown: 'Import Markdown',
   piece_jointe: 'Pièce jointe', retrait_piece_jointe: 'Retrait de pièce jointe',
   doc_ajout: 'Ajout de document', doc_modification: 'Modification de document',
@@ -506,6 +507,7 @@ function articleRow(a) {
       (a.format === 'markdown' ? '<span class="badge format">MD</span>' : '') +
       revueBadge(a.dateRevue) + '</div>' +
     '<div class="meta row-meta">' + esc(a.ref) + (a.categoryId ? ' - ' + esc(catPath(a.categoryId)) : '') +
+      (a.responsable ? ' - responsable : ' + esc(a.responsable) : '') +
       ' - modifié le ' + fmtDate(a.updatedAt) + ' par ' + esc(a.updatedBy) + '</div>' +
     ((a.tags || []).length ? '<div class="row-tags">' + a.tags.map(t => '<span class="tag-chip">' + esc(t) + '</span>').join('') + '</div>' : '') +
   '</div>';
@@ -685,6 +687,7 @@ function renderView(article) {
         ' <button type="button" class="copy-ref-btn" data-copy-ref="[[' + esc(article.ref) + ']]" title="Copier le lien interne">Copier [[' + esc(article.ref) + ']]</button>' +
         ' - créé le ' + fmtDate(article.createdAt) + ' par ' + esc(article.createdBy) +
         ' - modifié le ' + fmtDate(article.updatedAt) + ' par ' + esc(article.updatedBy) +
+        (article.responsable ? ' - responsable : <strong class="resp-name">' + esc(article.responsable) + '</strong>' : '') +
         (readingTime(article.contenuHtml) ? ' - ' + readingTime(article.contenuHtml) : '') +
         ' - <a href="#' + esc(article.ref) + '" class="permalink">lien direct</a></div>' +
       ((article.tags || []).length
@@ -697,6 +700,7 @@ function renderView(article) {
       '</div>' +
       (canWrite() ? '<div class="edit-bottom">' +
         '<button class="btn secondary small" id="btn-edit-bottom">Modifier cet article</button></div>' : '') +
+      '<div class="article-executions" id="article-executions" style="display:none"></div>' +
       backlinksHtml(article) +
       '<div class="article-connections" id="article-connections"></div>' +
       attachments +
@@ -710,6 +714,7 @@ function renderView(article) {
   const body = document.getElementById('article-body');
   decorateContent(body, article);
   renderConnections(article);
+  renderExecutions(article);
   document.getElementById('article-toc').innerHTML = buildToc(body);
   document.querySelectorAll('#article-toc a[data-toc]').forEach(a => {
     a.addEventListener('click', (e) => {
@@ -1013,7 +1018,8 @@ function formSnapshot() {
     document.getElementById('f-tags').value,
     document.getElementById('f-date-revue').value,
     BlockEditor.getHtml(),
-    document.getElementById('f-contenu-md').value
+    document.getElementById('f-contenu-md').value,
+    document.getElementById('f-responsable').value
   ]);
 }
 let formInitial = null;
@@ -1068,6 +1074,12 @@ function startArticleEdit(article, opts) {
   if (tagEntry) tagEntry.value = '';
   renderTagChips('f-tags');
   document.getElementById('f-date-revue').value = article && article.dateRevue ? article.dateRevue : '';
+  document.getElementById('f-responsable').value = article && article.responsable ? article.responsable : '';
+  // suggestions : responsables deja utilises et soi-meme
+  const resps = new Set(ARTICLES.map(a => a.responsable).filter(Boolean));
+  if (ME) resps.add(ME.displayName || ME.username);
+  document.getElementById('responsables-suggestions').innerHTML = [...resps].sort((a, b) => a.localeCompare(b, 'fr'))
+    .map(r => '<option value="' + esc(r) + '"></option>').join('');
   if (article && article.format === 'markdown') {
     document.getElementById('f-contenu-md').value = article.contenu || '';
     BlockEditor.mount('');
@@ -1085,7 +1097,8 @@ function startArticleEdit(article, opts) {
   if (brouillon && brouillon.snapshot !== formInitial) {
     const quand = new Date(brouillon.at).toLocaleString('fr-FR');
     if (confirm('Un brouillon non enregistré du ' + quand + ' a été trouvé pour cet article. Le restaurer ?')) {
-      const [titre, categorieId, format, statut, epingle, tags, dateRevue, contenuHtml, contenuMd] = JSON.parse(brouillon.snapshot);
+      const [titre, categorieId, format, statut, epingle, tags, dateRevue, contenuHtml, contenuMd, responsable] = JSON.parse(brouillon.snapshot);
+      document.getElementById('f-responsable').value = responsable || '';
       document.getElementById('f-titre').value = titre;
       document.getElementById('f-categorie').value = categorieId;
       document.getElementById('f-format').value = format;
@@ -1124,6 +1137,7 @@ async function saveArticle(mode, forceOverwrite) {
     epingle: document.getElementById('f-epingle').value === '1',
     tags: document.getElementById('f-tags').value.split(',').map(s => s.trim()).filter(Boolean),
     dateRevue: document.getElementById('f-date-revue').value || null,
+    responsable: document.getElementById('f-responsable').value.trim(),
     contenu: format === 'markdown'
       ? document.getElementById('f-contenu-md').value
       : BlockEditor.getHtml()

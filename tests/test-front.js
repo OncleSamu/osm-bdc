@@ -1467,6 +1467,39 @@ function placerCurseurDebut(win, el) {
   for (const a of [noteArt, jour, jHier]) if (a) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
   await win.eval('loadAll')();
 
+  // --- Procedures : responsable et executions ----------------------------------
+  const proc = await mk({ titre: 'Procédure de bascule', responsable: 'Équipe réseau',
+    contenu: '## Étapes\n\n- [ ] Prévenir les équipes\n- [ ] Basculer le lien\n- [ ] Vérifier' });
+  await win.eval('loadAll')();
+  win.openArticle(proc.id);
+  await wait(600);
+  check('procedure : responsable affiche sur la page', /responsable : Équipe réseau/.test(txt('#article-view')));
+  check('procedure : bouton de demarrage avec le nombre d\'etapes', /Démarrer une exécution \(3 étapes\)/.test(txt('#article-executions')));
+  $('#btn-exec-start').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(500);
+  check('procedure : execution en cours avec ses 3 etapes', doc.querySelectorAll('#article-executions [data-exec-step]').length === 3);
+  const cb0 = $('#article-executions [data-exec-step="0"]');
+  cb0.checked = true;
+  cb0.dispatchEvent(new win.Event('change', { bubbles: true }));
+  await wait(500);
+  check('procedure : etape cochee tracee (qui)', /Administrateur/.test(txt('#article-executions .exec-step.done')) &&
+    /1 \/ 3/.test(txt('#article-executions .exec-count')));
+  const avantContenu = (await apiW('/api/articles/' + proc.id)).contenu;
+  check('procedure : le texte de la procedure n\'est pas modifie', /- \[ \] Prévenir les équipes/.test(avantContenu));
+  [...doc.querySelectorAll('#article-executions [data-exec-close]')].find(b => b.dataset.execClose === 'terminee')
+    .dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(600);
+  check('procedure : execution terminee archivee dans l\'historique',
+    /Historique des exécutions \(1\)/.test(txt('#article-executions')) && /Terminée incomplète/.test(txt('#article-executions')) &&
+    !!$('#btn-exec-start'));
+  win.startArticleEdit(win.eval('ARTICLES').find(a => a.id === proc.id));
+  await wait(200);
+  check('procedure : champ responsable pre-rempli en edition', $('#f-responsable').value === 'Équipe réseau');
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  await apiW('/api/articles/' + proc.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(500);

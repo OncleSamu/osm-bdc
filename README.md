@@ -48,6 +48,14 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   par glisser-déposer. **Note du jour** (bouton du Sommaire, touche `j`) ouvre ou crée
   « Journal AAAA-MM-JJ » dans *Notes > Journal*, avec un squelette (notes, à faire) et
   un lien vers le jour précédent. Les catégories sont créées au premier usage.
+- **Procédures exécutables** : toute page qui contient des cases `[ ]` peut être
+  **exécutée** (« Démarrer une exécution » sous la page) : chaque étape cochée garde
+  qui l'a faite et quand, avec une note facultative, puis on termine ou abandonne.
+  Le texte de la procédure n'est jamais modifié ; l'historique des exécutions (date,
+  personne, durée, étapes faites, détail) reste sous la page. Ouvert à tout compte qui
+  voit la page, lecture seule comprise, comme les commentaires. Champ **Responsable**
+  (qui tient la page à jour) dans les propriétés de l'article, affiché sur la page et
+  dans la liste.
 - **Bibliothèque documentaire** : dépôt de documents (20 Mo maximum) avec référence
   `DOC-xxxx`, description, tags, catégorie.
 - **Consultation des documents dans le navigateur** : les PDF s'affichent directement

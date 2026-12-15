@@ -582,6 +582,38 @@ mark {
 }
 .backlinks .sum-item a { font-weight: 600; }
 
+/* ---- Executions de procedure (procedures.js) ---- */
+.article-executions {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  max-width: 750px;
+}
+.exec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.exec-head h2 { flex: 1; margin: 0; font-size: 1rem; }
+.exec-empty { font-size: 0.88rem; }
+.exec-run { background: var(--card-bg); border: 1px solid var(--primary-color); border-radius: 10px; padding: 12px 14px; }
+.exec-run-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
+.exec-run-head .muted { font-size: 0.82rem; }
+.exec-progress { height: 6px; background: var(--bg-color); border-radius: 4px; overflow: hidden; }
+.exec-progress span { display: block; height: 100%; background: var(--green, var(--primary-color)); transition: width 0.2s ease; }
+.exec-count { font-size: 0.8rem; margin: 4px 0 8px; }
+.exec-steps { margin: 0; padding-left: 22px; }
+.exec-step { padding: 5px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.12); }
+.exec-step label { cursor: pointer; }
+.exec-step.done .exec-step-text { text-decoration: line-through; color: var(--text-muted); }
+.exec-who { font-size: 0.78rem; margin-left: 8px; }
+.exec-note-btn { background: none; border: none; color: var(--text-muted); font-size: 0.76rem; cursor: pointer; margin-left: 6px; padding: 0 4px; }
+.exec-note-btn:hover { color: var(--primary-color); }
+.exec-note { font-size: 0.82rem; color: var(--text-muted); border-left: 2px solid var(--border); padding-left: 8px; margin: 4px 0 0 22px; white-space: pre-wrap; }
+.exec-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.exec-history { margin-top: 10px; }
+.exec-history summary { cursor: pointer; color: var(--text-muted); font-size: 0.9rem; }
+.exec-table { margin-top: 8px; }
+.exec-row { cursor: pointer; }
+.exec-row:hover td { background: rgba(59, 130, 246, 0.08); }
+.exec-steps-ro { padding: 4px 0 4px 22px; }
+
 /* ---- Capture rapide (notes.js) ---- */
 .modal .modal-box.capture-box { max-width: 620px; }
 .capture-help { font-size: 0.85rem; margin-bottom: 10px; }
