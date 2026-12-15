@@ -582,6 +582,44 @@ mark {
 }
 .backlinks .sum-item a { font-weight: 600; }
 
+/* ---- Proprietes et vue tableau (properties.js) ---- */
+.props-editor { margin-top: 6px; }
+.prop-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.prop-row .prop-key { flex: 0 0 34%; }
+.prop-row .prop-val { flex: 1; }
+.props-view {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px 18px;
+  margin: 0 0 14px 0;
+  padding: 10px 12px;
+  background: var(--bg-color);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-width: 750px;
+}
+.props-view .prop-item { display: flex; gap: 8px; min-width: 0; font-size: 0.88rem; }
+.props-view dt { color: var(--text-muted); flex: none; }
+.props-view dt::after { content: ' :'; }
+.props-view dd { margin: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.table-tools { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+.table-filter {
+  flex: 1;
+  min-width: 200px;
+  background: var(--bg-color);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-color);
+  padding: 6px 10px;
+}
+.table-scroll { overflow-x: auto; }
+.table-props th { cursor: pointer; white-space: nowrap; user-select: none; }
+.table-props th:hover, .table-props th.sorted { color: var(--text-color); }
+.table-props th.is-prop { font-style: italic; }
+.table-props tbody tr[data-table-art] { cursor: pointer; }
+.table-props tbody tr[data-table-art]:hover td { background: rgba(59, 130, 246, 0.08); }
+.table-props .cell-title { font-weight: 600; color: var(--text-color); }
+
 /* ---- Integrations ![[...]] (embeds.js) ---- */
 .embed {
   border: 1px solid var(--border);

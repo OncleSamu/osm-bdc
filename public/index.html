@@ -132,6 +132,7 @@
               <option value="created">Créés récemment</option>
               <option value="statut">Statut</option>
             </select>
+            <button class="btn secondary small" id="btn-list-table" title="Afficher les articles en tableau, avec une colonne par propriété">Vue tableau</button>
             <button class="btn secondary small" id="btn-list-density" title="Basculer entre liste détaillée et compacte">Vue compacte</button>
             <button class="btn secondary small" id="btn-export-branch" style="display:none">Exporter la branche en PDF</button>
             <button class="btn secondary small" id="btn-adv-toggle">Recherche avancée</button>
@@ -245,6 +246,11 @@
         <label class="field" style="flex:1;min-width:190px">Responsable (qui tient la page à jour)
           <input type="text" id="f-responsable" maxlength="100" list="responsables-suggestions" placeholder="Nom ou équipe">
         </label>
+      </div>
+      <div class="props-editor">
+        <label class="field" style="margin-bottom:4px">Propriétés libres (affichées sur la page et en colonnes dans la vue tableau)</label>
+        <div id="f-props"></div>
+        <button type="button" class="btn secondary small" id="btn-prop-add">Ajouter une propriété</button>
       </div>
     </details>
     <label class="field">Contenu</label>
@@ -777,6 +783,7 @@ systemctl restart nginx
 <div class="link-preview-card" id="link-preview-card" style="display:none"></div>
 <datalist id="tags-suggestions"></datalist>
 <datalist id="responsables-suggestions"></datalist>
+<datalist id="props-keys"></datalist>
 <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
 <script src="/osm-core.js"></script>
@@ -788,6 +795,7 @@ systemctl restart nginx
 <script src="/notes.js"></script>
 <script src="/procedures.js"></script>
 <script src="/embeds.js"></script>
+<script src="/properties.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

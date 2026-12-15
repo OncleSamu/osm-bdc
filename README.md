@@ -56,6 +56,12 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   voit la page, lecture seule comprise, comme les commentaires. Champ **Responsable**
   (qui tient la page à jour) dans les propriétés de l'article, affiché sur la page et
   dans la liste.
+- **Propriétés et vue tableau** : des propriétés libres « nom : valeur » sur chaque
+  article (Version, Système, Criticité…), saisies dans ses propriétés (les noms déjà
+  utilisés sont proposés) et affichées en tête de page. Le bouton **Vue tableau** de la
+  liste montre les articles affichés (mêmes filtres : catégorie, tag, statut,
+  recherche) en tableau, avec responsable, date de revue et une colonne par propriété,
+  tri par clic sur un en-tête, filtre sur toutes les colonnes et **export CSV**.
 - **Bibliothèque documentaire** : dépôt de documents (20 Mo maximum) avec référence
   `DOC-xxxx`, description, tags, catégorie.
 - **Consultation des documents dans le navigateur** : les PDF s'affichent directement

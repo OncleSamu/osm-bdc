@@ -1527,6 +1527,47 @@ function placerCurseurDebut(win, el) {
   for (const a of [src, hote, boucle]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
   await win.eval('loadAll')();
 
+  // --- Proprietes et vue tableau ---------------------------------------------------
+  win.startArticleEdit(null);
+  await wait(200);
+  $('#f-titre').value = 'Serveur web';
+  $('#btn-prop-add').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  $('#btn-prop-add').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  const pr = doc.querySelectorAll('#f-props .prop-row');
+  pr[0].querySelector('.prop-key').value = 'Criticité'; pr[0].querySelector('.prop-val').value = 'Haute';
+  pr[1].querySelector('.prop-key').value = 'Système'; pr[1].querySelector('.prop-val').value = 'Debian 12';
+  await win.saveArticle(false);
+  await wait(600);
+  const srvA = win.eval('ARTICLES').find(a => a.titre === 'Serveur web');
+  check('proprietes : saisies dans le formulaire et enregistrees',
+    !!srvA && srvA.proprietes['Criticité'] === 'Haute' && srvA.proprietes['Système'] === 'Debian 12');
+  check('proprietes : affichees en tete de page', /Criticité\s*Haute/.test(txt('#article-view .props-view')));
+  const srvB = await mk({ titre: 'Serveur base', proprietes: { 'Criticité': 'Basse', 'Système': 'Rocky 9' } });
+  await win.eval('loadAll')();
+  win.selectCategory('__none__');
+  await wait(200);
+  if (!win.eval('listTable')) $('#btn-list-table').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(200);
+  const entetes = [...doc.querySelectorAll('.table-props th')].map(th => th.textContent);
+  check('vue tableau : une colonne par propriete', entetes.some(t => /Criticité/.test(t)) && entetes.some(t => /Système/.test(t)), entetes.join('|'));
+  [...doc.querySelectorAll('.table-props th')].find(th => /Criticité/.test(th.textContent))
+    .dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(100);
+  const premieres = () => [...doc.querySelectorAll('.table-props tbody tr[data-table-art] .cell-title')].map(td => td.textContent);
+  check('vue tableau : tri par propriete (vides en bas)', premieres()[0] === 'Serveur base' && premieres()[1] === 'Serveur web', premieres().join('|'));
+  $('#table-filter').value = 'debian';
+  $('#table-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+  await wait(100);
+  check('vue tableau : filtre sur toutes les colonnes', premieres().length === 1 && premieres()[0] === 'Serveur web', premieres().join('|'));
+  $('#table-filter').value = '';
+  $('#table-filter').dispatchEvent(new win.Event('input', { bubbles: true }));
+  doc.querySelector('.table-props tbody tr[data-table-art]').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(400);
+  check('vue tableau : clic sur une ligne ouvre la page', estVisible(win, $('#article-view')));
+  $('#btn-list-table').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  for (const a of [srvA, srvB]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(500);

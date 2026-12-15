@@ -278,6 +278,20 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   l'arborescence. Interception des clics en phase de capture, avant les gestionnaires
   posés par `decorateContent()`. Vérifié en navigateur, en lecture et en édition.
   L'étape 1 du plan (mode wiki) est complète avec ce point.
+- **1.5.0 (en cours, étape 2 « équilibrer les 4 usages »)** — client et petits ajouts
+  serveur, **aucune migration** (champs optionnels, même raisonnement que `dateRevue`) :
+  *notes* (`public/notes.js` : capture rapide touche `c` vers *Notes > Boîte de
+  réception*, note du jour touche `j` « Journal AAAA-MM-JJ » chaînée à la veille,
+  catégories créées au premier usage) ; *procédures* (`article.responsable`, texte
+  libre ; `article.executions[]` stockées comme les commentaires, 50 conservées, routes
+  `GET/POST /api/articles/:id/executions`, `PUT .../etapes/:i`, `POST .../cloture`,
+  ouvertes à tout compte qui voit l'article, une seule exécution en cours à la fois ;
+  `public/procedures.js`) ; *documentation* (intégrations `![[...]]`, `EMBED_RE` dans
+  `lib/text.js`, rendu `#embed/`, remplacement à l'affichage par `public/embeds.js`,
+  section par titre, profondeur 3, boucles détectées ; `decorateContent()` ne redécore
+  pas un contenu intégré) ; *wiki* (`article.proprietes` { nom: valeur }, 20 paires,
+  clés réservées `__proto__`… refusées ; vue tableau, tri, filtre, export CSV protégé
+  contre l'injection de formules ; `public/properties.js`). Vérifié en navigateur.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre

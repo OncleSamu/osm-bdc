@@ -1308,6 +1308,19 @@ function applyArticleFields(req, article, body, isNew) {
   if (isNew || body.responsable !== undefined) {
     article.responsable = String(body.responsable || '').replace(/[<>]/g, '').trim().slice(0, 100) || null;
   }
+  // Proprietes libres [optionnel] : { nom: valeur } en texte brut (Version,
+  // Systeme, Criticite...), affichees sur la page et en colonnes dans la vue
+  // tableau. Bornees : 20 paires, nom 40 caracteres, valeur 200.
+  if (isNew || body.proprietes !== undefined) {
+    const out = {};
+    const src = body.proprietes && typeof body.proprietes === 'object' && !Array.isArray(body.proprietes) ? body.proprietes : {};
+    Object.keys(src).slice(0, 20).forEach(k => {
+      const cle = String(k).replace(/[<>]/g, '').trim().slice(0, 40);
+      const val = String(src[k] == null ? '' : src[k]).replace(/[<>]/g, '').trim().slice(0, 200);
+      if (cle && val && !['__proto__', 'constructor', 'prototype'].includes(cle)) out[cle] = val;
+    });
+    article.proprietes = out;
+  }
   if (isNew || body.format !== undefined) {
     article.format = ARTICLE_FORMATS.includes(body.format) ? body.format : 'html';
   }

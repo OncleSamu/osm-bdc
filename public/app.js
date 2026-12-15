@@ -457,7 +457,8 @@ function renderList() {
   let html = subCatTilesHtml();
   if (showArticles) {
     html += '<h2 style="margin:4px 0 8px 0">Articles (' + articles.length + ')</h2>';
-    html += articles.length ? articles.map(articleRow).join('')
+    if (listTable) html += tableViewHtml(articles);
+    else html += articles.length ? articles.map(articleRow).join('')
       : '<div class="muted" style="margin-bottom:10px">Aucun article ici.</div>';
   }
   if (showDocs) {
@@ -469,6 +470,7 @@ function renderList() {
   document.querySelectorAll('.subcat-tile').forEach(el => {
     el.addEventListener('click', () => selectCategory(el.dataset.subcat));
   });
+  if (listTable && showArticles) wireTableView(articles);
   document.querySelectorAll('.article-row[data-art]').forEach(el => {
     el.addEventListener('click', () => openArticle(parseInt(el.dataset.art, 10)));
     el.addEventListener('dragstart', (e) => {
@@ -690,6 +692,7 @@ function renderView(article) {
         (article.responsable ? ' - responsable : <strong class="resp-name">' + esc(article.responsable) + '</strong>' : '') +
         (readingTime(article.contenuHtml) ? ' - ' + readingTime(article.contenuHtml) : '') +
         ' - <a href="#' + esc(article.ref) + '" class="permalink">lien direct</a></div>' +
+      propsViewHtml(article) +
       ((article.tags || []).length
         ? '<div style="margin-bottom:10px">' + article.tags.map(t =>
             '<span class="tag-chip tag-chip-link" data-tag="' + esc(t) + '">' + esc(t) + '</span>').join('') + '</div>' : '') +
@@ -1019,7 +1022,8 @@ function formSnapshot() {
     document.getElementById('f-date-revue').value,
     BlockEditor.getHtml(),
     document.getElementById('f-contenu-md').value,
-    document.getElementById('f-responsable').value
+    document.getElementById('f-responsable').value,
+    JSON.stringify(propsCollect())
   ]);
 }
 let formInitial = null;
@@ -1075,6 +1079,7 @@ function startArticleEdit(article, opts) {
   renderTagChips('f-tags');
   document.getElementById('f-date-revue').value = article && article.dateRevue ? article.dateRevue : '';
   document.getElementById('f-responsable').value = article && article.responsable ? article.responsable : '';
+  propsEditorFill(article ? article.proprietes : {});
   // suggestions : responsables deja utilises et soi-meme
   const resps = new Set(ARTICLES.map(a => a.responsable).filter(Boolean));
   if (ME) resps.add(ME.displayName || ME.username);
@@ -1097,8 +1102,9 @@ function startArticleEdit(article, opts) {
   if (brouillon && brouillon.snapshot !== formInitial) {
     const quand = new Date(brouillon.at).toLocaleString('fr-FR');
     if (confirm('Un brouillon non enregistré du ' + quand + ' a été trouvé pour cet article. Le restaurer ?')) {
-      const [titre, categorieId, format, statut, epingle, tags, dateRevue, contenuHtml, contenuMd, responsable] = JSON.parse(brouillon.snapshot);
+      const [titre, categorieId, format, statut, epingle, tags, dateRevue, contenuHtml, contenuMd, responsable, proprietes] = JSON.parse(brouillon.snapshot);
       document.getElementById('f-responsable').value = responsable || '';
+      try { propsEditorFill(JSON.parse(proprietes || '{}')); } catch (e) { /* brouillon ancien */ }
       document.getElementById('f-titre').value = titre;
       document.getElementById('f-categorie').value = categorieId;
       document.getElementById('f-format').value = format;
@@ -1138,6 +1144,7 @@ async function saveArticle(mode, forceOverwrite) {
     tags: document.getElementById('f-tags').value.split(',').map(s => s.trim()).filter(Boolean),
     dateRevue: document.getElementById('f-date-revue').value || null,
     responsable: document.getElementById('f-responsable').value.trim(),
+    proprietes: propsCollect(),
     contenu: format === 'markdown'
       ? document.getElementById('f-contenu-md').value
       : BlockEditor.getHtml()

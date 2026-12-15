@@ -463,6 +463,14 @@ check "execution close : plus modifiable -> 409" 409 "$(code -b $JAR -H 'Content
 check "historique des executions" 1 "$(A $B/api/articles/$PROC_ID/executions | python3 -c "import sys,json;print(len(json.load(sys.stdin)))")"
 A -X DELETE $B/api/articles/$PROC_ID > /dev/null
 
+# --- Proprietes libres ----------------------------------------------------------------
+A -X POST $B/api/articles -d '{"titre":"Fiche serveur","format":"markdown","statut":"publie","contenu":"x","proprietes":{"Système":"Debian <12>","Vide":"","__proto__":"x","Criticité":"Haute"}}' > "$DATA/props.json"
+check "proprietes : enregistrees, assainies, vides et cles reservees ignorees" "Criticité=Haute|Système=Debian 12" "$(jget "$DATA/props.json" "'|'.join(sorted(k+'='+v for k,v in d['proprietes'].items()))")"
+PROPS_ID=$(jget "$DATA/props.json" "d['id']")
+A -X PUT $B/api/articles/$PROPS_ID -d '{"titre":"Fiche serveur 2"}' > "$DATA/props2.json"
+check "proprietes : conservees lors d'une mise a jour partielle" 2 "$(jget "$DATA/props2.json" "len(d['proprietes'])")"
+A -X DELETE $B/api/articles/$PROPS_ID > /dev/null
+
 # --- Apercu Markdown ---------------------------------------------------------------
 check "apercu : rendu identique et assaini" ok "$(A -X POST $B/api/preview -d '{"format":"markdown","contenu":"# Titre\n\n**gras**\n\n<script>alert(1)</script>"}' | python3 -c "
 import sys,json;h=json.load(sys.stdin)['html']
