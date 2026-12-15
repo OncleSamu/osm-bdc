@@ -1079,6 +1079,30 @@ restauration_sauvegarde. Le versionnage du **contenu** est assuré à part par l
 révisions (voir ci-dessus) ; l'audit log ne trace que le fait qu'une modification a eu
 lieu et quels champs.
 
+### Export / import complet en archive ZIP (admin, non publié — branche fichiers)
+Constat : l'export JSON (ci-dessous) ne contient aucun fichier ; réimporté sur une autre
+instance, images et PDF y étaient introuvables. `GET /api/export-archive` produit une
+archive ZIP : `osm-bdc-export.json` (même contenu que `/api/export`), `attachments/`,
+`documents/`, `doctext/`, `revisions/` et un `LISEZMOI.txt`. `POST /api/import-archive`
+(corps `application/zip` brut, reçu en flux dans `data/tmp/`, plafond
+`IMPORT_ARCHIVE_MAX_MB`, 2048 par défaut) vérifie le CRC de **toutes** les entrées avant
+la moindre écriture, puis suit exactement le chemin de l'import JSON (`applyImport` :
+sauvegarde de sécurité complète, migration, ré-assainissement) en déposant les fichiers
+entre la sauvegarde et le remplacement de l'état. Fichiers jamais effacés, noms limités
+à `[\w.-]` (anti-traversée). Lecture et écriture ZIP par `lib/zip.js`, sans dépendance
+(stored à l'écriture, stored + deflate à la lecture pour une archive refaite à la main,
+pas de ZIP64 : 4 Go et 65 535 entrées au plus, erreur explicite sinon). Les deux imports
+signalent les fichiers référencés mais absents du disque (`manquants`).
+
+Dans le même lot : import Markdown avec ses fichiers (`assets` dans
+`/api/articles/import-markdown`, liens relatifs réécrits par
+`rewriteLocalMarkdownRefs`, `lib/text.js`), insertion de tout fichier dans l'éditeur
+(bouton « Image / PDF », glisser-déposer, collage ; le glisser-déposer d'un PDF faisait
+auparavant quitter la page), aperçu intégré des PDF à la lecture
+(`decoratePdfEmbeds`, côté client : `![nom](x.pdf)` ou lien seul sur sa ligne vers un
+fichier de l'outil — aucun changement du filtre HTML serveur ni du schéma), et
+glisser-déposer de fichiers sur la liste (documents, ou articles pour les `.md`).
+
 ### Export / import JSON (admin)
 Export complet `{exportedAt, state, groups, history}` — **métadonnées uniquement**,
 jamais les fichiers déposés (voir « Sauvegardes » ci-dessus) ; l'interface et la
@@ -1272,7 +1296,7 @@ OIDC plutôt que d'ouvrir un huitième service « OSM-AUTH » (voir
 | GET | /api/search?q=&categorie=&tag=&auteur=&statut=&format=&jours=&type= | session | recherche plein texte + filtres |
 | GET | /api/summary | session | sommaire général (arborescence + contenu + totaux) |
 | POST | /api/articles | redacteur+ | création (404 si catégorie inaccessible) |
-| POST | /api/articles/import-markdown | redacteur+ | {files:[{name,content}], categoryId} → articles |
+| POST | /api/articles/import-markdown | redacteur+ | {files:[{name,content}], assets:[{name,dataBase64}], categoryId} → articles (fichiers cités rattachés, liens réécrits) |
 | PUT | /api/articles/:id | redacteur+ | modification (champs modifiés à l'historique) |
 | DELETE | /api/articles/:id | admin | **mise à la corbeille** (soft-delete) |
 | POST | /api/articles/:id/attachments | redacteur+ | upload base64 (5 Mo) |
@@ -1297,6 +1321,8 @@ OIDC plutôt que d'ouvrir un huitième service « OSM-AUTH » (voir
 | POST | /api/backups/restore | admin | restauration {file} (sauvegarde de sécurité avant) |
 | GET | /api/history?limit=&itemId= | session | audit log filtré selon les accès |
 | GET | /api/export | admin | export complet {state, groups, history} |
+| GET | /api/export-archive | admin | archive ZIP complète (JSON + images, pièces jointes, documents, versions) |
+| POST | /api/import-archive | admin | corps application/zip → remplace l'état et restaure les fichiers |
 | POST | /api/import | admin | import complet (sauvegarde de sécurité avant) |
 | GET | /api/users | admin | roster **en lecture seule** (comptes ayant un rôle sur OSM-BDC, lu depuis OSM-ANNUAIRE) |
 

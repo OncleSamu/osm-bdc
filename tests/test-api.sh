@@ -750,6 +750,57 @@ check "sauvegarde de securite creee avant import (fichiers compris)" ok \
   "$([ -f "$DATA/backups/$IMPSAFETY" ] && [ -d "$DATA/backups/${IMPSAFETY%.json}-fichiers" ] && echo ok || echo ko)"
 check "acces restreint conserve apres import" 404 "$(code -b $JT $B/api/articles/$ART)"
 
+# --- Export / import complet en archive ZIP (fichiers compris) -------------------
+check "export ZIP en lecture -> 403" 403 "$(code -b $JL $B/api/export-archive)"
+check "export ZIP -> 200" 200 "$(curl -s -b $JAR -o "$DATA/export.zip" -w '%{http_code}' $B/api/export-archive)"
+check "export ZIP : archive valide, export JSON et fichiers des documents inclus" ok "$(python3 - "$DATA/export.zip" "$DATA" <<'PY'
+import sys, zipfile, os, json
+z = zipfile.ZipFile(sys.argv[1])
+noms = z.namelist()
+ok = z.testzip() is None and 'osm-bdc-export.json' in noms and 'LISEZMOI.txt' in noms
+etat = json.loads(z.read('osm-bdc-export.json'))['state']
+for d in etat['documents']:
+    if os.path.exists(os.path.join(sys.argv[2], 'documents', d['file'])):
+        ok = ok and ('documents/' + d['file']) in noms
+for a in etat['articles']:
+    for att in a.get('attachments') or []:
+        if os.path.exists(os.path.join(sys.argv[2], 'attachments', att['file'])):
+            ok = ok and ('attachments/' + att['file']) in noms
+print('ok' if ok and any(n.startswith('documents/') for n in noms) else 'ko')
+PY
+)"
+# perte des fichiers sur le serveur (nouvelle machine) : l'import ZIP les restaure
+DOCFILE=$(A $B/api/documents/$DOC | python3 -c "import sys,json;print(json.load(sys.stdin)['file'])")
+mv "$DATA/documents/$DOCFILE" "$DATA/doc-retire.bin"
+check "document absent du disque -> 404" 404 "$(code -b $JAR $B/api/documents/$DOC/file)"
+ZIPRESP=$(curl -s -b $JAR -X POST -H 'Content-Type: application/zip' -H "X-CSRF-Token: $CSRF" --data-binary @"$DATA/export.zip" $B/api/import-archive)
+check "import ZIP : fichiers restaures, aucun manquant" ok "$(echo "$ZIPRESP" | python3 -c "
+import sys,json;d=json.load(sys.stdin);print('ok' if d.get('ok') and d.get('fichiers',0)>=1 and d.get('manquants')==0 and d.get('safety','').startswith('backup-') else 'ko : '+str(d))")"
+check "import ZIP : document de nouveau servi a l'identique" ok "$(curl -s -b $JAR $B/api/documents/$DOC/file | cmp -s - "$DATA/doc-retire.bin" && echo ok || echo ko)"
+check "import ZIP en lecture -> 403" 403 "$(code -b $JL -X POST -H 'Content-Type: application/zip' --data-binary @"$DATA/export.zip" $B/api/import-archive)"
+echo "pas une archive" > "$DATA/faux.zip"
+check "import ZIP : fichier qui n'est pas une archive -> 400" 400 "$(code -b $JAR -X POST -H 'Content-Type: application/zip' -H "X-CSRF-Token: $CSRF" --data-binary @"$DATA/faux.zip" $B/api/import-archive)"
+python3 - "$DATA/export.zip" "$DATA/abime.zip" <<'PY'
+import sys
+b = bytearray(open(sys.argv[1], 'rb').read())
+i = b.find(b'documents/')            # premier fichier de document (en-tete local)
+i = b.find(b'%PDF', i) if b.find(b'%PDF', i) > 0 else i + 200
+b[i + 20] ^= 0xFF
+open(sys.argv[2], 'wb').write(b)
+PY
+check "import ZIP : archive endommagee refusee entiere -> 400" 400 "$(code -b $JAR -X POST -H 'Content-Type: application/zip' -H "X-CSRF-Token: $CSRF" --data-binary @"$DATA/abime.zip" $B/api/import-archive)"
+
+# --- Import Markdown avec ses images (liens relatifs reecrits) ------------------
+PNGB64=$(printf '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082' | python3 -c "import sys,binascii,base64;print(base64.b64encode(binascii.unhexlify(sys.stdin.read().strip())).decode())")
+MDIMP=$(A -X POST $B/api/articles/import-markdown -d "{\"files\":[{\"name\":\"note.md\",\"content\":\"# Note avec image\\n\\n![schema](images/Sch%C3%A9ma%20r%C3%A9seau.png)\\n\\n![web](https://exemple.org/x.png)\"}],\"assets\":[{\"name\":\"schéma réseau.png\",\"dataBase64\":\"$PNGB64\"},{\"name\":\"inutile.png\",\"dataBase64\":\"$PNGB64\"}]}")
+MDID=$(echo "$MDIMP" | python3 -c "import sys,json;print(json.load(sys.stdin)['created'][0]['id'])")
+check "import Markdown : fichier non cite signale" ok "$(echo "$MDIMP" | python3 -c "
+import sys,json;d=json.load(sys.stdin);print('ok' if d['fichiersNonCites']==['inutile.png'] and d['created'][0]['fichiers']==1 else 'ko : '+str(d))")"
+MDURL=$(A $B/api/articles/$MDID | python3 -c "
+import sys,json,re;a=json.load(sys.stdin);m=re.search(r'\]\((/api/attachments/[^)]+)\)',a['contenu']);print(m.group(1) if m and 'https://exemple.org/x.png' in a['contenu'] else 'ko')")
+check "import Markdown : lien d'image relatif reecrit vers la piece jointe" ok "$(case "$MDURL" in /api/attachments/*) echo ok;; *) echo "ko $MDURL";; esac)"
+check "import Markdown : image importee servie" 200 "$(code -b $JAR $B$MDURL)"
+
 # --- Garantie de migration a l'import (AUDIT-STABILITE-1.0.md 1.4 et 3) ---------------
 # Un import v1 (categorie en chaine, pas de version, pas de documents/modeles) doit
 # suivre la meme chaine de migration qu'un chargement depuis disque, pas juste etre

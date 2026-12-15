@@ -17,9 +17,9 @@
   <button class="btn secondary small" id="btn-quick-jump" title="Aller rapidement à une page ou une action (Ctrl+K)">Saut rapide <kbd>Ctrl+K</kbd></button>
   <span class="spacer"></span>
   <span class="user-info" id="user-info"></span>
-  <button class="btn secondary small" id="btn-export" style="display:none" title="Structure et métadonnées uniquement, sans les fichiers déposés (pièces jointes, documents) : voir l'onglet Administration &gt; Sauvegardes pour une sauvegarde complète">Exporter JSON</button>
-  <button class="btn secondary small" id="btn-import" style="display:none" title="Remplace la structure et les métadonnées ; les fichiers déjà déposés sur cette instance ne sont ni supprimés ni modifiés">Importer JSON</button>
-  <input type="file" id="import-file" accept="application/json" style="display:none">
+  <button class="btn secondary small" id="btn-export" style="display:none" title="Télécharge une archive ZIP complète : articles, catégories, documents, images, PDF et pièces jointes. Réimportable telle quelle ici ou sur une autre instance.">Exporter tout (ZIP)</button>
+  <button class="btn secondary small" id="btn-import" style="display:none" title="Restaure une archive ZIP complète (ou un ancien export JSON) : remplace le contenu actuel, après une sauvegarde de sécurité automatique">Importer</button>
+  <input type="file" id="import-file" accept=".zip,application/zip,.json,application/json" style="display:none">
   <button class="btn secondary small" id="btn-my-password" style="display:none">Mot de passe</button>
   <a class="btn secondary small" href="/logout" style="text-decoration:none">Déconnexion</a>
 </header>
@@ -138,11 +138,11 @@
             <button class="btn secondary small" id="btn-adv-toggle">Recherche avancée</button>
             <span id="write-actions" style="display:none">
               <button class="btn primary small" id="btn-new">Nouvel article</button>
-              <button class="btn secondary small" id="btn-import-md">Importer Markdown</button>
+              <button class="btn secondary small" id="btn-import-md" title="Sélectionnez un ou plusieurs fichiers .md, avec leurs images et PDF : ils sont rattachés aux articles et les liens sont corrigés">Importer Markdown</button>
               <button class="btn secondary small" id="btn-new-doc">Ajouter un document</button>
             </span>
           </div>
-          <input type="file" id="md-files" accept=".md,.markdown,.txt" multiple style="display:none">
+          <input type="file" id="md-files" accept=".md,.markdown,.txt,image/*,.pdf" multiple style="display:none">
           <div class="adv-search" id="adv-search" style="display:none">
             <div class="adv-grid">
               <label class="field">Catégorie<select id="adv-cat"></select></label>
@@ -322,7 +322,7 @@
         </div>
         <span class="tb-sep"></span>
         <div class="tb-group">
-          <button type="button" class="tb-btn" id="be-insert-image" title="Insérer une image">Image</button>
+          <button type="button" class="tb-btn" id="be-insert-image" title="Insérer une image, un PDF ou tout autre fichier (ou glissez-le directement dans le texte)">Image / PDF</button>
           <button type="button" class="tb-btn" id="be-insert-table" title="Insérer un tableau">Tableau</button>
           <button type="button" class="tb-btn" id="be-insert-sep" title="Insérer un séparateur">Séparateur</button>
         </div>
@@ -362,7 +362,7 @@
         <div class="tb-group">
           <button type="button" class="tb-btn" data-md="lien" title="Lien externe">Lien</button>
           <button type="button" class="tb-btn" data-md="lieninterne" title="Lien vers un autre article">Lien interne</button>
-          <button type="button" class="tb-btn" id="btn-md-image" title="Téléverser et insérer une image">Image</button>
+          <button type="button" class="tb-btn" id="btn-md-image" title="Insérer une image, un PDF ou tout autre fichier (ou glissez-le directement dans le texte)">Image / PDF</button>
           <button type="button" class="tb-btn" data-md="tableau" title="Insérer un tableau">Tableau</button>
           <button type="button" class="tb-btn" data-md="separateur" title="Séparateur horizontal">Séparateur</button>
         </div>
@@ -682,7 +682,7 @@ systemctl restart nginx
 <!-- Menu contextuel de l'arborescence (clic droit ou bouton "Plus d'actions") -->
 <div class="tree-menu" id="tree-menu" role="menu" style="display:none"></div>
 
-<input type="file" id="image-file" accept="image/*" style="display:none">
+<input type="file" id="image-file" multiple style="display:none">
 
 <!-- Modale des versions d'un article -->
 <div class="modal" id="modal-revisions">

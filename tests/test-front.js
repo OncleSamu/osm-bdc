@@ -503,6 +503,20 @@ function placerCurseurDebut(win, el) {
     /!\[schema\.png\]\(\/api\/attachments\//.test($('#f-contenu-md').value), $('#f-contenu-md').value);
   check('image visible dans l\'apercu', !!$('#md-preview-body img'));
 
+  // PDF dans un article : apercu integre pour ![nom](x.pdf) ou un lien seul sur sa ligne
+  const zonePdf = win.document.createElement('div');
+  zonePdf.innerHTML = '<p><img src="/api/attachments/1-2-proc.pdf" alt="Procédure"></p>' +
+    '<p><a href="/api/attachments/1-3-plan.pdf">Plan</a></p>' +
+    '<p>Voir <a href="/api/attachments/1-4-x.pdf">ce PDF</a> dans le texte.</p>' +
+    '<p><a href="https://exemple.org/y.pdf">externe</a></p>';
+  win.decoratePdfEmbeds(zonePdf);
+  const cadres = [...zonePdf.querySelectorAll('.pdf-embed iframe')].map(f => f.getAttribute('src'));
+  check('PDF : apercu integre pour l\'image PDF et le lien seul, pas pour un lien dans une phrase ni externe',
+    cadres.length === 2 && cadres[0].startsWith('/api/attachments/1-2-proc.pdf') &&
+    cadres[1].startsWith('/api/attachments/1-3-plan.pdf'), JSON.stringify(cadres));
+  check('PDF : libelle repris du texte alternatif',
+    zonePdf.querySelector('.pdf-embed-title').textContent === 'Procédure');
+
   // --- edition dans la page (et non dans une fenetre modale) ---------------------
   check('aucune fenetre modale d\'edition dans la page',
     !$('#modal-article') && !$('#modal-doc'));
