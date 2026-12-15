@@ -415,8 +415,17 @@ certaines branches sont à accès restreint.
 - **Deux formats au choix par article** (décision du propriétaire) : `html` (éditeur
   par blocs depuis la v8.5, voir plus bas — `execCommand`, alors comme OSM-GRC,
   abandonné) ou `markdown` (textarea ; rendu **côté serveur** par `marked`, tableaux
-  GFM compris). Pas de conversion automatique entre formats à la bascule : le client
-  prévient et l'utilisateur copie lui-même.
+  GFM compris). Depuis la 1.6, la bascule **convertit** le contenu dans l'autre
+  format (`htmlSourceToMarkdown` / `markdownSourceToHtml`, `editor.js` ; `/api/preview`
+  avec `conversion: true`, liens `[[...]]` laissés en texte) ; si l'autre éditeur
+  contient déjà un texte, l'utilisateur choisit entre le remplacer ou basculer sans
+  convertir. Remplace la décision v2 « pas de conversion automatique ».
+- **Confort d'écriture (1.6)** : éditeur Markdown façon Obsidian (Ctrl+B/I, listes et
+  citations prolongées sur Entrée avec renumérotation, Tab/Maj+Tab, sélection entourée
+  par `* _ \` ~ ( [ "`, URL collée sur une sélection = lien, annulation native
+  conservée via `insertText`) ; éditeur riche façon Notion (`**gras**`, `*italique*`,
+  `` `code` ``, `~~barré~~` à la frappe, Markdown collé découpé en blocs, URL collée
+  sur une sélection = lien).
 - **Import Markdown** : jusqu'à 50 fichiers d'un coup ; titre = premier `# titre` du
   fichier, sinon nom du fichier sans extension ; créés en brouillon dans la catégorie
   sélectionnée ; action `import_markdown` à l'historique.
@@ -1530,7 +1539,7 @@ ajout `counterDoc: 0` et `documents: []` ; chaque article reçoit `format: "html
    - restrictions définies par l'**admin uniquement** ; rédacteur peut créer /
      renommer / déplacer des catégories visibles ;
    - suppression de catégorie : admin et **uniquement si vide** ;
-   - pas de conversion automatique HTML ↔ Markdown à la bascule de format ;
+   - conversion automatique HTML ↔ Markdown à la bascule de format (depuis 1.6) ;
    - liste blanche HTML étendue (titres, code, tableaux…) pour couvrir la sortie
      de `marked` — tout ajout de balise doit rester sans attribut.
 

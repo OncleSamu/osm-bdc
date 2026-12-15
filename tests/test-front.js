@@ -329,6 +329,8 @@ function placerCurseurDebut(win, el) {
   check('apercu masquable', $('#md-split').classList.contains('no-preview'));
 
   // --- editeur par blocs : bascule vers HTML, bloc initial -----------------------
+  // (Markdown vide d'abord : sinon la bascule convertirait l'essai ci-dessus en blocs)
+  $('#f-contenu-md').value = '';
   $('#f-format').value = 'html';
   $('#f-format').dispatchEvent(new win.Event('change', { bubbles: true }));
   await wait(200);
@@ -1073,10 +1075,9 @@ function placerCurseurDebut(win, el) {
   $('#btn-clear-search').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
   await wait(300);
 
-  // --- passage d'un format a l'autre : reste sur (brief 3g) ------------------------
-  // La bascule ne convertit jamais automatiquement (decision v2, deja actee) :
-  // verifie que l'avertissement previent bien l'auteur ET que rien n'est
-  // ecrase cote serveur tant que l'edition n'est pas explicitement enregistree.
+  // --- passage d'un format a l'autre : conversion automatique (1.6) -----------------
+  // La bascule convertit le contenu dans l'autre format, sans alerte, et rien
+  // n'est ecrase cote serveur tant que l'edition n'est pas enregistree.
   goTo(win, doc, 'Guide riche');
   await wait(700);
   const avantBascule = (await call('/api/articles')).find(a => a.titre === 'Guide riche');
@@ -1085,9 +1086,17 @@ function placerCurseurDebut(win, el) {
   const alertesAvant = erreurs.length;
   $('#f-format').value = 'markdown';
   $('#f-format').dispatchEvent(new win.Event('change', { bubbles: true }));
-  check('bascule de format : avertissement affiche (aucune conversion automatique)',
-    erreurs.length === alertesAvant + 1 && /n.est pas converti automatiquement/.test(erreurs[erreurs.length - 1]),
-    erreurs.slice(alertesAvant).join(' | '));
+  await wait(200);
+  const mdConverti = $('#f-contenu-md').value;
+  check('bascule riche -> Markdown : contenu converti, sans alerte',
+    erreurs.length === alertesAvant && mdConverti.trim().length > 0 && estVisible(win, $('#f-contenu-md')),
+    mdConverti.slice(0, 160));
+  $('#f-format').value = 'html';
+  $('#f-format').dispatchEvent(new win.Event('change', { bubbles: true }));
+  await wait(200);   // editeur riche deja rempli : confirmation (OK par defaut du test)
+  await wait(800);
+  check('bascule Markdown -> riche : contenu reconverti en blocs',
+    doc.querySelectorAll('#f-contenu .block').length > 0 && !win.BlockEditor.isEmpty());
 
   $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(400);
@@ -1611,6 +1620,77 @@ function placerCurseurDebut(win, el) {
   await wait(500);
   check('sauvegardes : libelle a jour (mentionne versions, plus comptes)',
     /versions/.test(txt('#backup-info')) && !/comptes/.test(txt('#backup-info')), txt('#backup-info'));
+
+  // --- modes d'ecriture (1.6) ---------------------------------------------------------
+  const mdConv = win.htmlSourceToMarkdown(
+    '<h2>Titre</h2><p>Voir [[ART-0001]] et [[Ma page|ici]] et ![[Schéma]]</p>' +
+    '<ul><li>[x] fait</li><li>[ ] à faire</li></ul><p><a href="/api/attachments/a.pdf">plan.pdf</a></p>');
+  check('conversion riche -> Markdown : titre remonte d\'un niveau', /^# Titre$/m.test(mdConv), mdConv);
+  check('conversion riche -> Markdown : liens [[...]] et ![[...]] intacts',
+    mdConv.includes('[[ART-0001]]') && mdConv.includes('[[Ma page|ici]]') && mdConv.includes('![[Schéma]]'), mdConv);
+  check('conversion riche -> Markdown : cases a cocher', /^- \[x\] fait$/m.test(mdConv) && /^- \[ \] à faire$/m.test(mdConv), mdConv);
+  check('conversion riche -> Markdown : PDF garde son apercu', mdConv.includes('![plan.pdf](/api/attachments/a.pdf)'), mdConv);
+
+  win.goToTab('contenu');
+  $('#btn-new').dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
+  await wait(300);
+  $('#f-contenu-md').value = '';
+  $('#f-format').value = 'markdown';
+  $('#f-format').dispatchEvent(new win.Event('change', { bubbles: true }));
+  await wait(100);
+  const zoneEcr = $('#f-contenu-md');
+  const toucheMd = (key, opts) => zoneEcr.dispatchEvent(new win.KeyboardEvent('keydown',
+    Object.assign({ key, bubbles: true, cancelable: true }, opts || {})));
+  const ecrire = (v, pos) => { zoneEcr.value = v; zoneEcr.setSelectionRange(pos === undefined ? v.length : pos, pos === undefined ? v.length : pos); };
+  ecrire('- premier');
+  toucheMd('Enter');
+  check('Markdown : Entree prolonge la liste a puces', zoneEcr.value === '- premier\n- ', JSON.stringify(zoneEcr.value));
+  toucheMd('Enter');
+  check('Markdown : Entree sur un element vide sort de la liste', zoneEcr.value === '- premier\n', JSON.stringify(zoneEcr.value));
+  ecrire('1. un\n2. deux', 5);
+  toucheMd('Enter');
+  check('Markdown : liste numerotee prolongee et renumerotee', zoneEcr.value === '1. un\n2. \n3. deux', JSON.stringify(zoneEcr.value));
+  ecrire('- [x] fait');
+  toucheMd('Enter');
+  check('Markdown : une tache prolongee repart non cochee', zoneEcr.value === '- [x] fait\n- [ ] ', JSON.stringify(zoneEcr.value));
+  ecrire('```\n- dans le code');
+  toucheMd('Enter');
+  check('Markdown : rien dans un bloc de code', zoneEcr.value === '```\n- dans le code', JSON.stringify(zoneEcr.value));
+  ecrire('- a\n- b');
+  toucheMd('Tab');
+  check('Markdown : Tab indente la ligne de liste', zoneEcr.value === '- a\n    - b', JSON.stringify(zoneEcr.value));
+  toucheMd('Tab', { shiftKey: true });
+  check('Markdown : Maj+Tab desindente', zoneEcr.value === '- a\n- b', JSON.stringify(zoneEcr.value));
+  ecrire('mot important');
+  zoneEcr.setSelectionRange(4, 13);
+  toucheMd('b', { ctrlKey: true });
+  check('Markdown : Ctrl+B met la selection en gras', zoneEcr.value === 'mot **important**', JSON.stringify(zoneEcr.value));
+  toucheMd('b', { ctrlKey: true });
+  check('Markdown : Ctrl+B a nouveau retire le gras', zoneEcr.value === 'mot important', JSON.stringify(zoneEcr.value));
+  zoneEcr.setSelectionRange(0, 3);
+  toucheMd('`');
+  check('Markdown : ` entoure la selection', zoneEcr.value === '`mot` important', JSON.stringify(zoneEcr.value));
+
+  // editeur riche : Markdown en ligne a la frappe
+  $('#f-format').value = 'html';
+  $('#f-contenu-md').value = '';
+  $('#f-format').dispatchEvent(new win.Event('change', { bubbles: true }));
+  await wait(100);
+  win.BlockEditor.mount('');
+  await wait(100);
+  const blocRiche = doc.querySelector('#f-contenu .block .block-content');
+  blocRiche.textContent = 'du **gras**';
+  const rg = doc.createRange();
+  rg.setStart(blocRiche.firstChild, blocRiche.firstChild.textContent.length);
+  rg.collapse(true);
+  win.getSelection().removeAllRanges();
+  win.getSelection().addRange(rg);
+  blocRiche.dispatchEvent(new win.InputEvent('input', { bubbles: true, inputType: 'insertText', data: '*' }));
+  win.getSelection().removeAllRanges();
+  check('riche : **gras** tape devient du gras', blocRiche.querySelector('strong') &&
+    blocRiche.querySelector('strong').textContent === 'gras', blocRiche.innerHTML);
+  check('riche : aucun caractere invisible enregistre', !/​/.test(win.BlockEditor.getHtml()), win.BlockEditor.getHtml());
+  check('riche : detection du Markdown colle', win.looksLikeMarkdown('# Titre\n- un\n- deux') && !win.looksLikeMarkdown('une ligne'));
 
   console.log('\nResultat : ' + pass + ' reussis, ' + fail + ' echoues');
   if (erreurs.length) console.log('Messages captures : ' + erreurs.join(' | '));

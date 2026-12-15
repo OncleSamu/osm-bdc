@@ -868,6 +868,14 @@ app.post('/api/preview', requireWrite, (req, res) => {
   const body = req.body || {};
   const format = ARTICLE_FORMATS.includes(body.format) ? body.format : 'html';
   const source = String(body.contenu || '').slice(0, 500000);
+  // conversion : bascule d'un article Markdown vers l'editeur riche. Les liens
+  // [[...]] et integrations ![[...]] restent du texte, comme si l'auteur les
+  // avait tapes dans l'editeur riche (ils sont resolus a l'affichage).
+  if (body.conversion === true && format === 'markdown') {
+    let html = '';
+    try { html = marked.parse(source); } catch (e) { html = ''; }
+    return res.json({ html: sanitizeHtml(html) });
+  }
   res.json({ html: renderContent(format, source) });
 });
 
