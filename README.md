@@ -102,6 +102,13 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   La forme par référence `[[ART-0007]]` (ou `[[ART-0007|libellé]]`) reste valable : son
   libellé suit le titre actuel. Les deux formes comptent dans « Cité par », le graphe
   et les liens morts du rapport d'entretien.
+- **Voisinage de chaque page** : sous l'article, un **mini-graphe local** montre la page
+  au centre, les pages qu'elle cite et celles qui la citent (trait plein, pointillé ou
+  épais pour les deux sens), et les liens entre ces voisines ; un clic ouvre la page,
+  « Graphe complet » bascule vers l'onglet Graphe. À côté, les **mentions non liées**
+  listent les pages qui écrivent le titre en toutes lettres sans faire de lien, avec
+  l'extrait ; « Lier » transforme la première mention en `[[Titre]]` (hors code, liens,
+  titres et tableaux Markdown), ou propose d'ouvrir la page si elle est écrite autrement.
 - **Une page par article et par document** : ouvrir un contenu affiche sa propre page
   (la liste s'efface, un bouton ramène à la liste), avec fil d'Ariane, sommaire des
   titres, métadonnées, pièces jointes et liens entrants. Chaque page a son adresse

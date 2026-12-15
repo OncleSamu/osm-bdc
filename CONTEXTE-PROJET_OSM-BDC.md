@@ -264,6 +264,14 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   version, et le signale (`liensMisAJour`). L'autocomplétion des `[[` insère désormais
   le titre (la référence seulement en cas d'homonymes ou de `[ ] |` dans le titre) et
   propose « Nouvelle page » pour un titre inconnu. Aucun changement de schéma.
+  **Voisinage d'une page** (même étape, `public/connections.js`, client seul) :
+  mini-graphe local radial (14 voisines au plus, les plus connectées d'abord) et
+  mentions non liées (titre de 3 caractères au moins, mot entier, sans accents ni
+  casse, hors liens et code ; articles archivés ignorés). « Lier » réécrit la première
+  mention du source en `[[Titre]]` ou `[[Titre|texte d'origine]]` avec
+  `expectedUpdatedAt` (verrouillage optimiste) ; zones exclues : liens, balises, code,
+  liens Markdown, titres et lignes de tableau Markdown. Vérifié en navigateur : libellés
+  latéraux du mini-graphe coupés dans une première version, ellipse resserrée.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre

@@ -582,6 +582,58 @@ mark {
 }
 .backlinks .sum-item a { font-weight: 600; }
 
+/* ---- Voisinage d'une page : mini-graphe local et mentions non liees ---- */
+.article-connections {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+}
+.conn-block h2 { margin: 0 0 8px 0; font-size: 1rem; }
+.conn-sub { font-size: 0.85rem; margin-bottom: 8px; }
+.local-graph {
+  width: 100%;
+  max-width: 520px;
+  height: auto;
+  background: var(--bg-color);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.lg-edge { stroke: var(--text-muted); stroke-width: 1.2; opacity: 0.55; }
+.lg-edge-out { stroke: var(--primary-color); opacity: 0.8; }
+.lg-edge-in { stroke: var(--text-muted); stroke-dasharray: 4 3; }
+.lg-edge-both { stroke: var(--primary-color); stroke-width: 2; opacity: 0.9; }
+.lg-edge-side { stroke: var(--border); stroke-width: 1; opacity: 0.9; }
+.lg-node circle { fill: var(--card-bg); stroke: var(--primary-color); stroke-width: 2; }
+.lg-node.lg-doc circle { stroke: var(--orange); }
+.lg-node text { fill: var(--text-color); font-size: 11px; }
+.lg-node[data-lg-id] { cursor: pointer; }
+.lg-node[data-lg-id]:hover circle, .lg-node[data-lg-id]:focus circle { fill: var(--primary-color); }
+.lg-node[data-lg-id]:hover text, .lg-node[data-lg-id]:focus text { fill: var(--primary-color); font-weight: 600; }
+.lg-node[data-lg-id]:focus { outline: none; }
+.lg-self circle { fill: var(--primary-color); stroke: #fff; }
+.lg-self text { font-weight: 700; font-size: 12px; }
+.lg-legend { font-size: 0.78rem; margin-top: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lg-key { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--primary-color); vertical-align: middle; }
+.lg-key-in { border-top: 2px dashed var(--text-muted); }
+.lg-key-both { border-top-width: 3px; }
+.mention-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.mention-main { flex: 1; min-width: 0; }
+.mention-title { font-weight: 600; }
+.mention-snippet { color: var(--text-muted); font-size: 0.85rem; margin-top: 3px; }
+.mention-snippet mark { background: rgba(59, 130, 246, 0.25); color: var(--text-color); border-radius: 3px; padding: 0 2px; }
+
 /* ---- Commentaires (activables, brief 3d) ---- */
 .comments-section {
   margin-top: 18px;

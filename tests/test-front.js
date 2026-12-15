@@ -1367,6 +1367,39 @@ function placerCurseurDebut(win, el) {
   await apiW('/api/articles/' + pageWiki.id, { method: 'DELETE' });
   await win.eval('loadAll')();
 
+  // --- Voisinage : mini-graphe local et mentions non liees ----------------------
+  const mk = (b) => apiW('/api/articles', { method: 'POST', body: JSON.stringify(Object.assign({ format: 'markdown', statut: 'publie' }, b)) });
+  const pol = await mk({ titre: 'Politique de rotation', contenu: 'Voir [[Article cible]].' });
+  const cite = await mk({ titre: 'Page qui cite', contenu: 'Appliquer la [[Politique de rotation]].' });
+  const mentionne = await mk({ titre: 'Page qui mentionne', contenu: 'Il faut relire la politique de rotation chaque année.\n\n| a | politique de rotation |' });
+  await win.eval('loadAll')();
+  win.openArticle(pol.id);
+  await wait(500);
+  const noeuds = [...doc.querySelectorAll('#article-connections .lg-node[data-lg-id]')].map(n => n.textContent);
+  check('voisinage : mini-graphe avec pages citees et citantes',
+    noeuds.some(t => /Article cible/.test(t)) && noeuds.some(t => /Page qui cite/.test(t)) && noeuds.length === 2, noeuds.join(' / '));
+  check('voisinage : la page courante au centre', /Politique de rotation/.test(txt('#article-connections .lg-self')));
+  check('mentions non liees : page qui ecrit le titre sans lien listee, pas celle qui lie',
+    /Page qui mentionne/.test(txt('#article-connections .conn-mentions')) &&
+    !/Page qui cite/.test(txt('#article-connections .conn-mentions')));
+  const lier = $('#article-connections [data-mention-link="' + mentionne.id + '"]');
+  lier.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(800);
+  const apres = await apiW('/api/articles/' + mentionne.id);
+  check('mentions non liees : « Lier » transforme la premiere mention (hors tableau)',
+    apres.contenu.startsWith('Il faut relire la [[Politique de rotation|politique de rotation]] chaque') &&
+    /\| politique de rotation \|/.test(apres.contenu), apres.contenu);
+  check('mentions non liees : la page liee sort de la liste',
+    !$('#article-connections .conn-mentions') &&
+    [...doc.querySelectorAll('#article-connections .lg-node')].some(n => /Page qui mentionne/.test(n.textContent)));
+  const lgNode = [...doc.querySelectorAll('#article-connections .lg-node[data-lg-id]')].find(n => /Page qui cite/.test(n.textContent));
+  lgNode.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('voisinage : clic sur un noeud ouvre la page', /Page qui cite/.test(txt('#article-view')) &&
+    doc.querySelector('#cat-list .tree-leaf.active') && /Page qui cite/.test(doc.querySelector('#cat-list .tree-leaf.active').textContent));
+  for (const a of [pol, cite, mentionne]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(500);

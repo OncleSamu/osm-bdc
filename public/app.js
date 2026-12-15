@@ -698,6 +698,7 @@ function renderView(article) {
       (canWrite() ? '<div class="edit-bottom">' +
         '<button class="btn secondary small" id="btn-edit-bottom">Modifier cet article</button></div>' : '') +
       backlinksHtml(article) +
+      '<div class="article-connections" id="article-connections"></div>' +
       attachments +
       comments +
     '</div>';
@@ -708,6 +709,7 @@ function renderView(article) {
   // enrichissement du contenu rendu : liens internes resolus, copier code, taches, sommaire
   const body = document.getElementById('article-body');
   decorateContent(body, article);
+  renderConnections(article);
   document.getElementById('article-toc').innerHTML = buildToc(body);
   document.querySelectorAll('#article-toc a[data-toc]').forEach(a => {
     a.addEventListener('click', (e) => {
