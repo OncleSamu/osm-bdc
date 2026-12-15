@@ -116,6 +116,15 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   La forme par référence `[[ART-0007]]` (ou `[[ART-0007|libellé]]`) reste valable : son
   libellé suit le titre actuel. Les deux formes comptent dans « Cité par », le graphe
   et les liens morts du rapport d'entretien.
+- **Intégrations `![[...]]`** : `![[Nom de la page]]` insère le contenu d'une autre page,
+  `![[Nom de la page#Section]]` une seule section (jusqu'au titre suivant de même
+  niveau), `![[ART-0007]]` par référence, `![[schema.png]]` ou `![[procedure.pdf]]` un
+  document (image affichée, PDF dans la visionneuse, texte en clair, autre format en
+  fiche de téléchargement), `![[...|légende]]` avec une légende. Le contenu intégré est
+  toujours celui du moment, filtré par les droits du lecteur : un texte de référence
+  (prérequis, avertissement) s'écrit une fois et se met à jour partout. Boucles et
+  imbrications excessives (plus de 3) sont signalées au lieu d'être suivies. Les cases
+  d'une procédure intégrée comptent comme étapes de l'exécution de la page hôte.
 - **Voisinage de chaque page** : sous l'article, un **mini-graphe local** montre la page
   au centre, les pages qu'elle cite et celles qui la citent (trait plein, pointillé ou
   épais pour les deux sens), et les liens entre ces voisines ; un clic ouvre la page,

@@ -2090,14 +2090,21 @@ async function toggleTaskInArticle(articleId, taskIndex, checked) {
 }
 
 function decorateContent(root, articleCtx) {
+  // integrations ![[...]] d'abord : leur contenu est decore a son tour (embeds.js)
+  decorateEmbeds(root);
+  // un contenu integre a deja ete decore par son propre appel : ne pas lui
+  // reposer les memes gestionnaires (double ouverture d'image, de page...)
+  const propre = (el) => { const e = el.closest('.embed'); return !e || !root.contains(e); };
   // les images s'ouvrent en taille reelle dans un onglet
   root.querySelectorAll('img[src^="/api/"]').forEach(img => {
+    if (!propre(img)) return;
     img.classList.add('content-image');
     img.title = img.alt ? img.alt + ' (cliquer pour agrandir)' : 'Cliquer pour agrandir';
     img.addEventListener('click', () => window.open(img.getAttribute('src'), '_blank', 'noopener'));
   });
   // bouton Copier sur chaque bloc de code <pre>
   root.querySelectorAll('pre').forEach(pre => {
+    if (!propre(pre)) return;
     if (pre.querySelector('.code-copy-btn')) return;
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -2114,6 +2121,7 @@ function decorateContent(root, articleCtx) {
   // listes de taches [ ] / [x] -> cases a cocher visuelles (et interactives en lecture)
   let taskIdx = 0;
   root.querySelectorAll('li').forEach(li => {
+    if (!propre(li)) return;
     if (li.classList.contains('task-item')) return;
     const raw = li.innerHTML;
     const m = /^\s*\[([ xX])\]\s*(.*)$/s.exec(raw);
@@ -2138,6 +2146,7 @@ function decorateContent(root, articleCtx) {
   // page creee apres coup rende le lien valide. Trouves -> ramenes au cas d'une
   // reference ci-dessous ; introuvables -> lien mort qui propose de creer la page.
   root.querySelectorAll('a[href^="#page/"]').forEach(a => {
+    if (!propre(a)) return;
     let titre = '';
     try { titre = decodeURIComponent(a.getAttribute('href').slice(6)); } catch (e) { titre = a.getAttribute('href').slice(6); }
     const trouve = findByTitle(titre);
@@ -2161,6 +2170,7 @@ function decorateContent(root, articleCtx) {
   });
   // liens internes [[ART-xxxx]] et [[DOC-xxxx]] + apercu au survol + creation sur lien mort
   root.querySelectorAll('a[href^="#ART-"], a[href^="#DOC-"]').forEach(a => {
+    if (!propre(a) || a.classList.contains('embed-source')) return;
     const ref = a.getAttribute('href').slice(1).toUpperCase();
     const estDoc = ref.startsWith('DOC-');
     const cible = estDoc ? DOCUMENTS.find(x => x.ref === ref) : ARTICLES.find(x => x.ref === ref);
@@ -2196,7 +2206,8 @@ function decorateContent(root, articleCtx) {
 }
 
 function buildToc(root) {
-  const titres = [...root.querySelectorAll('h1, h2, h3, h4')];
+  // les titres d'un contenu integre (![[...]]) ne sont pas ceux de l'article
+  const titres = [...root.querySelectorAll('h1, h2, h3, h4')].filter(t => !t.closest('.embed'));
   if (titres.length < 3) return '';
   return '<details class="toc" open><summary>Sommaire de l\u2019article (' + titres.length + ' sections)</summary><ul>' +
     titres.map((t, i) => {

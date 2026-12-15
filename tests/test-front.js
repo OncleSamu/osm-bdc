@@ -1500,6 +1500,33 @@ function placerCurseurDebut(win, el) {
   await apiW('/api/articles/' + proc.id, { method: 'DELETE' });
   await win.eval('loadAll')();
 
+  // --- Integrations ![[...]] -----------------------------------------------------
+  const src = await mk({ titre: 'Prérequis communs', contenu: '## Accès\n\nCompte d\'administration requis.\n\n## Règles\n\n- [ ] Prévenir\n\n## Annexe\n\nTexte annexe.' });
+  const hote = await mk({ titre: 'Procédure hôte', contenu: '## Intro\n\nAvant tout :\n\n![[Prérequis communs#Règles]]\n\nEt aussi ![[prérequis communs|Rappel]]\n\n![[Page fantôme]]' });
+  const boucle = await mk({ titre: 'Page en boucle', contenu: '![[Page en boucle]]' });
+  await win.eval('loadAll')();
+  win.openArticle(hote.id);
+  await wait(500);
+  const embeds = [...doc.querySelectorAll('#article-body .embed')];
+  check('integration : trois blocs integres', embeds.length === 3, String(embeds.length));
+  check('integration : une section seule (titre et contenu, sans la suite)',
+    /Règles/.test(embeds[0].textContent) && /Prévenir/.test(embeds[0].textContent) &&
+    !/Annexe/.test(embeds[0].textContent) && !/Accès/.test(embeds[0].textContent));
+  check('integration : page entiere avec sa legende, titre insensible a la casse',
+    /Rappel/.test(embeds[1].querySelector('.embed-head').textContent) && /Annexe/.test(embeds[1].textContent));
+  check('integration : cible absente signalee', embeds[2].classList.contains('embed-missing') && /Page fantôme/.test(embeds[2].textContent));
+  check('integration : les titres integres ne polluent pas le sommaire de l\'article',
+    !/Annexe/.test(txt('#article-toc')));
+  check('integration : les cases integrees sont en lecture seule', !!embeds[0].querySelector('li.task-item input[disabled]'));
+  embeds[1].querySelector('.embed-source').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(500);
+  check('integration : le titre du bloc ouvre la source', /Prérequis communs/.test(txt('#article-view h1')));
+  win.openArticle(boucle.id);
+  await wait(400);
+  check('integration : une page qui s\'integre elle-meme ne boucle pas', /boucle/.test(txt('#article-body .embed-missing')));
+  for (const a of [src, hote, boucle]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(500);

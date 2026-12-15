@@ -82,6 +82,13 @@ test('linkInternalRefs rend [[Nom de la page]] en lien #page/ et laisse les refe
   assert.match(html, /<code>\[\[pas moi\]\]<\/code>/);
 });
 
+test('linkInternalRefs rend ![[...]] en lien #embed/ (titre, section, reference, legende)', () => {
+  const html = text.linkInternalRefs('<p>![[Politique#Règles]]</p><p>![[ART-0002|légende]]</p>');
+  assert.match(html, /<a href="#embed\/Politique%23R%C3%A8gles">Politique#Règles<\/a>/);
+  assert.match(html, /<a href="#embed\/ART-0002">légende<\/a>/);
+  assert.deepEqual(text.titlesCitedBy({ contenu: '![[Politique]]' }), ['politique']);
+});
+
 test('titlesCitedBy normalise les titres cites (accents, casse, espaces) et ignore les references', () => {
   assert.deepEqual(text.titlesCitedBy({ contenu: 'a [[Été  Chaud]] [[ART-0001]] [[B|libellé]]' }), ['ete chaud', 'b']);
   assert.equal(text.normTitle('  L&#39;Été   Chaud '), "l'ete chaud");
