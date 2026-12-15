@@ -763,7 +763,8 @@ function blockHtml(b) {
     'encadre-info': 'bt-encadre bt-encadre-info', 'encadre-avertissement': 'bt-encadre bt-encadre-avertissement' }[b.type] || '';
   const puce = b.type === 'liste-puce' ? '<span class="bt-puce">•</span>' :
     (b.type === 'liste-num' ? '<span class="bt-puce bt-puce-num"></span>' : '');
-  const placeholder = b.content ? '' :
+  // toujours present : l'aide revient des que le bloc est vide a nouveau
+  const placeholder =
     ' data-placeholder="' + esc(BLOCK_PLACEHOLDERS[b.type] || BLOCK_LABELS[b.type] || '') + '"';
   return blockOuterOpen(b) + '<div class="block-body' + (puce ? ' block-body-liste' : '') + '">' + puce +
     '<div class="block-content ' + cls + '" contenteditable="true"' + placeholder + '>' + (b.content || '') + '</div></div>' + blockOuterClose();
@@ -1504,6 +1505,9 @@ function wireBlockEvents() {
           bePushUndo(snapAvant);
           beLastTypingPushAt = now;
         }
+        // un bloc vide par effacement garde souvent un <br> : on le vide vraiment
+        // pour que son aide (data-placeholder, :empty) reapparaisse
+        if (!contenu.textContent.replace(/\u200B/g, '') && !contenu.querySelector('img, input') && contenu.innerHTML) contenu.innerHTML = '';
         b.content = contenu.innerHTML;   // filet de securite, voir syncLiveBlocksIntoModel()
         const texte = contenu.textContent;
         if (b.type === 'paragraphe' && tryBlockMarkdownShortcut(b, contenu, texte)) return;
