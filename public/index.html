@@ -330,7 +330,8 @@
       <div class="be-hint muted">
         Raccourcis en début de bloc : <code>/</code> menu, <code># </code> titre, <code>- </code> puces,
         <code>[] </code> tâches, <code>&gt; </code> citation, <code>&gt;&gt;&gt; </code> repliable,
-        <code>``` </code> code, <code>[[</code> lien interne. Glissez <span class="be-handle-sample">⠿</span> pour réordonner.
+        <code>``` </code> code, <code>[[</code> lien interne. En ligne : <code>**gras**</code>, <code>*italique*</code>, <code>`code`</code>, <code>~~barré~~</code>.
+        Du Markdown collé devient des blocs. Glissez <span class="be-handle-sample">⠿</span> pour réordonner.
       </div>
       <div class="block-list" id="f-contenu"></div>
       <button type="button" class="btn secondary small be-add-end" id="btn-be-add-end">+ Ajouter un bloc</button>
@@ -430,6 +431,10 @@ systemctl restart nginx
               <li>Deux espaces en fin de ligne forcent un retour à la ligne.</li>
               <li>Les images se glissent ou se collent directement dans la zone de saisie.</li>
               <li>Le HTML inclus est assaini : les balises non autorisées sont retirées.</li>
+              <li><kbd>Ctrl+B</kbd> / <kbd>Ctrl+I</kbd> : gras / italique. Taper <code>*</code>, <code>`</code>, <code>(</code>… sur une sélection l’entoure.</li>
+              <li><kbd>Entrée</kbd> prolonge une liste ou une citation, deux fois pour en sortir. <kbd>Tab</kbd> / <kbd>Maj+Tab</kbd> indente.</li>
+              <li>Coller une adresse web sur un texte sélectionné en fait un lien.</li>
+              <li>Changer de format convertit le contenu dans l’autre éditeur.</li>
             </ul>
           </div>
         </div>

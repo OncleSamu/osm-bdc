@@ -179,6 +179,43 @@ function mdBlocks(node) {
 
 function htmlNodeToMarkdown(root) { return mdBlocks(root).join('\n\n'); }
 
+// --- Conversion entre les deux editeurs (changement de format d'un article) -----
+// Meme moteur que l'export Markdown ci-dessus, avec trois differences pour que
+// le texte reste editable et fidele dans l'autre editeur :
+// - les titres remontent d'un niveau (le rendu Markdown les redescend : "# " -> h2,
+//   le "Titre 1" de l'editeur riche) ;
+// - les liens [[...]], integrations ![[...]] et cases [ ] / [x] restent tels quels ;
+// - un PDF seul sur sa ligne garde son apercu integre (syntaxe ![nom.pdf](url)).
+function htmlSourceToMarkdown(html) {
+  const racine = document.createElement('div');
+  racine.innerHTML = String(html || '');
+  racine.querySelectorAll('h2, h3, h4, h5, h6').forEach(h => {
+    const n = document.createElement('h' + (parseInt(h.tagName[1], 10) - 1));
+    while (h.firstChild) n.appendChild(h.firstChild);
+    h.replaceWith(n);
+  });
+  return htmlNodeToMarkdown(racine)
+    .replace(/(!?)\\\[\\\[([\s\S]*?)\\\]\\\]/g, (m, bang, dedans) =>
+      bang + '[[' + dedans.replace(/\\([\\`*_\[\]])/g, '$1') + ']]')
+    .replace(/^(\s*[-*] )\\\[([ xX])\\\] /gm, '$1[$2] ')
+    .replace(/^\[([^\]\n]+)\]\(([^)\s]+)\)$/gm, (m, nom, url) =>
+      (/\.pdf$/i.test(nom.replace(/\\/g, '')) || /\.pdf$/i.test(url)) ? '!' + m : m)
+    .trim() + '\n';
+}
+
+// Sens inverse : le rendu Markdown du serveur (meme moteur qu'a l'enregistrement),
+// sans resolution des liens internes, puis decoupe en blocs par BlockEditor.mount.
+// Un PDF integre (![nom.pdf](url)) redevient un lien, comme dans l'editeur riche.
+async function markdownSourceToHtml(md) {
+  const source = String(md || '').replace(/!\[([^\]\n]*)\]\(([^)\s]+)\)/g, (m, nom, url) =>
+    (/\.pdf$/i.test(nom) || /\.pdf$/i.test(url)) ? m.slice(1) : m);
+  const out = await api('/api/preview', {
+    method: 'POST',
+    body: JSON.stringify({ format: 'markdown', contenu: source, conversion: true })
+  });
+  return out.html || '';
+}
+
 // Fonction pure (aucun effet de bord) : construit le texte Markdown complet,
 // separee du declenchement du telechargement pour rester testable directement.
 function buildArticleMarkdown(article) {
@@ -280,7 +317,7 @@ function textareaCaretRect(ta, pos) {
   miroir.style.wordWrap = 'break-word';
   miroir.textContent = ta.value.slice(0, pos);
   const marqueur = document.createElement('span');
-  marqueur.textContent = '​';
+  marqueur.textContent = '\u200B';
   miroir.appendChild(marqueur);
   document.body.appendChild(miroir);
   const taRect = ta.getBoundingClientRect();
@@ -537,7 +574,7 @@ function tableNodeToBlock(table) {
 function blockLiveEl(id) { return document.querySelector('.block[data-id="' + id + '"] .block-content'); }
 function blockLiveContent(b) {
   const el = blockLiveEl(b.id);
-  return el ? el.innerHTML : (b.content || '');
+  return (el ? el.innerHTML : (b.content || '')).replace(/\u200B/g, '');
 }
 
 function taskLiveItems(b) {
@@ -764,7 +801,7 @@ function syncLiveBlocksIntoModel(exceptId) {
       return;
     }
     const contenu = wrapper.querySelector(':scope > .block-body > .block-content');
-    if (contenu) b.content = contenu.innerHTML;
+    if (contenu) b.content = contenu.innerHTML.replace(/\u200B/g, '');
   });
 }
 
@@ -1251,6 +1288,31 @@ function pasteAsPlainText(e) {
   const texte = presse ? presse.getData('text/plain') : '';
   if (!texte) return;
   e.preventDefault();
+  const sel = window.getSelection();
+  if (!sel.rangeCount) return;
+  const estCode = cible.classList.contains('bt-code');
+  // adresse web collee sur un texte selectionne : le texte devient un lien
+  if (!estCode && !sel.isCollapsed && /^https?:\/\/\S+$/i.test(texte.trim())) {
+    bePushUndo();
+    const a = document.createElement('a');
+    a.href = texte.trim();
+    const range = sel.getRangeAt(0);
+    try { range.surroundContents(a); } catch (err) { const f = range.extractContents(); a.appendChild(f); range.insertNode(a); }
+    cible.dispatchEvent(new Event('input', { bubbles: true }));
+    return;
+  }
+  // texte Markdown de plusieurs lignes colle dans un bloc de texte : converti en
+  // vrais blocs (titres, listes, tableaux...), comme Notion
+  const bloc = cible.classList.contains('block-content') && cible.closest('.block');
+  const b = bloc && blocks.find(x => x.id === bloc.dataset.id);
+  if (b && !estCode && isTextType(b.type) && looksLikeMarkdown(texte)) {
+    pasteMarkdownAsBlocks(b, texte).catch(() => insertPlainText(cible, texte));
+    return;
+  }
+  insertPlainText(cible, texte);
+}
+
+function insertPlainText(cible, texte) {
   bePushUndo();
   const sel = window.getSelection();
   if (!sel.rangeCount) return;
@@ -1278,6 +1340,76 @@ function pasteAsPlainText(e) {
   // (wireBlockEvents) recopie le contenu dans le modele et gere le menu /.
   cible.dispatchEvent(new Event('input', { bubbles: true }));
 }
+
+// Plusieurs lignes, dont au moins une avec une syntaxe Markdown de bloc
+// (titre, liste, case, citation, bloc de code, ligne de tableau).
+function looksLikeMarkdown(texte) {
+  const lignes = String(texte).split(/\r\n|\r|\n/);
+  if (lignes.length < 2) return false;
+  return lignes.some(l => /^\s{0,3}(#{1,6}\s|[-*+]\s|\d{1,3}[.)]\s|>\s?|```|\|.*\|\s*$)/.test(l));
+}
+
+async function pasteMarkdownAsBlocks(b, texte) {
+  const nouveaux = htmlToBlocks(await markdownSourceToHtml(texte));
+  if (!nouveaux.length) throw new Error('vide');
+  bePushUndo();
+  syncLiveBlocksIntoModel();
+  const idx = blockIndex(b.id);
+  const vide = b.type === 'paragraphe' && !blockLiveContent(b).replace(/<[^>]*>/g, '').trim();
+  blocks.splice(vide ? idx : idx + 1, vide ? 1 : 0, ...nouveaux);
+  renderBlockList();
+  const dernier = nouveaux[nouveaux.length - 1];
+  if (isTextType(dernier.type)) focusBlockEnd(dernier.id);
+}
+
+// --- Markdown en ligne a la frappe (editeur riche) --------------------------------
+// **gras**, *italique* ou _italique_, `code` et ~~barre~~ sont mis en forme des que
+// le second delimiteur est tape, comme dans Notion. Un espace insecable de largeur
+// nulle (\u200B) place le curseur hors de la mise en forme ; il est retire a
+// l'enregistrement (blockLiveContent / syncLiveBlocksIntoModel).
+const INLINE_MD_RULES = [
+  [/\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, 'strong'],
+  [/~~([^~\s](?:[^~]*[^~\s])?)~~$/, 'del'],
+  [/`([^`]+)`$/, 'code'],
+  [/(?:^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*$/, 'em'],
+  [/(?:^|[^_\w])_([^_\s](?:[^_]*[^_\s])?)_$/, 'em']
+];
+function tryInlineMarkdown(e) {
+  if (e.inputType !== 'insertText' || !e.data || !/[*~`_]$/.test(e.data)) return;
+  const contenu = e.target.closest && e.target.closest('.block-content');
+  if (!contenu || contenu.classList.contains('bt-code')) return;
+  const sel = window.getSelection();
+  if (!sel.rangeCount || !sel.isCollapsed) return;
+  const noeud = sel.anchorNode;
+  if (!noeud || noeud.nodeType !== 3 || !contenu.contains(noeud)) return;
+  if (noeud.parentNode.closest && noeud.parentNode.closest('code')) return;
+  const offset = sel.anchorOffset;
+  const avant = noeud.textContent.slice(0, offset);
+  for (const [re, tag] of INLINE_MD_RULES) {
+    const m = re.exec(avant);
+    if (!m) continue;
+    const fin = offset;
+    const ouvre = tag === 'strong' || tag === 'del' ? 2 : 1;
+    const debut = fin - m[1].length - 2 * ouvre;
+    bePushUndo();
+    const el = document.createElement(tag);
+    el.textContent = m[1];
+    const reste = document.createTextNode('\u200B' + noeud.textContent.slice(fin));
+    noeud.textContent = noeud.textContent.slice(0, debut);
+    noeud.parentNode.insertBefore(reste, noeud.nextSibling);
+    noeud.parentNode.insertBefore(el, reste);
+    const r = document.createRange();
+    r.setStart(reste, 1);
+    r.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(r);
+    const bloc = contenu.closest('.block');
+    const b = bloc && blocks.find(x => x.id === bloc.dataset.id);
+    if (b) b.content = contenu.innerHTML.replace(/\u200B/g, '');
+    return;
+  }
+}
+document.getElementById('f-contenu').addEventListener('input', tryInlineMarkdown);
 document.getElementById('f-contenu').addEventListener('paste', pasteAsPlainText);
 
 // Raccourcis Ctrl+B / Ctrl+I / Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y : deleguees sur
@@ -1809,3 +1941,187 @@ document.getElementById('btn-md-help').addEventListener('click', () => {
 document.getElementById('btn-md-help-close').addEventListener('click', () => {
   document.getElementById('md-help').style.display = 'none';
 });
+
+// --- Confort d'ecriture de l'editeur Markdown (facon Obsidian) -------------------
+// Le <textarea> reste un simple champ texte ; ces aides ne font qu'inserer de la
+// syntaxe Markdown standard :
+// - Ctrl+B / Ctrl+I : gras / italique autour de la selection ;
+// - Entree dans une liste (puces, numeros, taches) ou une citation : la ligne
+//   suivante reprend le meme debut ; Entree sur un element vide sort de la liste ;
+// - Tab / Maj+Tab : indente / desindente les lignes selectionnees (listes imbriquees) ;
+// - taper * _ ` ~ ( [ ou " sur une selection l'entoure au lieu de la remplacer ;
+// - coller une adresse web sur une selection en fait un lien [texte](adresse).
+// Chaque modification passe par mdEdit(), qui garde l'annulation native (Ctrl+Z)
+// du navigateur quand il la propose (insertText), sinon setRangeText.
+function mdEdit(zone, debut, fin, texte, selDebut, selFin) {
+  zone.focus();
+  zone.setSelectionRange(debut, fin);
+  let ok = false;
+  try { ok = document.execCommand && document.execCommand('insertText', false, texte); } catch (e) { ok = false; }
+  if (!ok || zone.value.slice(debut, debut + texte.length) !== texte) {
+    zone.setRangeText(texte, debut, fin, 'end');
+  }
+  const a = selDebut === undefined ? debut + texte.length : selDebut;
+  zone.setSelectionRange(a, selFin === undefined ? a : selFin);
+  zone.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function mdWrapSelection(zone, avant, apres) {
+  const d = zone.selectionStart, f = zone.selectionEnd;
+  const sel = zone.value.slice(d, f);
+  // deja entoure : on retire (meme comportement que le bouton Gras de l'editeur riche)
+  if (sel && zone.value.slice(d - avant.length, d) === avant && zone.value.slice(f, f + apres.length) === apres) {
+    mdEdit(zone, d - avant.length, f + apres.length, sel, d - avant.length, f - avant.length);
+    return;
+  }
+  mdEdit(zone, d, f, avant + sel + apres, d + avant.length, d + avant.length + sel.length);
+}
+
+// Vrai si la position est a l'interieur d'un bloc de code ``` (aucune aide de liste la-dedans)
+function mdInsideCodeFence(texte, pos) {
+  const avant = texte.slice(0, pos).split('\n');
+  avant.pop();
+  return avant.filter(l => /^\s*```/.test(l)).length % 2 === 1;
+}
+
+const MD_LIST_LINE_RE = /^(\s*)(?:([-*+])|(\d{1,9})([.)]))(\s+)(\[[ xX]\]\s+)?/;
+const MD_QUOTE_LINE_RE = /^(\s*(?:>\s?)+)/;
+
+function mdContinueLine(zone) {
+  const pos = zone.selectionStart;
+  if (pos !== zone.selectionEnd || mdInsideCodeFence(zone.value, pos)) return false;
+  const debutLigne = zone.value.lastIndexOf('\n', pos - 1) + 1;
+  const ligne = zone.value.slice(debutLigne, pos);
+  let m = MD_LIST_LINE_RE.exec(ligne);
+  let prefixe = null;
+  if (m) {
+    const [tout, indent, puce, num, delim, espace, tache] = m;
+    if (ligne.slice(tout.length).trim() === '' && zone.value.slice(pos).split('\n')[0].trim() === '') {
+      // element vide : on sort de la liste (ou on remonte d'un niveau si imbrique)
+      if (indent.length) {
+        const retire = Math.min(indent.length, 4);
+        mdEdit(zone, debutLigne, debutLigne + retire, '', pos - retire);
+      } else {
+        mdEdit(zone, debutLigne, pos, '');
+      }
+      return true;
+    }
+    prefixe = indent + (puce || (parseInt(num, 10) + 1) + delim) + espace + (tache ? '[ ] ' : '');
+  } else if ((m = MD_QUOTE_LINE_RE.exec(ligne))) {
+    if (ligne.slice(m[1].length).trim() === '') { mdEdit(zone, debutLigne, pos, ''); return true; }
+    prefixe = m[1].endsWith(' ') ? m[1] : m[1] + ' ';
+  }
+  if (prefixe === null) return false;
+  mdEdit(zone, pos, pos, '\n' + prefixe);
+  if (m && m[3]) mdRenumberFrom(zone, pos + 1);
+  return true;
+}
+
+// Apres l'ajout d'un element numerote, decale les numeros des elements suivants
+// de la meme liste (meme indentation), comme Obsidian.
+function mdRenumberFrom(zone, posLigne) {
+  const texte = zone.value;
+  const lignes = texte.slice(posLigne).split('\n');
+  const premier = MD_LIST_LINE_RE.exec(lignes[0]);
+  if (!premier || !premier[3]) return;
+  let attendu = parseInt(premier[3], 10) + 1;
+  let offset = posLigne + lignes[0].length + 1;
+  const modifs = [];
+  for (let i = 1; i < lignes.length; i++) {
+    const m = MD_LIST_LINE_RE.exec(lignes[i]);
+    if (!m) {
+      if (/^\s+\S/.test(lignes[i])) { offset += lignes[i].length + 1; continue; } // contenu imbrique
+      break;
+    }
+    if (m[1].length > premier[1].length) { offset += lignes[i].length + 1; continue; }
+    if (m[1].length < premier[1].length || !m[3]) break;
+    if (parseInt(m[3], 10) !== attendu) modifs.push([offset + m[1].length, m[3].length, String(attendu)]);
+    attendu++;
+    offset += lignes[i].length + 1;
+  }
+  if (!modifs.length) return;
+  const curseur = zone.selectionStart;
+  let nouveau = texte, decalage = 0;
+  modifs.forEach(([o, l, n]) => {
+    nouveau = nouveau.slice(0, o + decalage) + n + nouveau.slice(o + decalage + l);
+    decalage += n.length - l;
+  });
+  const debut = modifs[0][0];
+  const fin = modifs[modifs.length - 1][0] + modifs[modifs.length - 1][1];
+  mdEdit(zone, debut, fin, nouveau.slice(debut, fin + decalage), curseur);
+}
+
+function mdIndentLines(zone, retirer) {
+  const d = zone.selectionStart, f = zone.selectionEnd;
+  const debut = zone.value.lastIndexOf('\n', d - 1) + 1;
+  let fin = zone.value.indexOf('\n', f > d && zone.value[f - 1] === '\n' ? f - 1 : f);
+  if (fin === -1) fin = zone.value.length;
+  const lignes = zone.value.slice(debut, fin).split('\n');
+  let premierDelta = 0, total = 0;
+  const nouvelles = lignes.map((l, i) => {
+    let delta;
+    if (retirer) {
+      const n = Math.min(4, (/^ */.exec(l) || [''])[0].length) || (l.startsWith('\t') ? 1 : 0);
+      delta = -n;
+      l = l.slice(n);
+    } else { delta = 4; l = '    ' + l; }
+    if (i === 0) premierDelta = delta;
+    total += delta;
+    return l;
+  });
+  const selDebut = Math.max(debut, d + premierDelta);
+  mdEdit(zone, debut, fin, nouvelles.join('\n'), selDebut, d === f ? selDebut : f + total);
+}
+
+const MD_WRAP_KEYS = { '*': '*', '_': '_', '`': '`', '~': '~', '(': ')', '[': ']', '"': '"' };
+
+(function wireMarkdownEditing() {
+  const zone = document.getElementById('f-contenu-md');
+  if (!zone) return;
+  zone.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || (typeof acBox !== 'undefined' && acBox)) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const touche = e.key.toLowerCase();
+    if (ctrl && !e.altKey && !e.shiftKey && (touche === 'b' || touche === 'i')) {
+      e.preventDefault();
+      if (touche === 'b') mdWrapSelection(zone, '**', '**');
+      else mdWrapSelection(zone, '*', '*');
+      return;
+    }
+    if (ctrl || e.altKey) return;
+    if (e.key === 'Enter' && !e.shiftKey) {
+      if (mdContinueLine(zone)) e.preventDefault();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const d = zone.selectionStart, f = zone.selectionEnd;
+      const debutLigne = zone.value.lastIndexOf('\n', d - 1) + 1;
+      const ligne = zone.value.slice(debutLigne, zone.value.indexOf('\n', d) === -1 ? undefined : zone.value.indexOf('\n', d));
+      const multi = zone.value.slice(d, f).includes('\n');
+      if (e.shiftKey || multi || MD_LIST_LINE_RE.test(ligne) || MD_QUOTE_LINE_RE.test(ligne)) {
+        e.preventDefault();
+        mdIndentLines(zone, e.shiftKey);
+      } else if (mdInsideCodeFence(zone.value, d)) {
+        e.preventDefault();
+        mdEdit(zone, d, f, '    ');
+      }
+      // ailleurs, Tab garde son role habituel (passer au champ suivant)
+      return;
+    }
+    const fermant = MD_WRAP_KEYS[e.key];
+    if (fermant && zone.selectionStart !== zone.selectionEnd) {
+      e.preventDefault();
+      mdWrapSelection(zone, e.key, fermant);
+    }
+  });
+  zone.addEventListener('paste', (e) => {
+    const presse = e.clipboardData;
+    if (!presse || (presse.files && presse.files.length)) return;
+    const texte = (presse.getData('text/plain') || '').trim();
+    if (zone.selectionStart === zone.selectionEnd || !/^https?:\/\/\S+$/i.test(texte)) return;
+    e.preventDefault();
+    const d = zone.selectionStart, f = zone.selectionEnd;
+    const sel = zone.value.slice(d, f);
+    mdEdit(zone, d, f, '[' + sel + '](' + texte + ')');
+  });
+})();

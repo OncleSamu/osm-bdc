@@ -998,14 +998,32 @@ function syncFormatEditors() {
   updateWordCount();
   if (md) schedulePreview();
 }
-// Bascule entre editeur riche et Markdown : le contenu deja saisi dans l'autre
-// format n'est pas converti automatiquement, l'utilisateur est prevenu.
-document.getElementById('f-format').addEventListener('change', () => {
-  const format = document.getElementById('f-format').value;
-  const aDuHtml = !BlockEditor.isEmpty();
-  const aDuMd = document.getElementById('f-contenu-md').value.trim();
-  if ((format === 'markdown' && aDuHtml) || (format === 'html' && aDuMd)) {
-    alert('Le contenu d\u00e9j\u00e0 saisi dans l\u2019autre format n\u2019est pas converti automatiquement : copiez-le manuellement si besoin.');
+// Bascule entre editeur riche et Markdown : le contenu est converti dans l'autre
+// format (htmlSourceToMarkdown / markdownSourceToHtml, editor.js). Si l'autre
+// editeur contient deja un texte different, l'utilisateur choisit entre le
+// remplacer par la conversion ou basculer sans convertir.
+document.getElementById('f-format').addEventListener('change', async () => {
+  const select = document.getElementById('f-format');
+  const versMd = select.value === 'markdown';
+  const zoneMd = document.getElementById('f-contenu-md');
+  const sourceVide = versMd ? BlockEditor.isEmpty() : !zoneMd.value.trim();
+  const cibleVide = versMd ? !zoneMd.value.trim() : BlockEditor.isEmpty();
+  if (!sourceVide) {
+    const convertir = cibleVide || confirm(
+      'L\u2019éditeur ' + (versMd ? 'Markdown' : 'riche') + ' contient déjà un autre texte.\n\n' +
+      'OK : le remplacer par la conversion du contenu actuel.\nAnnuler : basculer sans convertir.');
+    if (convertir) {
+      try {
+        if (versMd) {
+          zoneMd.value = htmlSourceToMarkdown(BlockEditor.getHtml());
+        } else {
+          BlockEditor.mount(await markdownSourceToHtml(zoneMd.value));
+        }
+      } catch (err) {
+        alert('Conversion impossible : ' + err.message);
+        select.value = versMd ? 'html' : 'markdown';
+      }
+    }
   }
   syncFormatEditors();
 });
