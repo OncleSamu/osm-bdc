@@ -1432,6 +1432,41 @@ function placerCurseurDebut(win, el) {
   for (const a of [pA, pB, pC]) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
   await win.eval('loadAll')();
 
+  // --- Notes : capture rapide et note du jour ----------------------------------
+  check('notes : bouton « Note rapide » visible pour un redacteur', estVisible(win, $('#btn-quick-capture')));
+  doc.body.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+  await wait(100);
+  check('notes : la touche c ouvre la capture rapide', $('#modal-capture').classList.contains('open'));
+  $('#capture-text').value = '# Idée : automatiser les sauvegardes\nVoir avec [[Article cible]].';
+  $('#capture-text').dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+  await wait(900);
+  const noteArt = win.eval('ARTICLES').find(a => a.titre === 'Idée : automatiser les sauvegardes');
+  const inbox = noteArt && win.eval('catPath')(noteArt.categoryId);
+  check('notes : capture enregistree, titre tire de la premiere ligne, rangee dans la boite de reception',
+    !!noteArt && inbox === 'Notes > Boîte de réception' && noteArt.statut === 'brouillon' &&
+    noteArt.contenu === 'Voir avec [[Article cible]].', noteArt ? inbox + ' / ' + noteArt.contenu : 'absente');
+  check('notes : fenetre de capture refermee', !$('#modal-capture').classList.contains('open'));
+  const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const hier = new Date(Date.now() - 86400000);
+  const jHier = await apiW('/api/articles', { method: 'POST', body: JSON.stringify({ titre: 'Journal ' + iso(hier), format: 'markdown', statut: 'publie', contenu: 'x' }) });
+  await win.eval('loadAll')();
+  await win.openDailyNote();
+  await wait(600);
+  const jour = win.eval('ARTICLES').find(a => a.titre === 'Journal ' + iso(new Date()));
+  check('notes : note du jour creee dans Notes > Journal et ouverte en edition',
+    !!jour && win.eval('catPath')(jour.categoryId) === 'Notes > Journal' && estVisible(win, $('#edit-panel')) &&
+    $('#f-titre').value === jour.titre);
+  check('notes : la note du jour renvoie a la precedente', !!jour && jour.contenu.includes('[[Journal ' + iso(hier) + ']]'));
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  const avantNb = win.eval('ARTICLES').length;
+  await win.openDailyNote();
+  await wait(500);
+  check('notes : un second appel ouvre la meme note sans doublon',
+    win.eval('ARTICLES').length === avantNb && /Journal/.test(txt('#article-view')));
+  for (const a of [noteArt, jour, jHier]) if (a) await apiW('/api/articles/' + a.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
+
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
   await wait(500);

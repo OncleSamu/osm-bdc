@@ -2936,6 +2936,8 @@ function quickJumpBuildItems(query) {
     pushAction('Nouvel article', 'Créer une nouvelle fiche', () => { goToTab('contenu'); startArticleEdit(null); });
     pushAction('Ajouter un document', 'Déposer un fichier (PDF…)', () => { goToTab('contenu'); startDocEdit(null); });
   }
+  if (canWrite()) pushAction('Note rapide', 'Capturer une idée sans rien ranger (touche c)', () => openQuickCapture());
+  pushAction('Note du jour', 'Ouvrir ou créer le journal d\u2019aujourd\u2019hui (touche j)', () => openDailyNote());
   pushAction('Ouvrir le graphe des liens', 'Vue interactive', () => goToTab('graphe'));
   if (canWrite()) pushAction('Rapport d’entretien', 'Liens morts et revues', () => goToTab('entretien'));
   if (q.length >= 2) {
@@ -3177,6 +3179,7 @@ wireTagInput('d-tags', 'd-tags-chips', 'd-tags-entry');
     if (canWrite()) {
       document.getElementById('tab-maint').style.display = '';
       if (homeNewBtn) homeNewBtn.style.display = '';
+      document.getElementById('btn-quick-capture').style.display = '';
     }
     if (isAdmin()) {
       document.getElementById('tab-users').style.display = '';

@@ -42,6 +42,12 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   insérée dans le texte. Indispensable pour rédiger de vraies procédures illustrées.
   Un clic sur une image de l'article l'ouvre en taille réelle. Seules les images
   **hébergées par l'outil** sont acceptées : aucune image externe n'est chargée.
+- **Prise de notes** : **Note rapide** (bouton de l'en-tête, touche `c`) ouvre une petite
+  fenêtre ; on tape, `Ctrl+Entrée` enregistre. La première ligne devient le titre et la
+  note est rangée en brouillon dans *Notes > Boîte de réception*, à classer plus tard
+  par glisser-déposer. **Note du jour** (bouton du Sommaire, touche `j`) ouvre ou crée
+  « Journal AAAA-MM-JJ » dans *Notes > Journal*, avec un squelette (notes, à faire) et
+  un lien vers le jour précédent. Les catégories sont créées au premier usage.
 - **Bibliothèque documentaire** : dépôt de documents (20 Mo maximum) avec référence
   `DOC-xxxx`, description, tags, catégorie.
 - **Consultation des documents dans le navigateur** : les PDF s'affichent directement

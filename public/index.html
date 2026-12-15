@@ -13,6 +13,7 @@
 <header class="app-header">
   <h1 id="app-title">OSM-BDC</h1>
   <input type="search" class="global-search" id="search" placeholder="Rechercher plein texte (/)">
+  <button class="btn primary small" id="btn-quick-capture" style="display:none" title="Noter une idée tout de suite, sans choisir où la ranger (touche c)">Note rapide</button>
   <button class="btn secondary small" id="btn-quick-jump" title="Aller rapidement à une page ou une action (Ctrl+K)">Saut rapide <kbd>Ctrl+K</kbd></button>
   <span class="spacer"></span>
   <span class="user-info" id="user-info"></span>
@@ -84,6 +85,7 @@
           </div>
           <div class="home-hero-actions">
             <button class="btn primary small" id="home-new-article" style="display:none">Nouvel article</button>
+            <button class="btn secondary small" id="home-daily-note" title="Ouvrir ou créer le journal d'aujourd'hui (touche j)">Note du jour</button>
             <button class="btn secondary small" data-hero-goto="contenu">Parcourir tout le contenu</button>
             <button class="btn secondary small" id="home-search-focus">Rechercher</button>
           </div>
@@ -637,6 +639,23 @@ systemctl restart nginx
   </div>
 </div>
 
+<!-- Capture rapide d'une note (notes.js) -->
+<div class="modal" id="modal-capture">
+  <div class="modal-box capture-box">
+    <h2>Note rapide</h2>
+    <div class="muted capture-help">La première ligne devient le titre. La note est rangée en brouillon dans
+      Notes &gt; Boîte de réception : vous la classerez plus tard. Markdown et <code>[[liens]]</code> acceptés.</div>
+    <textarea id="capture-text" class="capture-text" rows="8" placeholder="Une idée, un compte rendu express, une commande à retenir…"></textarea>
+    <div class="capture-foot">
+      <span class="muted" id="capture-status"></span>
+      <span class="muted capture-keys"><kbd>Ctrl+Entrée</kbd> enregistrer · <kbd>Échap</kbd> fermer</span>
+      <button class="btn secondary small" id="btn-capture-cancel">Annuler</button>
+      <button class="btn secondary small" id="btn-capture-open">Enregistrer et ouvrir</button>
+      <button class="btn primary small" id="btn-capture-save">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
 <!-- Modale "Deplacer vers..." de l'arborescence -->
 <div class="modal" id="modal-tree-move">
   <div class="modal-box" style="max-width:480px">
@@ -762,6 +781,7 @@ systemctl restart nginx
 <script src="/tree.js"></script>
 <script src="/connections.js"></script>
 <script src="/sidepane.js"></script>
+<script src="/notes.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
