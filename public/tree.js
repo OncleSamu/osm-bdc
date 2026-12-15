@@ -332,7 +332,8 @@ async function treeCommitRename(value) {
     if (ctx.type === 'cat') {
       await api('/api/categories/' + ctx.id, { method: 'PUT', body: JSON.stringify({ name: nom }) });
     } else if (ctx.type === 'art') {
-      await api('/api/articles/' + ctx.id, { method: 'PUT', body: JSON.stringify({ titre: nom }) });
+      const r = await api('/api/articles/' + ctx.id, { method: 'PUT', body: JSON.stringify({ titre: nom }) });
+      if (r && r.liensMisAJour) notify(r.liensMisAJour + ' lien(s) [[' + nom + ']] mis à jour dans les autres pages.');
     } else {
       await api('/api/documents/' + ctx.id, { method: 'PUT', body: JSON.stringify({ name: nom }) });
     }

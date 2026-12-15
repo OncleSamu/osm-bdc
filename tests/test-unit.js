@@ -74,6 +74,27 @@ test('refsCitedBy dédoublonne les références ART et DOC en majuscules', () =>
   assert.deepEqual(refs, ['ART-0001', 'DOC-0004']);
 });
 
+test('linkInternalRefs rend [[Nom de la page]] en lien #page/ et laisse les references telles quelles', () => {
+  const html = text.linkInternalRefs('<p>Voir [[L&#39;accueil &amp; co|ici]], [[Note]] et [[ART-0001]]</p><code>[[pas moi]]</code>');
+  assert.match(html, /<a href="#page\/L'accueil%20%26%20co">ici<\/a>/);
+  assert.match(html, /<a href="#page\/Note">Note<\/a>/);
+  assert.match(html, /<a href="#ART-0001">ART-0001<\/a>/);
+  assert.match(html, /<code>\[\[pas moi\]\]<\/code>/);
+});
+
+test('titlesCitedBy normalise les titres cites (accents, casse, espaces) et ignore les references', () => {
+  assert.deepEqual(text.titlesCitedBy({ contenu: 'a [[Été  Chaud]] [[ART-0001]] [[B|libellé]]' }), ['ete chaud', 'b']);
+  assert.equal(text.normTitle('  L&#39;Été   Chaud '), "l'ete chaud");
+});
+
+test('renameWikiLinks suit un renommage sans toucher aux autres liens', () => {
+  const r = text.renameWikiLinks('x [[été chaud]] [[Ete Chaud|lib]] [[autre]] [[ART-0001]]', 'Été chaud', 'Hiver', 'markdown');
+  assert.equal(r.n, 2);
+  assert.equal(r.contenu, 'x [[Hiver]] [[Hiver|lib]] [[autre]] [[ART-0001]]');
+  const h = text.renameWikiLinks('<p>[[Vieux]]</p>', 'Vieux', "L'outil <neuf>", 'html');
+  assert.equal(h.contenu, '<p>[[L&#39;outil &lt;neuf&gt;]]</p>');
+});
+
 test('sanitizeCommentText retire les chevrons, normalise CRLF et borne à COMMENT_MAX_LENGTH', () => {
   assert.equal(text.sanitizeCommentText('  <b>Salut</b>\r\nLigne 2  '), 'bSalut/b\nLigne 2');
   const longText = 'a'.repeat(text.COMMENT_MAX_LENGTH + 500);

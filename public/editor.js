@@ -216,9 +216,28 @@ function acCandidats(requete) {
     ...ARTICLES.map(a => ({ ref: a.ref, titre: a.titre })),
     ...DOCUMENTS.map(d => ({ ref: d.ref, titre: d.name }))
   ];
-  return tous
+  const liste = tous
     .filter(x => !q || foldAccentsClient(x.titre).includes(q) || foldAccentsClient(x.ref).includes(q))
     .slice(0, 8);
+  // Facon Obsidian : un titre qui n'existe pas encore peut etre lie tout de suite ;
+  // le lien s'affiche en "a creer" et un clic cree la page.
+  const saisi = requete.trim();
+  if (saisi.length >= 2 && !/^(?:ART|DOC)-\d+$/i.test(saisi) && !findByTitle(saisi)) {
+    liste.push({ ref: '', titre: saisi, nouvelle: true });
+  }
+  return liste;
+}
+
+// Texte a inserer pour un candidat : [[Titre]] (lisible, suit les renommages),
+// sauf si le titre est ambigu (deux pages du meme nom) ou contient des
+// caracteres reserves a la syntaxe, auquel cas la reference reste plus sure.
+function acLienPour(a) {
+  if (a.nouvelle) return '[[' + a.titre.replace(/[[\]|]/g, ' ').trim() + ']]';
+  const k = normTitleClient(a.titre);
+  const homonymes = ARTICLES.filter(x => normTitleClient(x.titre) === k).length +
+    DOCUMENTS.filter(x => normTitleClient(x.name) === k).length;
+  if (homonymes > 1 || /[[\]|\n]/.test(a.titre)) return '[[' + a.ref + ']]';
+  return '[[' + a.titre + ']]';
 }
 
 // x, y : coordonnees ecran (viewport) ou placer le menu ; onPick(article) est appele
@@ -232,7 +251,9 @@ function acShow(x, y, requete, onPick) {
   acBox.style.left = Math.round(x) + 'px';
   acBox.style.top = Math.round(y) + 'px';
   acBox.innerHTML = items.map((a, i) =>
-    '<div class="ac-item" data-i="' + i + '"><span class="ac-ref">' + esc(a.ref) + '</span> ' + esc(a.titre) + '</div>').join('');
+    (a.nouvelle
+      ? '<div class="ac-item ac-new" data-i="' + i + '"><span class="ac-ref">Nouvelle page</span> ' + esc(a.titre) + '</div>'
+      : '<div class="ac-item" data-i="' + i + '"><span class="ac-ref">' + esc(a.ref) + '</span> ' + esc(a.titre) + '</div>')).join('');
   document.body.appendChild(acBox);
   acBox.querySelectorAll('.ac-item').forEach((el, i) => {
     // mousedown (pas click) : se declenche avant que le blur du champ ne ferme le menu
@@ -283,7 +304,7 @@ function wireLinkAutocomplete(champ, estTextarea) {
       const rect = textareaCaretRect(champ, pos);
       acShow(rect.x, rect.y, m[1], (a) => {
         const debut = pos - m[0].length;
-        const inserer = '[[' + a.ref + ']]';
+        const inserer = acLienPour(a);
         champ.value = champ.value.slice(0, debut) + inserer + champ.value.slice(pos);
         const nouvellePos = debut + inserer.length;
         champ.selectionStart = champ.selectionEnd = nouvellePos;
@@ -303,7 +324,7 @@ function wireLinkAutocomplete(champ, estTextarea) {
       const r = rects.length ? rects[0] : champ.getBoundingClientRect();
       acShow(r.left, r.bottom + 4, m[1], (a) => {
         const debut = offset - m[0].length;
-        const inserer = '[[' + a.ref + ']]';
+        const inserer = acLienPour(a);
         noeud.textContent = noeud.textContent.slice(0, debut) + inserer + noeud.textContent.slice(offset);
         const nouvelleRange = document.createRange();
         nouvelleRange.setStart(noeud, debut + inserer.length);

@@ -536,8 +536,9 @@ function placerCurseurDebut(win, el) {
   if (suggestion) {
     suggestion.dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
     await wait(200);
-    check('autocompletion : reference inseree dans le texte',
-      /\[\[ART-\d+\]\]$/.test(zoneAc.value.trim()), zoneAc.value.slice(-30));
+    // facon Obsidian : le TITRE est insere ([[Nom de la page]]), plus la reference
+    check('autocompletion : lien par titre insere dans le texte',
+      /\[\[Article [^\]]+\]\]$/.test(zoneAc.value.trim()), zoneAc.value.slice(-30));
   }
 
   // enregistrement : retour direct sur la page de l'article
@@ -1334,6 +1335,37 @@ function placerCurseurDebut(win, el) {
     estVisible(win, $('#bdc-sidebar')) && estVisible(win, $('#sidebar-filters')));
   check('arbre : plus de fenetre "Gerer les categories" ni de second arbre au sommaire',
     !$('#btn-edit-cats') && !$('#summary-tree') && !$('#cats-tree'));
+
+  // --- Liens par titre [[Nom de la page]] ---------------------------------------
+  const apiW = win.eval('api');
+  const pageWiki = await apiW('/api/articles', { method: 'POST', body: JSON.stringify({
+    titre: 'Page wiki front', format: 'markdown', statut: 'publie',
+    contenu: 'Voir [[article cible]] et [[Page inexistante]].' }) });
+  await win.eval('loadAll')();
+  win.openArticle(pageWiki.id);
+  await wait(500);
+  const liens = [...doc.querySelectorAll('#article-view .article-content a.internal-link')];
+  const bon = liens.find(a => /Article cible/i.test(a.textContent));
+  const mort = liens.find(a => /Page inexistante/.test(a.textContent));
+  check('lien par titre : resolu vers la page (casse ignoree)',
+    !!bon && !bon.classList.contains('broken') && /^#ART-/.test(bon.getAttribute('href')), bon ? bon.outerHTML : 'absent');
+  check('lien par titre : page absente signalee a creer', !!mort && mort.classList.contains('broken'));
+  mort.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  check('lien par titre : clic sur une page absente ouvre sa creation, titre pre-rempli',
+    estVisible(win, $('#edit-panel')) && $('#f-titre').value === 'Page inexistante');
+  $('#btn-cancel-article').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await wait(200);
+  check('autocompletion [[ : propose une nouvelle page pour un titre inconnu',
+    win.eval('acCandidats')('Sujet inédit').some(c => c.nouvelle && c.titre === 'Sujet inédit'));
+  check('autocompletion [[ : insere le titre plutot que la reference',
+    win.eval('acLienPour')({ ref: 'ART-0001', titre: 'Article cible' }) === '[[Article cible]]');
+  win.location.hash = '#page/' + encodeURIComponent('article cible');
+  await wait(500);
+  check('adresse #page/<titre> ouvre la page', /Article cible/.test(txt('#article-view h2, #article-view h1')) ||
+    /Article cible/.test(txt('#article-view')));
+  await apiW('/api/articles/' + pageWiki.id, { method: 'DELETE' });
+  await win.eval('loadAll')();
 
   // Texte sauvegardes a jour (ne mentionne plus "comptes")
   doc.querySelector('.tab-btn[data-tab="utilisateurs"]').dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));

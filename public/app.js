@@ -37,6 +37,24 @@ function foldAccentsClient(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
 
+// Liens par titre [[Nom de la page]] (lib/text.js, normTitle) : meme cle de
+// comparaison cote client, sans accents ni casse, espaces reduits.
+function normTitleClient(s) {
+  return foldAccentsClient(s).replace(/\s+/g, ' ').trim();
+}
+// Page (article, sinon document) portant ce titre parmi les contenus visibles.
+// Meme ordre que titleIndex() cote serveur : plus ancienne reference d'abord.
+function findByTitle(titre) {
+  const k = normTitleClient(titre);
+  if (!k) return null;
+  const art = ARTICLES.slice().sort((a, b) => a.id - b.id).find(a => normTitleClient(a.titre) === k);
+  if (art) return { type: 'art', item: art };
+  const docs = DOCUMENTS.slice().sort((a, b) => a.id - b.id);
+  const doc = docs.find(d => normTitleClient(d.name) === k) ||
+    docs.find(d => normTitleClient(String(d.name).replace(/\.[a-z0-9]{1,5}$/i, '')) === k);
+  return doc ? { type: 'doc', item: doc } : null;
+}
+
 function notify(message, kind) {
   const stack = document.getElementById('toast-stack');
   if (!stack) return;
@@ -1121,6 +1139,9 @@ async function saveArticle(mode, forceOverwrite) {
     }
     editingArticleId = saved.id;
     editingArticleUpdatedAt = saved.updatedAt || null;
+    if (saved.liensMisAJour) {
+      notify(saved.liensMisAJour + ' lien(s) [[' + saved.titre + ']] mis à jour dans les autres pages.');
+    }
     if (!mode) {
       formInitial = formSnapshot();
       clearDraft();
@@ -2097,6 +2118,31 @@ function decorateContent(root, articleCtx) {
       });
     }
   });
+  // liens par titre [[Nom de la page]] : resolus ici, a l'affichage, pour qu'une
+  // page creee apres coup rende le lien valide. Trouves -> ramenes au cas d'une
+  // reference ci-dessous ; introuvables -> lien mort qui propose de creer la page.
+  root.querySelectorAll('a[href^="#page/"]').forEach(a => {
+    let titre = '';
+    try { titre = decodeURIComponent(a.getAttribute('href').slice(6)); } catch (e) { titre = a.getAttribute('href').slice(6); }
+    const trouve = findByTitle(titre);
+    if (trouve) {
+      a.setAttribute('href', '#' + trouve.item.ref);
+      a.dataset.wikiTitle = titre;
+      return;
+    }
+    a.classList.add('internal-link', 'broken');
+    a.removeAttribute('target');
+    a.title = canWrite()
+      ? 'La page « ' + titre + ' » n\u2019existe pas encore — cliquer pour la créer'
+      : 'La page « ' + titre + ' » n\u2019existe pas ou n\u2019est pas accessible';
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (!canWrite()) return;
+      if (!leaveEditIfNeeded()) return;
+      const origine = articleCtx ? ARTICLES.find(x => x.id === articleCtx.id) : null;
+      startArticleEdit(null, { initialTitle: titre, categoryId: origine ? origine.categoryId : undefined });
+    });
+  });
   // liens internes [[ART-xxxx]] et [[DOC-xxxx]] + apercu au survol + creation sur lien mort
   root.querySelectorAll('a[href^="#ART-"], a[href^="#DOC-"]').forEach(a => {
     const ref = a.getAttribute('href').slice(1).toUpperCase();
@@ -2105,7 +2151,7 @@ function decorateContent(root, articleCtx) {
     if (cible) {
       const nom = estDoc ? cible.name : cible.titre;
       if (a.textContent.trim().toUpperCase() === ref) a.textContent = nom;
-      a.title = ref + ' - ' + nom;
+      a.title = ref + ' - ' + nom + (a.dataset.wikiTitle ? ' (lien par titre)' : '');
       a.classList.add('internal-link');
       a.addEventListener('mouseenter', () => {
         clearTimeout(linkPreviewTimer);
@@ -2290,6 +2336,17 @@ function goToTab(name) {
 
 // Adresse partageable : #ART-0007 ouvre directement l'article correspondant.
 function openFromHash() {
+  // adresse par titre : #page/Nom%20de%20la%20page
+  const p = /^#page\/(.+)$/.exec(location.hash || '');
+  if (p) {
+    let titre = p[1];
+    try { titre = decodeURIComponent(titre); } catch (e) { /* titre brut */ }
+    const trouve = findByTitle(titre);
+    if (!trouve) return false;
+    goToTab('contenu');
+    if (trouve.type === 'art') openArticle(trouve.item.id); else openDocument(trouve.item.id);
+    return true;
+  }
   const m = /^#((?:ART|DOC)-\d{1,6})$/i.exec(location.hash || '');
   if (!m) return false;
   const ref = m[1].toUpperCase();

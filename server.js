@@ -57,7 +57,7 @@ const { requireToolEnabled } = require('./lib/common/toolgate');
 // Modules metiers propres a OSM-BDC (logique pure et testable unitairement)
 const {
   todayIsoLocal, stripHtml, foldAccents, extractSnippet, parseQuery,
-  linkInternalRefs, refsCitedBy, sanitizeCommentText
+  linkInternalRefs, refsCitedBy, titlesCitedBy, normTitle, renameWikiLinks, sanitizeCommentText
 } = require('./lib/text');
 const { NEVER_INLINE, fileKind, sendFile, writeBinaryAtomic, copyDirInto } = require('./lib/files');
 const { SCHEMA_VERSION, defaultTemplates, migrateStateObject } = require('./lib/migrations');
@@ -1215,14 +1215,36 @@ app.get('/api/articles', (req, res) => {
   res.json(state.articles.filter(a => !a.deleted && canSeeCategory(user, a.categoryId)));
 });
 
+// Resolution d'un lien par titre [[Nom]] vers une reference ART-/DOC-, parmi les
+// contenus fournis (deja filtres selon les acces du demandeur). Article d'abord,
+// puis document (nom complet, ou sans son extension). Premier trouve par
+// reference croissante si deux pages portent le meme titre.
+function titleIndex(articles, documents) {
+  const idx = new Map();
+  [...articles].sort((a, b) => a.id - b.id).forEach(a => {
+    const k = normTitle(a.titre);
+    if (k && !idx.has(k)) idx.set(k, a.ref);
+  });
+  [...documents].sort((a, b) => a.id - b.id).forEach(d => {
+    const k = normTitle(d.name);
+    if (k && !idx.has(k)) idx.set(k, d.ref);
+    const sansExt = normTitle(String(d.name || '').replace(/\.[a-z0-9]{1,5}$/i, ''));
+    if (sansExt && !idx.has(sansExt)) idx.set(sansExt, d.ref);
+  });
+  return idx;
+}
+
 app.get('/api/articles/:id', (req, res) => {
   const article = findArticle(req, res);
   if (!article) return;
   const user = req.session.user;
-  // liens entrants : articles visibles qui citent [[<ref>]]
-  const backlinks = state.articles
-    .filter(a => !a.deleted && a.id !== article.id && canSeeCategory(user, a.categoryId))
-    .filter(a => refsCitedBy(a).includes(article.ref))
+  // liens entrants : articles visibles qui citent [[<ref>]] ou [[<titre>]]
+  const visibles = state.articles.filter(a => !a.deleted && canSeeCategory(user, a.categoryId));
+  const idx = titleIndex(visibles, state.documents.filter(d => !d.deleted && canSeeCategory(user, d.categoryId)));
+  const backlinks = visibles
+    .filter(a => a.id !== article.id)
+    .filter(a => refsCitedBy(a).includes(article.ref) ||
+      titlesCitedBy(a).some(t => idx.get(t) === article.ref))
     .map(a => ({ id: a.id, ref: a.ref, titre: a.titre }));
   res.json({ ...article, backlinks });
 });
@@ -1401,10 +1423,29 @@ app.put('/api/articles/:id', requireWrite, (req, res) => {
   if (contentChanged || before.titre !== article.titre) {
     rev = pushRevision(snapshot, req.session.user.displayName || req.session.user.username);
   }
+  // Renommage : les liens [[ancien titre]] des autres pages suivent, comme dans
+  // Obsidian, pour qu'un changement de titre ne casse aucun lien. Seulement si
+  // aucune autre page ne porte encore l'ancien titre (sinon le lien reste valide
+  // vers celle-ci). Les liens par reference [[ART-xxxx]] n'ont rien a faire.
+  let liensMisAJour = 0;
+  if (before.titre !== article.titre && normTitle(before.titre) !== normTitle(article.titre) &&
+      !state.articles.some(a => !a.deleted && a.id !== article.id && normTitle(a.titre) === normTitle(before.titre))) {
+    state.articles.forEach(a => {
+      if (a.deleted) return;
+      const r = renameWikiLinks(a.contenu, before.titre, article.titre, a.format);
+      if (!r.n) return;
+      a.contenu = r.contenu;
+      a.contenuHtml = renderContent(a.format, a.contenu);
+      a.resume = stripHtml(a.contenuHtml).slice(0, 200);
+      liensMisAJour += r.n;
+    });
+    if (liensMisAJour) saveState();
+  }
   addHistory(req.session.user.username, 'modification', article,
     (changed.length ? 'Champs : ' + changed.join(', ') : 'Aucun champ suivi') +
-    (rev ? ' (version ' + rev + ' archivée)' : ''));
-  res.json(article);
+    (rev ? ' (version ' + rev + ' archivée)' : '') +
+    (liensMisAJour ? ' ; ' + liensMisAJour + ' lien(s) [[titre]] mis à jour' : ''));
+  res.json(liensMisAJour ? { ...article, liensMisAJour } : article);
 });
 
 app.post('/api/articles/:id/duplicate', requireWrite, (req, res) => {
@@ -2021,11 +2062,24 @@ app.get('/api/maintenance', requireWrite, (req, res) => {
   // liens internes pointant vers une reference inexistante ou inaccessible
   const liensMorts = [];
   const cites = new Set();
+  const idxTitres = titleIndex(articles, documents);
   articles.forEach(a => {
     const manquants = [];
     refsCitedBy(a).forEach(ref => {
       if (refsExistantes.has(ref)) cites.add(ref); else manquants.push(ref);
     });
+    // liens par titre [[Nom]] : morts si aucune page visible ne porte ce titre
+    const re = /\[\[([^[\]|\n]{1,200}?)(?:\|[^[\]\n]{1,120}?)?\]\]/g;
+    let m;
+    const vus = new Set();
+    while ((m = re.exec(String(a.contenu || ''))) !== null) {
+      const brut = m[1].trim();
+      const cle = normTitle(brut);
+      if (!cle || /^(?:ART|DOC)-\d{1,6}$/i.test(brut) || vus.has(cle)) continue;
+      vus.add(cle);
+      const ref = idxTitres.get(cle);
+      if (ref) cites.add(ref); else manquants.push(brut.replace(/&#0*39;/g, "'").replace(/&amp;/g, '&'));
+    }
     if (manquants.length) liensMorts.push({ ...fiche(a), cibles: manquants });
   });
 

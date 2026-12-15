@@ -252,6 +252,18 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   corrigé, la zone « racine » apparaissait en tête de l'arbre au début d'un glisser et
   décalait toutes les lignes sous le pointeur, d'où un dépôt dans la mauvaise catégorie ;
   elle est désormais en fin d'arbre. 22 cas ajoutés à `tests/test-front.js`.
+  **Liens par titre `[[Nom de la page]]`** (même étape) : rendus côté serveur en
+  `<a href="#page/<titre encodé>">` (`lib/text.js`, `linkInternalRefs`), résolus à
+  l'affichage côté client (`findByTitle`, article d'abord puis document, nom avec ou
+  sans extension, plus ancienne référence en cas d'homonymes) : jamais figés dans
+  `contenuHtml`, pour qu'une page créée après coup rende le lien valide sans
+  réenregistrer la page qui la cite. Côté serveur, `titleIndex()` fait la même
+  résolution pour « Cité par » et les liens morts du rapport d'entretien. Le renommage
+  d'un article réécrit `[[ancien titre]]` dans le contenu des autres pages
+  (`renameWikiLinks`, sauf si une autre page porte encore l'ancien titre), sans créer de
+  version, et le signale (`liensMisAJour`). L'autocomplétion des `[[` insère désormais
+  le titre (la référence seulement en cas d'homonymes ou de `[ ] |` dans le titre) et
+  propose « Nouvelle page » pour un titre inconnu. Aucun changement de schéma.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre

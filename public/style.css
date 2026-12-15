@@ -1019,6 +1019,7 @@ mark {
 .ac-item:hover { background: var(--primary-color); color: #fff; }
 .ac-ref { color: var(--text-muted); font-size: 0.75rem; margin-right: 6px; }
 .ac-item:hover .ac-ref { color: rgba(255, 255, 255, 0.8); }
+.ac-item.ac-new { font-style: italic; }
 
 /* ---- Graphe des liens internes ---- */
 .graph-legend { margin-left: 10px; }

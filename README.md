@@ -92,10 +92,16 @@ sous-catégories** dont l'accès peut être **restreint à des groupes d'utilisa
   oubliés, articles quasiment vides, articles que personne ne cite, contenu sans
   catégorie ou sans tag, images jointes jamais insérées, catégories vides. Chaque ligne
   ouvre directement le contenu concerné.
-- **Liens internes** : écrivez `[[ART-0007]]` (ou `[[ART-0007|autre libellé]]`) pour
-  lier un autre article. Le libellé affiché est le **titre actuel** de la cible, donc
-  jamais périmé ; un lien mort est signalé en rouge. Chaque fiche liste les articles
-  qui la citent (« Cité par »). Bouton « Lien interne » dans l'éditeur riche.
+- **Liens internes par titre, façon Obsidian** : écrivez `[[Nom de la page]]` (ou
+  `[[Nom de la page|autre libellé]]`) pour lier un article ou un document par son titre,
+  sans accents ni casse à respecter. Taper `[[` propose les pages existantes et insère
+  leur titre ; un titre qui n'existe pas encore peut être lié tout de suite (« Nouvelle
+  page ») : le lien s'affiche en rouge et un clic **crée la page**, titre pré-rempli,
+  dans la même catégorie. **Renommer une page met à jour** les liens `[[ancien titre]]`
+  des autres pages. L'adresse `.../#page/Nom%20de%20la%20page` ouvre aussi une page.
+  La forme par référence `[[ART-0007]]` (ou `[[ART-0007|libellé]]`) reste valable : son
+  libellé suit le titre actuel. Les deux formes comptent dans « Cité par », le graphe
+  et les liens morts du rapport d'entretien.
 - **Une page par article et par document** : ouvrir un contenu affiche sa propre page
   (la liste s'efface, un bouton ramène à la liste), avec fil d'Ariane, sommaire des
   titres, métadonnées, pièces jointes et liens entrants. Chaque page a son adresse

@@ -419,6 +419,33 @@ PY
 check "liens entrants signales sur la cible" ok "$(A $B/api/articles/$CIBLE_ID | python3 -c "
 import sys,json;a=json.load(sys.stdin);print('ok' if len(a.get('backlinks',[]))==1 and a['backlinks'][0]['titre']=='Article source' else 'ko')")"
 
+# --- Liens par titre [[Nom de la page]] (facon Obsidian) -----------------------------
+CIBLE_TITRE=$(jget "$DATA/cible.json" "d['titre']")
+python3 - "$CIBLE_TITRE" > "$DATA/wiki-payload.json" << 'PY'
+import json, sys
+t = sys.argv[1]
+json.dump({"titre": "Page wiki", "format": "markdown", "statut": "publie",
+           "contenu": "Voir [[%s]], [[%s|autre libelle]] et [[Page a creer]]." % (t.upper(), t)}, sys.stdout)
+PY
+A -X POST $B/api/articles --data-binary @"$DATA/wiki-payload.json" > "$DATA/wiki.json"
+WIKI_ID=$(jget "$DATA/wiki.json" "d['id']")
+check "lien par titre : rendu en ancre #page/" ok "$(python3 - "$DATA/wiki.json" << 'PY'
+import json, sys
+c = json.load(open(sys.argv[1]))['contenuHtml']
+print('ok' if c.count('href="#page/') == 3 and '>autre libelle</a>' in c else 'ko : ' + c[:400])
+PY
+)"
+check "lien par titre : compte dans les liens entrants (casse ignoree)" ok "$(A $B/api/articles/$CIBLE_ID | python3 -c "
+import sys,json;a=json.load(sys.stdin);print('ok' if any(b['titre']=='Page wiki' for b in a.get('backlinks',[])) else 'ko')")"
+check "lien par titre vers une page absente : signale en lien mort" ok "$(A "$B/api/maintenance" | python3 -c "
+import sys,json;lm=json.load(sys.stdin)['liensMorts'];print('ok' if any('Page a creer' in x['cibles'] for x in lm) else 'ko')")"
+A -X PUT $B/api/articles/$CIBLE_ID -d '{"titre":"Cible renommée"}' > "$DATA/renomme.json"
+check "renommage : liens [[titre]] mis a jour ailleurs" 2 "$(jget "$DATA/renomme.json" "d.get('liensMisAJour', 0)")"
+check "renommage : contenu de la page qui cite reecrit" ok "$(A $B/api/articles/$WIKI_ID | python3 -c "
+import sys,json;a=json.load(sys.stdin);print('ok' if '[[Cible renommée]]' in a['contenu'] and '[[Cible renommée|autre libelle]]' in a['contenu'] and '[[Page a creer]]' in a['contenu'] else 'ko : ' + a['contenu'])")"
+A -X PUT $B/api/articles/$CIBLE_ID -d "{\"titre\":\"$CIBLE_TITRE\"}" > /dev/null
+A -X DELETE $B/api/articles/$WIKI_ID > /dev/null
+
 # --- Apercu Markdown ---------------------------------------------------------------
 check "apercu : rendu identique et assaini" ok "$(A -X POST $B/api/preview -d '{"format":"markdown","contenu":"# Titre\n\n**gras**\n\n<script>alert(1)</script>"}' | python3 -c "
 import sys,json;h=json.load(sys.stdin)['html']
