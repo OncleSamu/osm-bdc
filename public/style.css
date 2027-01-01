@@ -1263,8 +1263,7 @@ mark {
 .graph-node-isole circle { fill: var(--orange); }
 
 /* ---- Editeur par blocs (chantier 3, remplace document.execCommand) ---- */
-.be-hint { font-size: 0.8rem; margin-bottom: 8px; }
-.be-hint code { background: var(--bg-color); border-radius: 4px; padding: 1px 5px; }
+.be-aide { cursor: help; font-weight: 600; }
 .be-handle-sample { display: inline-block; }
 .be-add-end { margin-top: 6px; }
 
@@ -1320,7 +1319,11 @@ mark {
 /* Typographie de redaction confortable : un cran au-dessus du corps de page
    (15px), interlignage genereux - c'est un espace d'ecriture, pas une liste. */
 .block-content { outline: none; line-height: 1.7; padding: 4px 2px; font-size: 1rem; }
-.block-content:empty:before { content: attr(data-placeholder); color: var(--text-muted); }
+.block-content:empty:before { content: attr(data-placeholder); color: var(--text-muted); pointer-events: none; }
+/* Facon Notion : un paragraphe vide n'affiche son aide que lorsqu'il a le curseur
+   (ou quand la page est encore vide) ; titres, listes, citations la gardent. */
+.block[data-type="paragraphe"] .block-content:empty:not(:focus):before { content: none; }
+.block-list > .block[data-type="paragraphe"]:only-child .block-content:empty:before { content: attr(data-placeholder); }
 .bt-titre1 { font-size: 1.35rem; font-weight: 600; }
 .bt-titre2 { font-size: 1.18rem; font-weight: 600; }
 .bt-titre3 { font-size: 1.06rem; font-weight: 600; }
