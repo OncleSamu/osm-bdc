@@ -65,6 +65,8 @@ const { NEVER_INLINE, fileKind, sendFile, writeBinaryAtomic, copyDirInto } = req
 const { SCHEMA_VERSION, defaultTemplates, migrateStateObject } = require('./lib/migrations');
 const { printableHtml, branchPrintableHtml } = require('./lib/print');
 const { createLocalUsersStore } = require('./lib/users');
+const { ChangeTracker, DeviceStore } = require('./lib/sync');
+const { mountDeviceApi } = require('./lib/device-api');
 void NEVER_INLINE; // reference conservee pour la verification S18 de test-conventions.js
 
 const PORT = parseInt(process.env.PORT || '3005', 10);
@@ -104,7 +106,9 @@ const FILES = {
   users: path.join(DATA_DIR, 'users.json'),
   groups: path.join(DATA_DIR, 'groups.json'),
   history: path.join(DATA_DIR, 'history.json'),
-  prefs: path.join(DATA_DIR, 'prefs.json')
+  prefs: path.join(DATA_DIR, 'prefs.json'),
+  sync: path.join(DATA_DIR, 'sync.json'),
+  devices: path.join(DATA_DIR, 'devices.json')
 };
 const ATTACH_DIR = path.join(DATA_DIR, 'attachments');
 const DOC_DIR = path.join(DATA_DIR, 'documents');
@@ -125,6 +129,7 @@ const HISTORY_MAX = 2000;
 // modification des comptes se font desormais dans OSM-ANNUAIRE. Reference
 // gardee pour le manifeste de conventions.
 const REVISIONS_KEEP = 30;                 // versions conservees par article
+const EXECUTIONS_KEEP = 50;                // executions conservees par procedure
 const BACKUP_KEEP = parseInt(process.env.BACKUP_KEEP || '14', 10);
 const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const TRASH_RETENTION_DAYS = parseInt(process.env.TRASH_RETENTION_DAYS || '30', 10);
@@ -296,7 +301,10 @@ let history = readJSON(FILES.history, []);
 // fichier ne fait que memoriser des choix de lecture, jamais un profil complet.
 let prefs = readJSON(FILES.prefs, {});
 
-function saveState() { writeJSON(FILES.state, state); }
+// stateVersion : evite a la synchronisation de relire toute la base quand rien
+// n'a ete enregistre depuis son dernier passage (lib/device-api.js).
+let stateVersion = 0;
+function saveState() { stateVersion += 1; writeJSON(FILES.state, state); }
 function saveGroups() { writeJSON(FILES.groups, groups); }
 function saveHistory() { writeJSON(FILES.history, history); }
 function savePrefs() { writeJSON(FILES.prefs, prefs); }
@@ -859,7 +867,44 @@ app.get('/api/osm-summary', (req, res) => {
   });
 });
 
+// --- Synchronisation avec OSM Mobile (lib/sync.js, lib/device-api.js) ----------
+// Placee, elle aussi, avant requireAuth : un telephone s'identifie par sa cle,
+// pas par une session.
+const tracker = new ChangeTracker(FILES.sync);
+const devices = new DeviceStore(FILES.devices);
+mountDeviceApi(app, {
+  tracker, devices, limiter: loginLimiter, clientIp, utilisateurAnnuaire, addHistory,
+  state: () => state, version: () => stateVersion, saveState,
+  applyArticleFields, pushRevision, readRevisions, renameLinks, purgeArticle, purgeDocument, sanitizeHtml,
+  executionsKeep: EXECUTIONS_KEEP,
+  dirs: { attachments: ATTACH_DIR, documents: DOC_DIR, doctext: DOCTEXT_DIR },
+  maxSize: { attachments: MAX_ATTACH_SIZE, documents: MAX_DOC_SIZE },
+  tmpPath, receiveToFile,
+  // Texte d'un PDF recu d'un telephone : extrait apres la reponse, il partira
+  // avec les prochains changements.
+  extractText: async (doc) => {
+    if (fileKind(doc.name).ext !== '.pdf') return;
+    try {
+      const extrait = await pdfParse(fs.readFileSync(path.join(DOC_DIR, path.basename(doc.file))));
+      const texte = String(extrait.text || '').trim().slice(0, PDF_TEXT_MAX_CHARS);
+      if (texte && state.documents.includes(doc)) { writeDocTextAtomic(doc.id, texte); doc.texteExtrait = true; saveState(); }
+    } catch (e) {
+      console.warn('[OSM-BDC] Extraction de texte impossible pour « ' + doc.name + ' » : ' + e.message);
+    }
+  }
+});
+
 app.use('/api', requireAuth, csrfProtection);
+
+// Gestion des telephones connectes, depuis l'onglet Administration.
+app.get('/api/devices', requireAdmin, (req, res) => { res.json(devices.list()); });
+app.post('/api/devices/code', requireAdmin, (req, res) => { res.json(devices.newCode(req.session.user.username)); });
+app.delete('/api/devices/:id', requireAdmin, (req, res) => {
+  const d = devices.remove(req.params.id);
+  if (!d) return res.status(404).json({ error: 'Téléphone introuvable' });
+  addHistory(req.session.user.username, 'appareil_revocation', null, d.name, { adminOnly: true });
+  res.json({ ok: true });
+});
 
 // --- Apercu de rendu (aucune ecriture) ----------------------------------------
 // Le rendu reste cote serveur, donc l'apercu est EXACTEMENT ce qui sera stocke :
@@ -1488,6 +1533,27 @@ app.post('/api/articles/import-markdown', requireWrite, (req, res) => {
   res.json({ ok: true, created, fichiersNonCites: nonCites, fichiersIgnores: ignores });
 });
 
+// Renommage : les liens [[ancien titre]] des autres pages suivent, comme dans
+// Obsidian, pour qu'un changement de titre ne casse aucun lien. Seulement si
+// aucune autre page ne porte encore l'ancien titre (sinon le lien reste valide
+// vers celle-ci). Les liens par reference [[ART-xxxx]] n'ont rien a faire.
+// Renvoie le nombre de liens reecrits ; l'appelant enregistre.
+function renameLinks(article, ancien) {
+  if (ancien === article.titre || normTitle(ancien) === normTitle(article.titre) ||
+      state.articles.some(a => !a.deleted && a.id !== article.id && normTitle(a.titre) === normTitle(ancien))) return 0;
+  let liens = 0;
+  state.articles.forEach(a => {
+    if (a.deleted) return;
+    const r = renameWikiLinks(a.contenu, ancien, article.titre, a.format);
+    if (!r.n) return;
+    a.contenu = r.contenu;
+    a.contenuHtml = renderContent(a.format, a.contenu);
+    a.resume = stripHtml(a.contenuHtml).slice(0, 200);
+    liens += r.n;
+  });
+  return liens;
+}
+
 app.put('/api/articles/:id', requireWrite, (req, res) => {
   const article = findArticle(req, res);
   if (!article) return;
@@ -1525,24 +1591,8 @@ app.put('/api/articles/:id', requireWrite, (req, res) => {
   if (contentChanged || before.titre !== article.titre) {
     rev = pushRevision(snapshot, req.session.user.displayName || req.session.user.username);
   }
-  // Renommage : les liens [[ancien titre]] des autres pages suivent, comme dans
-  // Obsidian, pour qu'un changement de titre ne casse aucun lien. Seulement si
-  // aucune autre page ne porte encore l'ancien titre (sinon le lien reste valide
-  // vers celle-ci). Les liens par reference [[ART-xxxx]] n'ont rien a faire.
-  let liensMisAJour = 0;
-  if (before.titre !== article.titre && normTitle(before.titre) !== normTitle(article.titre) &&
-      !state.articles.some(a => !a.deleted && a.id !== article.id && normTitle(a.titre) === normTitle(before.titre))) {
-    state.articles.forEach(a => {
-      if (a.deleted) return;
-      const r = renameWikiLinks(a.contenu, before.titre, article.titre, a.format);
-      if (!r.n) return;
-      a.contenu = r.contenu;
-      a.contenuHtml = renderContent(a.format, a.contenu);
-      a.resume = stripHtml(a.contenuHtml).slice(0, 200);
-      liensMisAJour += r.n;
-    });
-    if (liensMisAJour) saveState();
-  }
+  const liensMisAJour = renameLinks(article, before.titre);
+  if (liensMisAJour) saveState();
   addHistory(req.session.user.username, 'modification', article,
     (changed.length ? 'Champs : ' + changed.join(', ') : 'Aucun champ suivi') +
     (rev ? ' (version ' + rev + ' archivée)' : '') +
@@ -1826,7 +1876,6 @@ app.delete('/api/articles/:id/comments/:commentId', (req, res) => {
 // avec l'article, aucun fichier annexe, aucune migration (champ optionnel).
 // Ouvertes a tout compte qui voit l'article, lecture seule comprise : executer
 // une procedure n'est pas la rediger (meme choix que les commentaires).
-const EXECUTIONS_KEEP = 50;
 const EXEC_STATUTS = ['terminee', 'abandonnee'];
 
 function executionView(e) {
@@ -2223,6 +2272,7 @@ app.post('/api/backups/restore', requireAdmin, (req, res) => {
   migrateStateObject(data.state, Array.isArray(data.history) ? data.history : [], newId);
   state = data.state;
   saveState();
+  tracker.reset();
   if (Array.isArray(data.groups)) { groups = data.groups; saveGroups(); }
   if (Array.isArray(data.history)) { history = data.history.slice(0, HISTORY_MAX); saveHistory(); }
   if (data.prefs && typeof data.prefs === 'object') { prefs = data.prefs; savePrefs(); }
@@ -2398,6 +2448,7 @@ function applyImport(body, username, writeBinaries) {
   docTextCache.clear();
   state = incoming;
   saveState();
+  tracker.reset();
   if (Array.isArray(body.groups)) { groups = body.groups; saveGroups(); }
   if (Array.isArray(body.history)) { history = body.history.slice(0, HISTORY_MAX); saveHistory(); }
   // Fichiers references par l'etat importe mais absents du disque : signales

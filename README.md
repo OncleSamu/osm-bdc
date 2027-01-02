@@ -442,6 +442,25 @@ de la machine. Testez une restauration au moins une fois : une sauvegarde jamais
 restaurée n'est pas une sauvegarde. L'export complet en ZIP (bouton « Exporter tout
 (ZIP) ») est un complément pratique pour copier le contenu vers une autre instance.
 
+### Synchronisation avec OSM Mobile
+
+L'application Android OSM Mobile garde une copie complète de la base et fonctionne
+sans réseau. Pour la relier à ce serveur :
+
+1. Administration > Téléphones connectés > **Connecter un téléphone** : une adresse et
+   un code s'affichent, valables dix minutes et une seule fois.
+2. Dans OSM Mobile, **Plus > Synchronisation** : saisir l'adresse et le code.
+
+Le serveur doit être joignable depuis le téléphone : même réseau local, VPN privé
+(WireGuard, Tailscale), ou adresse publique en HTTPS. Seul un administrateur peut
+connecter un téléphone, car celui-ci reçoit toute la base, branches restreintes et
+corbeille comprises. Un téléphone perdu se révoque au même endroit ; la copie qu'il
+contient n'est pas effacée à distance.
+
+Restent propres à chaque appareil : les favoris, l'historique et la liste des versions.
+Après un import ou la restauration d'une sauvegarde, le téléphone demande confirmation
+avant de suivre.
+
 ### Mise à jour
 
 ```bash
@@ -521,6 +540,7 @@ en mode autonome, ou fourni par OSM-ANNUAIRE en mode suite — à changer imméd
 | Restaurer depuis la corbeille, purger définitivement | non | non | oui |
 | Supprimer une catégorie (vide) | non | non | oui |
 | Créer / restaurer une sauvegarde | non | non | oui |
+| Connecter ou révoquer un téléphone (OSM Mobile) | non | non | oui |
 | Gérer les groupes d'accès, export / import JSON | non | non | oui |
 | Gérer les comptes utilisateurs *(mode autonome uniquement)* | non | non | oui |
 
@@ -536,7 +556,8 @@ Tout est dans `OSM_DATA_DIR` (jamais dans le code de l'application) :
 `users.json` *(en mode autonome uniquement ; en mode suite les comptes vivent dans
 OSM-ANNUAIRE)*, `attachments/` (pièces jointes), `documents/` (bibliothèque), `doctext/`
 (texte extrait des PDF, pour la recherche), `revisions/` (versions d'articles),
-`backups/` (sauvegardes automatiques), `sessions/` (sessions persistantes). Une base
+`backups/` (sauvegardes automatiques), `sync.json` et `devices.json` (suivi des changements et
+téléphones connectés ; seule l'empreinte des clés est conservée), `sessions/` (sessions persistantes). Une base
 d'une version antérieure est migrée automatiquement au démarrage.
 
 **Important** : les sauvegardes automatiques couvrent tout ce qui précède, fichiers
@@ -548,6 +569,7 @@ ZIP. Seul l'ancien export JSON (`/api/export`) reste limité aux métadonnées.
 ```bash
 node tests/test-conventions.js   # controles de conformite aux conventions de la suite
 node --test tests/test-unit.js   # tests unitaires des modules metiers (lib/text, files, migrations, print)
+node --test tests/test-sync.js   # synchronisation avec OSM Mobile (suivi, connexion, routes /api/device)
 bash tests/test-api.sh    # cas API : auth, CSP strict, CSRF, XSS, Markdown, groupes,
                           # corbeille, versions, sauvegardes (fichiers et revisions compris),
                           # liens internes, recherche (PDF compris), commentaires, favoris, migrations

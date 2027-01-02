@@ -625,6 +625,18 @@ systemctl restart nginx
       <div class="muted" id="backup-info" style="margin:8px 0 12px 0"></div>
       <div id="backups-table"></div>
     </div>
+    <div class="panel">
+      <div style="display:flex;align-items:center;gap:10px">
+        <h2 style="margin:0;flex:1">Téléphones connectés</h2>
+        <button class="btn primary small" id="btn-device-code">Connecter un téléphone</button>
+      </div>
+      <div class="muted" style="margin:8px 0 12px 0">
+        L'application OSM Mobile garde une copie de toute la base, branches restreintes
+        comprises, et se synchronise avec elle. Révoquez ici un téléphone perdu.
+      </div>
+      <div id="device-code" class="device-code" style="display:none" aria-live="polite"></div>
+      <div id="devices-table"></div>
+    </div>
   </section>
 
 </main>
@@ -822,6 +834,7 @@ systemctl restart nginx
 <script src="/embeds.js"></script>
 <script src="/properties.js"></script>
 <script src="/setup.js"></script>
+<script src="/devices.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
