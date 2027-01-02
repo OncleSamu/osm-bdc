@@ -28,7 +28,7 @@ jobs:
       - name: Tests avant publication
         run: |
           npm ci
-          node --test tests/test-unit.js
+          node --test tests/test-unit.js tests/test-sync.js
           node tests/test-conventions.js
 
       - uses: docker/setup-qemu-action@v3

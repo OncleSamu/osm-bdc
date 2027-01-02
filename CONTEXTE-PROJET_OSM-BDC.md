@@ -9,7 +9,7 @@
 > que ce qui est propre à OSM-BDC — fonctionnalités, modèle de données, API, historique
 > des décisions, écarts assumés.
 >
-> **État actuel : 1.5.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
+> **État actuel : 1.6.0** (ligne stable `1.x`, schéma figé à 4). La numérotation suit
 > le semver de `package.json` (voir la promesse de compatibilité au §5) — la série
 > `v1` à `v8.28` ci-dessous reste le repère historique, elle ne continue pas. Voir §0
 > pour le résumé version par version. Étapes : v1 base minimale ; v2 Markdown, documents,
@@ -323,6 +323,16 @@ pas de rôle : ce changelog est un index de lecture rapide, pas un remplacement.
   créer, intégration de section et de PDF, page à côté, exécution de procédure, graphe
   local, note du jour, note rapide, vue tableau, export ZIP) sans erreur console ;
   version portée à 1.5.0.
+- **1.6.0 — synchronisation avec OSM Mobile** — `lib/sync.js` (suivi des changements,
+  téléphones connectés), `lib/device-api.js` (routes `/api/device/*`), `public/devices.js`
+  (Administration). Décisions : *numéro de changement par élément* déduit d'une
+  empreinte comparée à chaque passage, car `updatedAt` ne bouge ni pour un commentaire,
+  ni pour une étape cochée, ni pour une pièce jointe, et aucune route d'écriture n'a à y
+  penser ; *suppressions gardées en registre* dans `sync.json` ; *fusion faite par le
+  téléphone*, seul à garder la version commune, le serveur n'écrivant que si le numéro
+  connu est encore le bon ; *clé d'appareil* de 256 bits en en-tête, jamais en cookie,
+  dont seule l'empreinte est conservée ; *administrateur exigé*, le téléphone recevant
+  toute la base. Import et restauration changent l'`epoch`, ce qui fait tout relire.
 
 *Nota bene* : les versions v8.4 à v8.12 ne sont narrées qu'au paragraphe d'introduction
 ci-dessus (et resynthétisées dans ce changelog), sans jamais avoir eu leur propre
@@ -1348,6 +1358,11 @@ OIDC plutôt que d'ouvrir un huitième service « OSM-AUTH » (voir
 | GET | /api/export-archive | admin | archive ZIP complète (JSON + images, pièces jointes, documents, versions) |
 | POST | /api/import-archive | admin | corps application/zip → remplace l'état et restaure les fichiers |
 | POST | /api/import | admin | import complet (sauvegarde de sécurité avant) |
+| GET · POST /code · DELETE /:id | /api/devices | admin | téléphones connectés, code de connexion, révocation |
+| POST | /api/device/pair | code à usage unique (rate-limité) | échange un code contre une clé d'appareil |
+| GET | /api/device/hello · /changes?since=&epoch= · /articles/:id/revisions | clé d'appareil | état, changements depuis un numéro, versions |
+| POST | /api/device/push | clé d'appareil | écritures {epoch, ops:[{op:put\|del, k, id, base, data}]}, résultat par élément (ok, conflict, refused) |
+| GET/PUT | /api/device/files/:dossier/:fichier | clé d'appareil | pièces jointes et documents (corps brut) |
 | GET | /api/users | admin | roster **en lecture seule** (comptes ayant un rôle sur OSM-BDC, lu depuis OSM-ANNUAIRE) |
 
 Pages : `/` et `/index.html` (session), `/login.html` (public).

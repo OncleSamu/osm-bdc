@@ -170,6 +170,7 @@ const ACTION_LABELS = {
   doc_restauration: 'Document restauré', doc_purge: 'Document purgé',
   purge_auto: 'Purge automatique de la corbeille',
   restauration_version: 'Restauration d\u2019une version',
+  appareil_connexion: 'Téléphone connecté', appareil_revocation: 'Téléphone révoqué',
   sauvegarde: 'Sauvegarde', restauration_sauvegarde: 'Restauration d\u2019une sauvegarde',
   reglages: 'Modification des réglages',
   modele_creation: 'Création d\u2019un modèle', modele_modification: 'Modification d\u2019un modèle',
@@ -2971,6 +2972,7 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
     if (btn.dataset.tab === 'utilisateurs') {
       loadUsers().catch(e => alert(e.message));
       loadBackups().catch(e => alert(e.message));
+      loadDevices().catch(e => alert(e.message));
       loadTemplatesTable().catch(e => alert(e.message));
       loadSettings().catch(() => { /* reglages indisponibles */ });
     }
